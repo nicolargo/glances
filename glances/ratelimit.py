@@ -60,6 +60,17 @@ _MAX_CLIENTS = 10_000
 EXEMPT_PATHS: frozenset[str] = frozenset({"/status", "/healthz"})
 
 
+def route_path(scope: dict[str, Any]) -> str:
+    """The request path as the routes see it: without the `root_path` that
+    `[outputs] url_prefix` sets, as Starlette's routing strips it. Every check
+    of a path against a fixed set (probes, token route) must use this."""
+    path: str = scope["path"]
+    root_path: str = scope.get("root_path", "")
+    if root_path and path.startswith(root_path) and path[len(root_path) : len(root_path) + 1] in ("", "/"):
+        return path[len(root_path) :] or "/"
+    return path
+
+
 def _client_key(scope: dict[str, Any]) -> str:
     """The client's address; an IPv6 one reduced to its /64."""
     client = scope.get("client")
@@ -141,7 +152,7 @@ class RateLimitMiddleware:
         self._auth = Buckets(auth_fail_per_minute, auth_fail_per_minute) if auth_fail_per_minute > 0 else None
 
     async def __call__(self, scope: dict[str, Any], receive: Any, send: Any) -> None:
-        if scope["type"] != "http" or scope["path"] in EXEMPT_PATHS:
+        if scope["type"] != "http" or route_path(scope) in EXEMPT_PATHS:
             await self.app(scope, receive, send)
             return
         key = _client_key(scope)

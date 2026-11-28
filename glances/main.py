@@ -153,7 +153,8 @@ def log_browser_url(app: Any, host: str, port: int, scheme: str = "http") -> Non
     assets leave it out (`glances/webserver.py:_wire_webui`).
     """
     if any(getattr(route, "path", None) == "/browser" for route in app.routes):
-        logger.info("Glances browser available at %s://%s:%d/browser", scheme, host, port)
+        prefix = getattr(app.state, "url_prefix", "")
+        logger.info("Glances browser available at %s://%s:%d%s/browser", scheme, host, port, prefix)
 
 
 def log_mcp_url(app: Any, host: str, port: int, scheme: str = "http") -> None:
@@ -169,7 +170,7 @@ def log_mcp_url(app: Any, host: str, port: int, scheme: str = "http") -> None:
     if mcp_path is None:
         return
     target = _dialable_host(host)
-    url = f"{scheme}://{target}:{port}{mcp_path}"
+    url = f"{scheme}://{target}:{port}{getattr(app.state, 'url_prefix', '')}{mcp_path}"
     logger.info("MCP server available at %s (Streamable HTTP) and %s/sse (SSE)", url, url)
     example = f"opencode mcp add glances --url {url}"
     if getattr(app.state, "jwt_handler", None) is not None:

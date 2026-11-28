@@ -19,9 +19,9 @@ Per-folder thresholds are keyed by **list position** in v4's config
 expressed through the base class's generic per-primary-key config-key
 override mechanism (`base.read_thresholds(..., pk_value=...)`).
 `_derived_parameters()` is overridden instead — same pattern already used
-by `raid`/`sensors`/`wifi` — reusing the base's pure threshold-computation
-function (`thresholds.compute_level`) directly against each item's own
-embedded MB thresholds, converted to bytes.
+by `raid`/`sensors`/`wifi` — comparing each item's own embedded MB
+thresholds, converted to bytes, with v4's strict `>` (the base's
+`thresholds.compute_level` uses `>=`).
 
 `errno != 0` (folder unreadable/missing) always outranks the size ladder
 and short-circuits it — v4 parity (`get_alert` returns the decoration
@@ -41,7 +41,6 @@ from typing import Any, ClassVar
 
 from glances.folder_list import FolderList
 from glances.plugins.plugin.base import GlancesPluginBase
-from glances.plugins.plugin.thresholds import compute_level
 
 _MB_TO_BYTES = 1_000_000  # v4 parity: int(threshold) * 1e6 — decimal mega, NOT 1024**2.
 
@@ -127,7 +126,12 @@ class PluginModel(GlancesPluginBase[list]):
                 thresholds[level_name] = int(raw) * _MB_TO_BYTES
             except (TypeError, ValueError):
                 continue
-        return compute_level(size, thresholds, direction="high")
+        # Strict `>`, unlike `compute_level`'s `>=`: v4 parity
+        # (folders/__init__.py:105-109 on support/glancesv4).
+        for level_name in ("critical", "warning", "careful"):
+            if level_name in thresholds and size > thresholds[level_name]:
+                return level_name
+        return "ok"
 
     def _recognises_threshold_key(self, remainder: str) -> bool:
         """Recognise the `folder_<N>_<level>` shape `FolderList` reads itself.

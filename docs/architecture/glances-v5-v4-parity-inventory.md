@@ -368,8 +368,8 @@ et sont détaillées dans leur sous-table.
 | `max_processes_display` | `glances/outputs/glances_restful_api.py:393` | ⚠️ partiel | `glances/config.py` (clés publiques) | lue côté WebUI et exposée par `/api/5/config` (`glances/config.py`) ; côté TUI non vérifié. |
 | `disable_bg` | `glances/outputs/glances_curses.py:221` | ✅ porté | `glances/outputs/glances_curses.py:590` | recomptée. |
 | `theme` | — (clé v5 uniquement) | ✅ porté | `glances/outputs/glances_curses_v5.py:226` | `dark` (défaut) / `light`. |
-| `url_prefix` | `glances/outputs/glances_restful_api.py:396` | 🚫 retiré (décision) | `glances/webserver_v5.py:262-264` (« v5 has no `url_prefix` ») | |
-| `webui_root_path` | `glances/outputs/glances_restful_api.py:277` | ❌ absent | `glances/webserver_v5.py:266-278` (chemins `_STATIC_PATH` / `index_v5.html` en dur) | |
+| `url_prefix` | `glances/outputs/glances_restful_api.py:396` | ✅ porté | `glances/webserver.py` `_UrlPrefixMiddleware` (préfixe → `root_path`, tout sous le préfixe, sondes comprises : parité v4) ; le « retrait » de G9-1 était un report | 2026-11-28 |
+| `webui_root_path` | `glances/outputs/glances_restful_api.py:277` | ✅ porté | `glances/webserver.py` `_webui_paths()` (même arborescence `<path>/static/{public,templates}` que v4 ; dossier sans WebUI → avertissement et WebUI du paquet) | 2026-11-28 |
 | `cors_origins` | `glances/outputs/glances_restful_api.py:294`, `578` ; `glances/server.py:130` | ✅ porté | `glances/webserver_v5.py:317` | Défaut v5 = liste vide → middleware CORS non câblé (v4 : `*`). Changement de défaut assumé. |
 | `cors_credentials` | `glances/outputs/glances_restful_api.py:295` | ⚠️ partiel | `glances/webserver_v5.py:318` | v5 lit `cors_allow_credentials` — **clé renommée**. `cors_credentials=True` d'une conf v4 est silencieusement ignorée. |
 | `cors_methods` | `glances/outputs/glances_restful_api.py:315` | 🚫 retiré (décision) | `glances/webserver_v5.py:334` (`allow_methods=["GET","POST"]`) ; docs/architecture/glances-v5-architecture-decisions.md:733 | |

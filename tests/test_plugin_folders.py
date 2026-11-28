@@ -172,6 +172,15 @@ def test_mb_to_byte_conversion_boundary_just_under_stays_ok(store, config):
     assert lv["/tmp"]["size"]["level"] == "ok"
 
 
+@pytest.mark.parametrize(("size", "level"), [(10_000_000, "ok"), (10_000_001, "careful"), (50_000_000, "careful")])
+def test_a_size_equal_to_a_threshold_does_not_reach_it(store, config, size, level):
+    # v4 parity: folders compares with a strict `>` (folders/__init__.py:105-109),
+    # unlike the generic `>=` of the other plugins.
+    p = PluginModel(store, config)
+    lv = _levels(p, [_item(size=size, careful="10", warning="50", critical="100")])
+    assert lv["/tmp"]["size"]["level"] == level
+
+
 def test_errno_short_circuits_and_emits_no_level(store, config):
     # No thresholds configured at all -> the ladder alone would say "ok".
     # errno != 0 must still short-circuit it and emit NO _levels entry at

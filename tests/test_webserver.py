@@ -907,6 +907,40 @@ def test_webui_missing_assets_warns_and_falls_back_to_rest_only(config_factory, 
         assert client.get("/status").status_code == 200
 
 
+def _webui_tree(root):
+    """A WebUI laid out as v4's `webui_root_path` expects: `<root>/static/{public,templates}`."""
+    (root / "static" / "public").mkdir(parents=True)
+    (root / "static" / "templates").mkdir()
+    (root / "static" / "public" / "glances.js").write_text("// custom bundle")
+    (root / "static" / "templates" / "index.html").write_text("<html>custom index</html>")
+    (root / "static" / "templates" / "browser.html").write_text("<html>custom browser</html>")
+    return root
+
+
+def test_webui_root_path_serves_the_webui_from_that_folder(config_factory, store, tmp_path):
+    """`[outputs] webui_root_path` (v4 #2021): a distribution that does not ship the
+    WebUI lets the user download it elsewhere. Same layout as v4."""
+    root = _webui_tree(tmp_path / "webui")
+    app = build_app(config=config_factory(webui_root_path=root), store=store, args=_args(browser=True))
+
+    with TestClient(app) as client:
+        assert client.get("/").text == "<html>custom index</html>"
+        assert client.get("/browser").text == "<html>custom browser</html>"
+        assert client.get("/static/glances.js").text == "// custom bundle"
+        assert client.get("/static/../templates/index.html").status_code == 404
+
+
+def test_webui_root_path_without_a_webui_falls_back_to_the_packaged_one(config_factory, store, tmp_path, caplog):
+    """A typo must not take the WebUI down: warn, and serve the packaged assets."""
+    with caplog.at_level(logging.WARNING):
+        app = build_app(config=config_factory(webui_root_path=tmp_path / "empty"), store=store, args=_args())
+
+    assert any("webui_root_path" in r.message for r in caplog.records)
+    with TestClient(app) as client:
+        assert client.get("/static/glances.js").status_code == 200
+        assert "custom" not in client.get("/").text
+
+
 def test_the_bundle_is_served(config_factory, store):
     """The bundle is a build artifact. If this fails with 404, run
     `npm run build` in glances/outputs/static/ before looking anywhere else."""
@@ -1055,3 +1089,113 @@ def test_a_post_from_a_cors_origin_goes_through(config_factory, store, monkeypat
         assert ok.status_code == 200
         assert ok.headers["access-control-allow-origin"] == "https://trusted.example"
         assert client.post("/api/5/processes/sort/name", headers={"Origin": "https://evil.example"}).status_code == 403
+
+
+# ------------------------------------------------- [outputs] url_prefix (v4)
+
+
+def _prefixed_app(config_factory, store, **conf):
+    config = config_factory(url_prefix="/glances/", **conf)
+    return build_app(config=config, store=store, args=_args(browser=True))
+
+
+@pytest.mark.parametrize("raw", ["/glances/", "/glances", "glances/", " /glances// "])
+def test_url_prefix_is_normalised(raw):
+    from glances.webserver import normalise_url_prefix
+
+    assert normalise_url_prefix(raw) == "/glances"
+
+
+@pytest.mark.parametrize("raw", ["", "/", "  "])
+def test_an_empty_url_prefix_means_no_prefix(raw):
+    from glances.webserver import normalise_url_prefix
+
+    assert normalise_url_prefix(raw) == ""
+
+
+def test_url_prefix_serves_everything_under_the_prefix_only(config_factory, store):
+    """v4 semantics: the proxy keeps the prefix, every route lives under it (probes included)."""
+    app = _prefixed_app(config_factory, store)
+    with TestClient(app) as client:
+        assert client.get("/glances/status").status_code == 200
+        assert client.get("/glances/healthz").status_code == 200
+        assert client.get("/glances/api/5/pluginslist").status_code == 200
+        assert client.get("/glances/").status_code == 200
+        assert client.get("/glances/browser").status_code == 200
+        assert client.get("/glances/static/glances.js").status_code == 200
+        for outside in ("/status", "/api/5/pluginslist", "/", "/static/glances.js", "/glancesX/status"):
+            assert client.get(outside).status_code == 404, outside
+
+
+def test_url_prefix_redirects_the_bare_prefix_to_its_slash(config_factory, store):
+    """The WebUI loads `static/…` and `api/5/…` relatively: `/glances` must become `/glances/`."""
+    app = _prefixed_app(config_factory, store)
+    with TestClient(app, follow_redirects=False) as client:
+        response = client.get("/glances?x=1")
+    assert response.status_code == 307
+    assert response.headers["location"] == "/glances/?x=1"
+
+
+def test_url_prefix_keeps_the_security_headers_on_its_404(config_factory, store):
+    app = _prefixed_app(config_factory, store)
+    with TestClient(app) as client:
+        assert client.get("/status").headers["x-frame-options"] == "DENY"
+
+
+def test_url_prefix_keeps_the_probes_and_the_token_route_unauthenticated(config_factory, store):
+    app = _prefixed_app(config_factory, store, password=hash_password("hunter2"))
+    with TestClient(app) as client:
+        assert client.get("/glances/status").status_code == 200
+        assert client.get("/glances/healthz").status_code == 200
+        assert client.get("/glances/api/5/pluginslist").status_code == 401
+        assert client.get("/glances/").status_code == 401
+        token = client.post("/glances/api/5/token", headers=_basic_header("glances", "hunter2"))
+        assert token.status_code == 200
+        bearer = {"Authorization": f"Bearer {token.json()['access_token']}"}
+        assert client.get("/glances/api/5/pluginslist", headers=bearer).status_code == 200
+
+
+def test_url_prefix_keeps_the_probes_out_of_the_rate_limit(config_factory, store):
+    app = _prefixed_app(config_factory, store, rate_limit_per_minute=1, rate_limit_burst=1)
+    with TestClient(app) as client:
+        assert [client.get("/glances/status").status_code for _ in range(3)] == [200, 200, 200]
+        assert [client.get("/glances/api/5/pluginslist").status_code for _ in range(2)] == [200, 429]
+
+
+def test_url_prefix_keeps_the_probes_from_waking_the_scheduler(config_factory, store):
+    app = _prefixed_app(config_factory, store)
+    calls = []
+    app.state.on_activity = lambda: calls.append(1)
+    with TestClient(app) as client:
+        client.get("/glances/status")
+        assert calls == []
+        client.get("/glances/api/5/pluginslist")
+        assert calls == [1]
+
+
+def test_url_prefix_points_the_api_doc_at_the_prefixed_schema(config_factory, store):
+    app = _prefixed_app(config_factory, store)
+    with TestClient(app) as client:
+        assert "/glances/openapi.json" in client.get("/glances/docs").text
+        assert client.get("/glances/openapi.json").status_code == 200
+
+
+def test_url_prefix_serves_mcp_under_the_prefix(config_factory, store):
+    pytest.importorskip("mcp")
+    from glances.webserver import attach_mcp
+
+    config = config_factory(enable_mcp="true", url_prefix="/glances/")
+    app = build_app(config=config, store=store, args=argparse.Namespace(bind="0.0.0.0", disable_webui=True))
+    assert attach_mcp(app, config=config, store=store, plugins=[]) is True
+    with TestClient(app, base_url="http://localhost:61208") as client:
+        resp = client.post("/glances/mcp", json=_MCP_INIT, headers=_MCP_HEADERS)
+        assert resp.status_code == 200
+        assert '"serverInfo"' in resp.text
+        assert client.post("/mcp", json=_MCP_INIT, headers=_MCP_HEADERS).status_code == 404
+
+
+def test_no_url_prefix_changes_nothing(config_factory, store):
+    app = build_app(config=config_factory(), store=store, args=_args())
+    with TestClient(app) as client:
+        assert client.get("/status").status_code == 200
+        assert client.get("/glances/status").status_code == 404

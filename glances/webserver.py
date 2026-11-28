@@ -46,7 +46,7 @@ from typing import TYPE_CHECKING, Any
 from urllib.parse import urlsplit
 
 from fastapi import FastAPI, Request
-from fastapi.responses import FileResponse, JSONResponse
+from fastapi.responses import FileResponse, JSONResponse, PlainTextResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
 from starlette.datastructures import Headers, MutableHeaders
 from starlette.middleware.cors import CORSMiddleware
@@ -57,7 +57,7 @@ from glances import __apiversion__, __version__
 from glances.alerts import GlancesAlerts
 from glances.config import GlancesConfig
 from glances.plugins.plugin.base import GlancesPluginBase
-from glances.ratelimit import RateLimitMiddleware
+from glances.ratelimit import RateLimitMiddleware, route_path
 from glances.routes import build_router
 from glances.security import JWTHandler, KnownCredentials, check_basic, decode_basic, is_password_hash
 from glances.stats_store import StatsStore
@@ -96,9 +96,8 @@ _DEFAULT_JWT_EXPIRE_MINUTES = 60
 _DEFAULT_AUTH_FAIL_PER_MINUTE = 10
 
 # WebUI assets. `public/` holds the webpack output and is committed; the
-# templates directory holds the root documents. Both are package data, not
-# user-writable paths -- a UI served from a config-specified directory would
-# be an arbitrary-file-read surface.
+# templates directory holds the root documents. Both are package data;
+# `[outputs] webui_root_path` may point elsewhere (see `_webui_paths`).
 _WEBUI_ROOT = Path(__file__).parent / "outputs" / "static"
 _STATIC_PATH = _WEBUI_ROOT / "public"
 _TEMPLATE_PATH = _WEBUI_ROOT / "templates"
@@ -179,6 +178,10 @@ def build_app(
     _wire_cors(app, config)
     _wire_rate_limit(app, config)
     _wire_trusted_hosts(app, config, args)
+    url_prefix = normalise_url_prefix(config.get("outputs", "url_prefix", ""))
+    app.state.url_prefix = url_prefix  # "" or "/glances": the URLs the CLI logs
+    if url_prefix:
+        app.add_middleware(_UrlPrefixMiddleware, prefix=url_prefix)
     # Outermost: every response gets the headers, a refused request included.
     app.add_middleware(_SecurityHeadersMiddleware, cors_origins=_csv_to_list(config.get("outputs", "cors_origins", [])))
 
@@ -186,7 +189,7 @@ def build_app(
     app.include_router(build_router())
 
     if args is not None and not getattr(args, "disable_webui", False):
-        _wire_webui(app, browser=bool(getattr(args, "browser", False)))
+        _wire_webui(app, config, browser=bool(getattr(args, "browser", False)))
 
     if not _auth_is_configured(config):
         logger.warning(
@@ -341,7 +344,33 @@ def attach_mcp(
 # ---------------------------------------------------------- WebUI
 
 
-def _wire_webui(app: FastAPI, browser: bool = False) -> None:
+def _webui_paths(config: GlancesConfig) -> tuple[Path, Path]:
+    """The WebUI's `public/` and `templates/` folders.
+
+    `[outputs] webui_root_path` (v4 #2021): a distribution that does not ship
+    the WebUI lets the user put it in a folder of their choice, laid out as in
+    v4: `<webui_root_path>/static/public` and `<webui_root_path>/static/templates`.
+    The folder is the operator's choice, and only its two subfolders are
+    served: `StaticFiles` refuses any path out of `public/`. A folder that holds
+    no WebUI is ignored with a warning, so a typo does not take the UI down.
+    """
+    configured = str(config.get("outputs", "webui_root_path", "") or "").strip()
+    if configured:
+        root = Path(configured).expanduser() / "static"
+        static, templates = root / "public", root / "templates"
+        if static.is_dir() and (templates / "index.html").is_file():
+            logger.info("WebUI served from %s ([outputs] webui_root_path)", root)
+            return static, templates
+        logger.warning(
+            "[outputs] webui_root_path=%s holds no WebUI (%s and %s are needed): serving the packaged WebUI",
+            configured,
+            static,
+            templates / "index.html",
+        )
+    return _STATIC_PATH, _TEMPLATE_PATH
+
+
+def _wire_webui(app: FastAPI, config: GlancesConfig, browser: bool = False) -> None:
     """Mount the WebUI assets and the root document.
 
     No route-collision guard is needed: the v5 router carries
@@ -355,22 +384,25 @@ def _wire_webui(app: FastAPI, browser: bool = False) -> None:
     v4). Nothing security-related is added here, and nothing may be bypassed.
 
     No Jinja2: v4 templates its index only to interpolate ``url_prefix`` and
-    ``refresh_time``. v5 has no ``url_prefix``, and the refresh rate is
-    already reachable as ``[global] refresh`` through ``/api/5/config``.
+    ``refresh_time``. The v5 WebUI loads its assets and the API with relative
+    URLs, so ``url_prefix`` needs no templating (``_UrlPrefixMiddleware``), and
+    the refresh rate is already reachable as ``[global] refresh`` through
+    ``/api/5/config``.
     """
-    index = _TEMPLATE_PATH / "index.html"
-    if not _STATIC_PATH.is_dir() or not index.is_file():
+    static_path, template_path = _webui_paths(config)
+    index = template_path / "index.html"
+    if not static_path.is_dir() or not index.is_file():
         # Source checkout with no build, or a trimmed package. The REST API
         # must still come up: a missing UI is not a reason to refuse to serve
         # stats. Warn loudly enough to be actionable.
         logger.warning(
             "WebUI assets not found (%s). Serving the REST API only — run `npm run build` in %s.",
-            _STATIC_PATH,
+            static_path,
             _WEBUI_ROOT,
         )
         return
 
-    app.mount("/static", _NoCacheStaticFiles(directory=_STATIC_PATH), name="static")
+    app.mount("/static", _NoCacheStaticFiles(directory=static_path), name="static")
 
     @app.get("/", response_class=FileResponse, include_in_schema=False)
     async def index_page() -> FileResponse:
@@ -379,16 +411,58 @@ def _wire_webui(app: FastAPI, browser: bool = False) -> None:
     if browser:
         # `-s --browser` (P3-6): the server list, from /api/5/serverslist.
         # Same middlewares as `/`: a configured password protects it too.
-        browser_page = _TEMPLATE_PATH / "browser.html"
+        browser_page = template_path / "browser.html"
 
         @app.get("/browser", response_class=FileResponse, include_in_schema=False)
         async def browser_index() -> FileResponse:
             return FileResponse(browser_page, media_type="text/html")
 
-    logger.info("Glances Web User Interface enabled at /")
+    logger.info("Glances Web User Interface enabled at %s/", app.state.url_prefix)
 
 
 # ---------------------------------------------------------- middlewares
+
+
+def normalise_url_prefix(raw: Any) -> str:
+    """`[outputs] url_prefix` as `/glances`: one leading slash, no trailing one; "" for none.
+
+    v4 documents the key with a mandatory final slash (`/glances/`): both forms are accepted.
+    """
+    segments = [part for part in str(raw or "").strip().split("/") if part]
+    return "/" + "/".join(segments) if segments else ""
+
+
+class _UrlPrefixMiddleware:
+    """`[outputs] url_prefix` (v4): serve every route under the prefix, for a
+    reverse proxy that forwards the path as it received it.
+
+    Pure ASGI. The prefix becomes the request's `root_path`: Starlette's routing,
+    the static files and the MCP mount strip it, FastAPI prefixes the API doc
+    with it, and the middlewares compare `route_path(scope)`. A path outside the
+    prefix gets 404, the probes included (v4 parity). The bare prefix redirects
+    to its slash: the WebUI loads `static/…` and `api/5/…` relatively.
+    """
+
+    def __init__(self, app, prefix: str) -> None:  # noqa: ANN001
+        self.app = app
+        self.prefix = prefix
+
+    async def __call__(self, scope, receive, send) -> None:  # noqa: ANN001
+        if scope["type"] not in ("http", "websocket"):
+            await self.app(scope, receive, send)
+            return
+        path = scope["path"]
+        if scope["type"] == "http" and path == self.prefix:
+            query = scope.get("query_string", b"").decode("latin-1")
+            await RedirectResponse(f"{self.prefix}/" + (f"?{query}" if query else ""))(scope, receive, send)
+            return
+        if not path.startswith(f"{self.prefix}/"):
+            if scope["type"] == "http":
+                await PlainTextResponse("Not Found", status_code=404)(scope, receive, send)
+            else:
+                await send({"type": "websocket.close", "code": 1008})
+            return
+        await self.app(dict(scope, root_path=self.prefix), receive, send)
 
 
 class _ActivityMiddleware:
@@ -403,7 +477,7 @@ class _ActivityMiddleware:
         self.app = app
 
     async def __call__(self, scope, receive, send) -> None:  # noqa: ANN001
-        if scope["type"] in ("http", "websocket") and scope["path"] not in UNAUTH_PATHS:
+        if scope["type"] in ("http", "websocket") and route_path(scope) not in UNAUTH_PATHS:
             on_activity = scope["app"].state.on_activity
             if on_activity is not None:
                 on_activity()
@@ -578,7 +652,7 @@ def _wire_auth(app: FastAPI, config: GlancesConfig) -> None:
 
     @app.middleware("http")
     async def authenticate(request: Request, call_next):  # noqa: ANN001 — FastAPI middleware signature
-        if request.url.path in UNAUTH_PATHS:
+        if route_path(request.scope) in UNAUTH_PATHS:
             return await call_next(request)
 
         auth = request.headers.get("Authorization", "")

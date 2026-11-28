@@ -126,6 +126,19 @@ than a second one concerning the user interface:
     # Overridden on the command line by --api-doc / --no-api-doc.
     # Default is True
     #api_doc=False
+    # Folder of the WebUI static files (#2021). For a system whose Glances package
+    # does not ship the WebUI: download it into a folder, laid out as
+    # <folder>/static/public and <folder>/static/templates, and set this key.
+    # The WebUI must match the Glances version: a v4 WebUI does not work with v5.
+    # A folder that holds no WebUI is ignored, with a warning.
+    # Default is the WebUI installed with Glances
+    #webui_root_path=
+    # Serve Glances under a URL prefix, for a reverse proxy that forwards the path
+    # as it received it (e.g. https://example.com/glances/ -> http://glances:61208/glances/).
+    # Every route moves under the prefix, /status and /healthz included.
+    # A proxy that strips the prefix itself needs no setting here.
+    # Default is no prefix (/)
+    #url_prefix=/glances/
     # CORS options
     # Comma separated list of origins that should be permitted to make cross-origin requests.
     # Default is no list: no CORS header is sent
@@ -204,6 +217,32 @@ loopback address (the default) only answers ``localhost``, ``127.0.0.1`` and
 a warning. Set it behind a reverse proxy that forwards its own ``Host``, and
 on any internet-facing deployment. The MCP endpoint has its own list,
 ``mcp_allowed_hosts``.
+
+**Reverse proxy under a path.** To publish Glances at
+``https://example.com/glances/``, either:
+
+- let the proxy strip the prefix: the WebUI loads its assets and the API with
+  relative URLs, so nothing is set on the Glances side. Only the API
+  documentation (``/docs``, ``/redoc``) does not follow: it loads
+  ``/openapi.json`` from the root. With nginx (mind both final slashes)::
+
+      location /glances/ {
+          proxy_pass http://127.0.0.1:61208/;
+      }
+
+- or forward the path unchanged and set ``url_prefix=/glances/``: every route
+  moves under the prefix, ``/status`` and ``/healthz`` included, and
+  ``/glances`` redirects to ``/glances/``. With nginx::
+
+      location /glances/ {
+          proxy_pass http://127.0.0.1:61208;
+      }
+
+In both cases, set ``webui_allowed_hosts`` to the ``Host`` the proxy
+forwards, and ``forwarded_allow_ips`` to the proxy's address. A
+``glances -c`` client reaches a prefixed server with its full URL, port
+included (a URL without a port means 61208), for example
+``glances -c https://example.com:443/glances/``.
 
 **TLS.** Set both ``ssl_keyfile`` and ``ssl_certfile`` (and
 ``ssl_keyfile_password`` when the key is encrypted) to serve HTTPS. Setting

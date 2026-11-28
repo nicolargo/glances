@@ -1423,6 +1423,27 @@ def test_browser_url_logged_only_when_the_page_is_served(mounted, caplog):
     assert ("http://127.0.0.1:61208/browser" in caplog.text) is mounted
 
 
+def test_browser_url_logged_with_the_url_prefix(caplog):
+    from fastapi import FastAPI
+
+    from glances.main import log_browser_url
+
+    app = FastAPI()
+    app.get("/browser")(lambda: None)
+    app.state.url_prefix = "/glances"
+    with caplog.at_level(logging.INFO, logger="glances.main"):
+        log_browser_url(app, "127.0.0.1", 61208)
+    assert "http://127.0.0.1:61208/glances/browser" in caplog.text
+
+
+def test_mcp_url_logged_with_the_url_prefix(caplog):
+    app = _mcp_app()
+    app.state.url_prefix = "/glances"
+    assert "MCP server available at http://localhost:61208/glances/mcp (Streamable HTTP)" in _log_mcp(
+        app, "0.0.0.0", caplog=caplog
+    )
+
+
 def _mcp_app(mcp_path="/mcp", allowed_hosts=("localhost", "127.0.0.1"), auth=False):
     from types import SimpleNamespace
 
