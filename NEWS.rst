@@ -2,11 +2,11 @@
                                 Glances ChangeLog
 ==============================================================================
 
-===============
-Version 5.0.0b1
-===============
+=============
+Version 5.0.0
+=============
 
-First beta of Glances version 5, a complete rewrite of Glances:
+Glances version 5 is a complete rewrite of Glances:
 
 * an asyncio collection scheduler: each plugin is collected on its own refresh
   rate into a shared stats store, read by the TUI, the REST API, the exporters
@@ -19,8 +19,8 @@ First beta of Glances version 5, a complete rewrite of Glances:
 Glances version 4 continues on the ``support/glancesv4`` branch, which
 receives the 4.5.x bugfix and security releases.
 
-As a beta, 5.0.0b1 is published on PyPI and as versioned Docker image tags
-only: a pre-release never moves the Docker ``latest`` and ``latest-full`` tags.
+This note covers everything since Glances 4.5.9, the 5.0.0b1 and 5.0.0b2 betas
+included.
 
 **BREAKING CHANGES:**
 
@@ -84,6 +84,18 @@ Configuration file:
   (CVE-2026-33641)
 * The graph export writes by default in ``$XDG_DATA_HOME/glances/graphs``
   (``~/.local/share/glances/graphs``), not in the shared temporary folder
+* Option names keep their case (``/srv/Data`` and ``/srv/data`` are two
+  mount points); a lower-case key still matches a mixed-case item
+
+Exports:
+
+* MQTT and Prometheus: a collection item whose key holds a dot (VLAN
+  ``eth0.100``, mount point ``/mnt/v1.2``) stays one item. MQTT publishes
+  ``<plugin>/eth0_100/rx`` (Glances 4: ``<plugin>/eth0/100/rx``) and no longer
+  nests it in its parent interface; Prometheus exports
+  ``glances_network_rx{interface_name="eth0.100"}``
+* OpenTSDB metric names are reduced to ``[A-Za-z0-9_./-]`` (a mount point with
+  a space stopped the export of the rest of the plugin)
 
 TUI:
 
@@ -92,6 +104,10 @@ TUI:
 * Process management: ``F4`` opens the process filter (Glances 4: ``ENTER``) and
   ``ENTER`` pins the selected process for its extended stats (Glances 4: ``e``)
 * The trend arrows next to MEM, SWAP and LOAD are removed
+* The TIME column of the alerts shows the date and the time
+  (``YY-MM-DD HH:MM:SS``)
+* The vms ``Name`` column is renamed ``VM``, and its columns are aligned with
+  the containers block
 * The containers block has no ``CONTAINERS N (served by …)`` title row any more:
   the ``CONTAINER`` column header is the title
 
@@ -177,7 +193,7 @@ Security (post-cutover audit of 2026-10-17):
 * ``glances --set-password`` prints ``pbkdf2_sha256$600000$<salt>$<hex>``
   (PBKDF2-SHA256, 600 000 iterations, a 32-byte key): the server no longer does
   four times the work of an attacker testing a candidate. The ``<salt>$<hex>``
-  hashes of 5.0.0b1 are still accepted
+  hashes written by the 5.0.0 betas are still accepted
 * Without a password, ``/api/5/args`` only returns the flags the WebUI reads
   (``--fahrenheit``, ``--percpu``, ``--hide-public-info``...); the whole
   (redacted) argument list, export file paths and process filter included,
@@ -191,6 +207,10 @@ Security (post-cutover audit of 2026-10-17):
 * ``ip`` plugin: the public API client speaks http(s) only, a redirect to
   another scheme (``ftp://``, ``file:``) is refused instead of reaching the
   private network through urllib's default handlers
+* Central browser: a server discovered by Zeroconf can no longer redirect the
+  poller, nor the client opened from the browser, to another address
+  (GHSA-jrpw-qg6j-vqv3). ``-c`` and ``[serverlist]`` servers still follow
+  redirects (a reverse proxy may send one)
 * ``--stdout``, ``--stdout-csv`` and ``--fetch`` replace the terminal control
   characters of a stat value by ``?`` as the TUI does; ``--fetch-template`` is
   rendered in a Jinja2 sandbox; ``--issue`` also redacts the container names
@@ -205,12 +225,46 @@ Security (post-cutover audit of 2026-10-17):
   Glances); the unused ``system_exec`` helper and the ``uninstall.sh`` script
   (it needed the removed ``setup.py``; use ``pip uninstall glances``) are gone
 
+Enhancements:
+
+* AI health report, on request: the ``H`` key (TUI and WebUI), the "AI report"
+  button of the WebUI alerts or ``POST /api/5/llm_reporter/request``. An LLM
+  describes the current metrics, their trends, the alert incidents and the top
+  processes. Opt-in through the new ``[llm_reporter]`` section (LiteLLM,
+  Anthropic, OpenAI or a local Ollama)
+* WebUI user themes: ``[outputs] theme`` also accepts the path of a CSS file
+  (see ``conf/sample_theme.css``)
+* WebUI: the history curves are coloured by threshold level, and the CPU total
+  has its history
+* Alerts: a STATE column (ongoing / resolved); an ongoing incident shows its
+  current level, its glyph the peak level
+* ``/api/5/all/msgpack``: all the stats in one MessagePack answer
+* ``[outputs] url_prefix``: serve Glances under a path, for a reverse proxy
+  which forwards it unchanged (``/status`` and ``/healthz`` move under the
+  prefix too). A proxy which strips the prefix needs no setting: the WebUI uses
+  relative URLs
+* ``[outputs] webui_root_path``: serve the WebUI from another folder, for a
+  distribution which does not ship it
+* ``[containers] no_stats``: do not collect the stats of the matching Docker
+  containers at all (#3703)
+* ``[processlist] disable_virtual_memory`` hides the VIRT column
+* ``[vms] virsh_extra_option`` passes options to ``virsh`` (for example
+  ``-c qemu:///system``)
+* GPU: real Intel GPU load from the fdinfo engine counters, Intel temperature
+  from hwmon, ARM GPU temperature from the SoC thermal zone when there is no
+  hwmon, and each card's temperature in the multi-GPU view. A temperature
+  already shown by the sensors plugin (AMD, Intel) is not repeated, and
+  ``[gpu] hide_temperature`` hides it
+* psutil 8 is supported, as is Python 3.15
+
 Special notes for package maintainers:
 
 * Minimal Python version is now 3.11 (Python 3.10 is end-of-life)
 * Core dependencies are psutil, requests, jinja2, shtab (all but Windows) and
   windows-curses (Windows only): defusedxml and packaging are no longer needed
 * The ``snmp`` and ``sparklines`` extras are removed
+* New optional extras for the AI report: ``llm-litellm`` (litellm, tenacity),
+  ``llm-anthropic``, ``llm-openai`` and ``llm-ollama``
 * The Docker images run ``python -m glances`` with
   ``/etc/glances/glances.conf`` (copied from ``docker-compose/glances.conf``) and
   expose port 61208 only
