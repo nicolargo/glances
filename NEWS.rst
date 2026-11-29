@@ -6,7 +6,7 @@
 Version 5.0.0
 =============
 
-Glances version 5 is a complete rewrite of Glances:
+Glances version 5 is a complete refactoring of Glances:
 
 * an asyncio collection scheduler: each plugin is collected on its own refresh
   rate into a shared stats store, read by the TUI, the REST API, the exporters
@@ -14,20 +14,15 @@ Glances version 5 is a complete rewrite of Glances:
 * a REST API served by FastAPI under ``/api/5``, with a new data model
 * a new curses TUI and a new Vue 3 WebUI
 * a new exporter base shared by all the export modules
-* a new alerts engine
+* a new alerts engine with an optional health IA report.
 
 Glances version 4 continues on the ``support/glancesv4`` branch, which
-receives the 4.5.x bugfix and security releases.
-
-This note covers everything since Glances 4.5.9, the 5.0.0b1 and 5.0.0b2 betas
-included.
+receives the 4.5.x security releases.
 
 **BREAKING CHANGES:**
 
 Command line:
 
-* The ``glances`` command runs Glances 5 (the ``glances-v5`` command used during
-  the development of version 5 is gone)
 * The XML-RPC server and client are removed (no more port 61209). ``-s/--server``
   now runs the REST API and WebUI server on port 61208 (``-w/--webserver`` is kept
   as an alias), and ``-c/--client`` connects the TUI to a Glances 5 server through
@@ -268,6 +263,17 @@ Special notes for package maintainers:
 * The Docker images run ``python -m glances`` with
   ``/etc/glances/glances.conf`` (copied from ``docker-compose/glances.conf``) and
   expose port 61208 only
+
+And finally a big thank to all the contributors: 
+Luis Figueroa (LuisFigueroaG), Shahnawaz106 (Shahnawaz106), RazCrimson (RazCrimson), 
+Daniel Yakubu (dyakubu), xu91102 (xu91102), Raphael Erik Hviding (TheSkyentist), 
+Param Tanna (ParamTanna), snowyukitty (snowyukitty), joyhsia (joyhsia), 
+anasdahani220 (anasdahani220), XXXXXQ-0206 (XXXXXQ-0206), 
+Shashwat Pratap Singh (Shrinet82), Santhi Prakash (santhiprakash), 
+Ryan Chou (ryanchou1994), Meer Khurram (imeerkhurram), 
+Jonatha Costa (JonathaCosta10), sgreadly (sgreadly), flyingnobita (flyingnobita), 
+cf3901646 (cf3901646), OrangeJuice (Juice-de-Orange), Lucas Barros (lbarrosby), 
+Iain (NotAFlightRisk), Enes Uygur (Enesuygurs) and arsten Haerle (chaerle).
 
 =============
 Version 4.5.9
