@@ -59,6 +59,7 @@ dev = [
 action = ["chevron"]
 # all but not dev
 all = ["glances[action,browser,cloud,containers,export,gpu,graph,llm-anthropic,llm-litellm,llm-ollama,llm-openai,mcp,raid,sensors,smart,web,wifi]"]
+server = ["glances[browser,mcp,web]"]
 browser = ["zeroconf"]
 cloud = ["requests>=2.32.4"]
 containers = [

@@ -8,7 +8,7 @@
 
 .. image:: ./docs/_static/Glances\ Logo.svg
    :height: 256
-   :width: 233    
+   :width: 233
    :align: center
 An Eye on your System
 
@@ -74,26 +74,27 @@ An Eye on your System
 
 .. warning::
 
-    **Try Glances 5 (beta)** — for testing only:
+    **Try Glances 5 (RC)** — for testing only:
 
-    - it is a **beta**: expect bugs, and **do not use it in production**;
+    - it is a **RC**: expect bugs, and **do not use it in production**;
     - the **API is broken compared to Glances 4**: the REST API moves from ``/api/4``
       to ``/api/5``, the Python API is new, and a Glances 5 client only talks to a
       Glances 5 server (no XML-RPC anymore);
     - configuration files from Glances 4 are read, but some options changed.
 
-    Install the beta from TestPyPI in a dedicated virtual environment
+    Install the RC from PyPI in a dedicated virtual environment
     (dependencies still come from PyPI):
 
     .. code-block:: console
 
         python3 -m venv ~/.venv-glances5
         source ~/.venv-glances5/bin/activate
-        pip install --pre --index-url https://test.pypi.org/simple/ \
-            --extra-index-url https://pypi.org/simple/ 'glances[web]>=5.0.0b1'
+        pip install 'glances[web]>=5.0.0rc1'
         glances --version
 
-    Or run the ``nicolargo/glances:dev`` Docker image (built from this branch).
+    For a full version with all features, install 'glances[all]>=5.0.0rc1' or run the ``nicolargo/glances:dev``
+    Docker image (built from this branch).
+
     Please report what you find in the GitHub `issues <https://github.com/nicolargo/glances/issues>`__.
 
 Summary 🌟

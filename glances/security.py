@@ -47,9 +47,14 @@ import logging
 import secrets
 import uuid
 from datetime import UTC, datetime, timedelta
+from typing import TYPE_CHECKING
 
-import anyio
-import jwt
+if TYPE_CHECKING:
+    import anyio
+
+# `anyio` and `jwt` are imported where they are used: both come with the
+# `[web]` extra only, and `glances.main` imports this module for
+# `hash_password` in every mode, standalone TUI included.
 
 logger = logging.getLogger(__name__)
 
@@ -134,11 +139,17 @@ def verify_password(plaintext: str, stored: str) -> bool:
 # can no longer fill the thread pool and the host's cores (security audit
 # 2026-10-17, A1 / W-2). Good credentials are checked once, then remembered
 # (`KnownCredentials`), so this never queues the users already logged in.
-_VERIFY_LIMITER = anyio.CapacityLimiter(2)
+# Created on first use, then shared by every caller: the cap stays process-wide.
+_VERIFY_LIMITER: anyio.CapacityLimiter | None = None
 
 
 async def verify_password_in_thread(plaintext: str, stored: str) -> bool:
     """`verify_password` off the event loop, at most two checks at a time."""
+    import anyio
+
+    global _VERIFY_LIMITER
+    if _VERIFY_LIMITER is None:
+        _VERIFY_LIMITER = anyio.CapacityLimiter(2)
     return await anyio.to_thread.run_sync(verify_password, plaintext, stored, limiter=_VERIFY_LIMITER)
 
 
@@ -235,6 +246,8 @@ class JWTHandler:
         return self._secret_was_generated
 
     def create_access_token(self, username: str) -> str:
+        import jwt
+
         now = datetime.now(UTC)
         payload = {
             "sub": username,
@@ -246,6 +259,8 @@ class JWTHandler:
 
     def verify_token(self, token: str) -> str | None:
         """Return the ``sub`` claim if ``token`` is valid, else ``None``."""
+        import jwt
+
         if not token:
             return None
         try:

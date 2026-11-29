@@ -762,10 +762,14 @@ def test_importing_main_does_not_pull_the_web_stack():
     ~10.8 MB of RSS and ~0.2s of startup CPU for code it never runs.
     Checked in a subprocess: another test in this session may already have
     imported FastAPI, which would mask the regression here.
+
+    `anyio` and `jwt` come with the `[web]` extra only: importing them from
+    `glances.security` at module level broke `glances` in a venv with no
+    extra (5.0.0rc1, `ModuleNotFoundError: No module named 'anyio'`).
     """
     code = (
         "import glances.main, sys;"
-        "print(sorted(m for m in ('fastapi', 'pydantic', 'starlette', 'uvicorn') if m in sys.modules))"
+        "print(sorted(m for m in ('anyio', 'fastapi', 'jwt', 'pydantic', 'starlette', 'uvicorn') if m in sys.modules))"
     )
     result = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, check=True)
     assert result.stdout.strip() == "[]"

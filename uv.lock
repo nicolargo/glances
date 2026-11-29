@@ -1582,6 +1582,16 @@ raid = [
 sensors = [
     { name = "batinfo", marker = "sys_platform == 'linux'" },
 ]
+server = [
+    { name = "fastapi" },
+    { name = "mcp" },
+    { name = "msgpack", marker = "sys_platform != 'win32'" },
+    { name = "pyjwt" },
+    { name = "requests" },
+    { name = "starlette" },
+    { name = "uvicorn" },
+    { name = "zeroconf" },
+]
 smart = [
     { name = "pysmart" },
 ]
@@ -1630,6 +1640,7 @@ requires-dist = [
     { name = "elasticsearch", marker = "extra == 'export'" },
     { name = "fastapi", marker = "extra == 'web'", specifier = ">=0.82.0" },
     { name = "glances", extras = ["action", "browser", "cloud", "containers", "export", "gpu", "graph", "llm-anthropic", "llm-litellm", "llm-ollama", "llm-openai", "mcp", "raid", "sensors", "smart", "web", "wifi"], marker = "extra == 'all'" },
+    { name = "glances", extras = ["browser", "mcp", "web"], marker = "extra == 'server'" },
     { name = "graphitesender", marker = "extra == 'export'" },
     { name = "influxdb", marker = "extra == 'export'", specifier = ">=1.0.0" },
     { name = "influxdb-client", marker = "extra == 'export'" },
@@ -1670,7 +1681,7 @@ requires-dist = [
     { name = "windows-curses", marker = "sys_platform == 'win32'" },
     { name = "zeroconf", marker = "extra == 'browser'" },
 ]
-provides-extras = ["action", "all", "browser", "cloud", "containers", "export", "gpu", "graph", "llm-anthropic", "llm-litellm", "llm-ollama", "llm-openai", "mcp", "raid", "sensors", "smart", "web", "wifi"]
+provides-extras = ["action", "all", "server", "browser", "cloud", "containers", "export", "gpu", "graph", "llm-anthropic", "llm-litellm", "llm-ollama", "llm-openai", "mcp", "raid", "sensors", "smart", "web", "wifi"]
 
 [package.metadata.requires-dev]
 dev = [
