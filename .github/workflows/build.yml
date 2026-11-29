@@ -27,6 +27,13 @@ jobs:
           --user
       - name: Build a binary wheel and a source tarball
         run: python3 -m build
+      - name: Check the distribution packages render on PyPI
+        run: >-
+          python3 -m
+          pip install
+          twine
+          --user
+          && python3 -m twine check --strict dist/*
       - name: Store the distribution packages
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:

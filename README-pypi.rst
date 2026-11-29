@@ -35,7 +35,7 @@ Monitor the local machine in your terminal:
 
     $ glances
 
-.. image:: ./docs/_static/glances-summary.png
+.. image:: https://github.com/nicolargo/glances/raw/refs/heads/develop/docs/_static/glances-summary.png
 
 Press ``h`` in the interface to display the hotkeys.
 
@@ -51,7 +51,7 @@ Start the Web server (REST API and WebUI):
 (``-w`` is an alias of ``-s``) and enter the URL ``http://localhost:61208`` in your
 favorite web browser.
 
-.. image:: ./docs/_static/glances-webui-with-alert.png
+.. image:: https://github.com/nicolargo/glances/raw/refs/heads/develop/docs/_static/glances-webui-with-alert.png
 
 The server listens on ``127.0.0.1`` by default. To reach it from another machine,
 listen on all interfaces with ``-B 0.0.0.0`` (or ``bind_address`` in the ``[outputs]``
@@ -59,11 +59,11 @@ section of the configuration file) and enter the URL ``http://<ip>:61208``.
 
 It's also propose additional features like charts:
 
-.. image:: ./docs/_static/webui-cpu-chart.png
+.. image:: https://github.com/nicolargo/glances/raw/refs/heads/develop/docs/_static/webui-cpu-chart.png
 
 and alerts summary:
 
-.. image:: ./docs/_static/webui-alert-list.png
+.. image:: https://github.com/nicolargo/glances/raw/refs/heads/develop/docs/_static/webui-alert-list.png
 
 The same server exposes a HTTP/RESTful API under ``/api/5``, see the `RestfulApi`_
 documentation. It is **not protected by default**, see `Advanced usage 🔧`_ to set a
@@ -84,7 +84,7 @@ and display it in the terminal of another machine:
 
     client$ glances -c <server_ip>
 
-.. image:: ./docs/_static/glances-client-server.png
+.. image:: https://github.com/nicolargo/glances/raw/refs/heads/develop/docs/_static/glances-client-server.png
 
 The client reads the stats from the server REST API (use ``--password`` to be
 prompted for the server password). A Glances 5 client only talks to a Glances 5 server.
@@ -99,7 +99,7 @@ List all Glances servers available on your network (Zeroconf) or defined in the
 
     $ glances --browser
 
-.. image:: ./docs/_static/browser.png
+.. image:: https://github.com/nicolargo/glances/raw/refs/heads/develop/docs/_static/browser.png
 
 5. WebUI browser
 ----------------
@@ -110,7 +110,7 @@ The same servers list, served in a Web page at ``http://<ip>:61208/browser``:
 
     $ glances -s --browser
 
-.. image:: ./docs/_static/screenshot-webui-browser.png
+.. image:: https://github.com/nicolargo/glances/raw/refs/heads/develop/docs/_static/screenshot-webui-browser.png
 
 6. MCP server
 -------------
@@ -129,7 +129,7 @@ Plug it into your AI assistant (here `opencode`_) and ask it for the state of th
 
     $ opencode mcp add glances --url http://localhost:61208/mcp
 
-.. image:: ./docs/_static/screenshot-mcp-opencode.png
+.. image:: https://github.com/nicolargo/glances/raw/refs/heads/develop/docs/_static/screenshot-mcp-opencode.png
 
 See the `McpApi`_ documentation for client configuration and usage.
 
@@ -142,7 +142,7 @@ Get (and share) a quick look of a machine, then exit:
 
     $ glances --fetch
 
-.. image:: ./docs/_static/screenshot-fetch.png
+.. image:: https://github.com/nicolargo/glances/raw/refs/heads/develop/docs/_static/screenshot-fetch.png
 
 The output can be customized with a Jinja template (``--fetch-template``),
 see the `Fetch`_ documentation.
@@ -478,15 +478,8 @@ License 📜
 
 Glances is distributed under the LGPL version 3 license. See ``COPYING`` for more details.
 
-.. raw:: html
-
-   <div align="center">
-
-.. image:: ./docs/_static/glances-responsive-webdesign.png
-
-.. raw:: html
-
-   </div>
+.. image:: https://github.com/nicolargo/glances/raw/refs/heads/develop/docs/_static/glances-responsive-webdesign.png
+   :align: center
 
 .. _psutil: https://github.com/giampaolo/psutil
 .. _pipx: https://pipx.pypa.io/

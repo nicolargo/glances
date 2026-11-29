@@ -166,6 +166,11 @@ lint-readme: ## Lint the main README.rst file
 	$(UV_RUN) run rstcheck README.rst
 	$(UV_RUN) run rstcheck README-pypi.rst
 
+check-dist: ## Build the sdist/wheel and check they render on PyPI (twine check --strict)
+	rm -rf dist/
+	$(UV_RUN) build
+	$(UV_RUN) tool run twine check --strict dist/*
+
 codespell: ## Run codespell to fix common misspellings in text files
 	$(UV_RUN) run codespell -S .git,./docs/_build,./Glances.egg-info,./venv*,./glances/outputs,*.svg -L hart,bu,te,statics -w
 
