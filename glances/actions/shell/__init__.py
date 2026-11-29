@@ -69,7 +69,6 @@ class ShellAction(GlancesActionBase):
     """Run a command on alert."""
 
     action_name: ClassVar[str] = "action"
-    # chevron is a core Glances dependency — no extra requires.
     requires: ClassVar[list[str]] = []
 
     def __init__(self, config: Any = None) -> None:
