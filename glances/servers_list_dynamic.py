@@ -8,6 +8,7 @@
 
 """Manage autodiscover Glances server (thk to the ZeroConf protocol)."""
 
+import ipaddress
 import socket
 import sys
 
@@ -35,6 +36,24 @@ if zeroconf_tag:
 # Recent versions of the zeroconf python package doesn't like a zeroconf type that ends with '._tcp.'.
 # Correct issue: zeroconf problem with zeroconf_type = "_%s._tcp." % 'glances' #888
 zeroconf_type = "_{}._tcp.local.".format('glances')
+
+
+def _is_routable(address):
+    """A unicast address the browser may poll: an announcement is not trusted to
+    point it at loopback, link-local (169.254.169.254), multicast, 0.0.0.0,
+    broadcast or a reserved range (GHSA-jrpw-qg6j-vqv3)."""
+    try:
+        ip = ipaddress.ip_address(address)
+    except ValueError:
+        return False
+    return not (
+        ip.is_loopback
+        or ip.is_link_local
+        or ip.is_multicast
+        or ip.is_unspecified
+        or ip.is_reserved
+        or ip == ipaddress.IPv4Address("255.255.255.255")
+    )
 
 
 class AutoDiscovered:
@@ -112,6 +131,9 @@ class GlancesAutoDiscoverListener:
             new_server_ip = socket.inet_ntoa(address)
             new_server_port = info.port
             new_server_protocol = info.properties[b'protocol'].decode() if b'protocol' in info.properties else 'rpc'
+            if not _is_routable(new_server_ip):
+                logger.warning(f"Zeroconf server {srv_name} ignored: it announced a non-routable address")
+                return False
 
             # Add server to the global dict
             self.servers.add_server(

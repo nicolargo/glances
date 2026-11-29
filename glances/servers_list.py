@@ -219,8 +219,11 @@ class GlancesServersList:
         return server
 
     def __update_stats_rest(self, uri, server):
+        # A discovered server is untrusted: following its redirects would let it
+        # pick the URL requested, past the address check (GHSA-jrpw-qg6j-vqv3).
+        follow = server.get('type') != 'DYNAMIC'
         try:
-            requests.get(f'{uri}/status', timeout=3)
+            requests.get(f'{uri}/status', timeout=3, allow_redirects=follow)
         except requests.exceptions.RequestException as e:
             logger.debug(f"Error while grabbing stats form server ({e})")
             server['status'] = 'OFFLINE'
@@ -237,19 +240,23 @@ class GlancesServersList:
             request_uri = f'{uri}/' + requests.utils.quote(request_uri)
             # Value
             try:
-                r = requests.get(request_uri, timeout=3)
+                r = requests.get(request_uri, timeout=3, allow_redirects=follow)
             except requests.exceptions.RequestException as e:
                 logger.debug(f"Error while grabbing stats form server ({e})")
             else:
-                if r.json() and column['field'] in r.json():
+                if r.is_redirect:
+                    logger.debug(f"Redirect from {request_uri} not followed")
+                elif r.json() and column['field'] in r.json():
                     server[server_key] = r.json()[column['field']]
             # Decoration
             try:
-                d = requests.get(request_uri + '/views', timeout=3)
+                d = requests.get(request_uri + '/views', timeout=3, allow_redirects=follow)
             except requests.exceptions.RequestException as e:
                 logger.debug(f"Error while grabbing stats view form server ({e})")
             else:
-                if d.json() and 'decoration' in d.json():
+                if d.is_redirect:
+                    logger.debug(f"Redirect from {request_uri}/views not followed")
+                elif d.json() and 'decoration' in d.json():
                     server[server_key + '_decoration'] = d.json()['decoration']
 
         return server
