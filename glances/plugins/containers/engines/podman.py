@@ -72,11 +72,9 @@ class PodmanContainerStatsFetcher:
         return stats["Stats"][0]
 
     def health_status(self) -> str | None:
-        """Return the healthcheck status (starting, healthy or unhealthy), or None.
-
-        The list API used to enumerate containers does not report health, and the
-        inspect done at start-up is a snapshot, so inspect again (health changes).
-        """
+        """Return the healthcheck status (starting, healthy or unhealthy), or None."""
+        # The list API used to enumerate containers does not report health, and the
+        # inspect done at start-up is a snapshot, so inspect again (health changes).
         if not self._has_healthcheck:
             return None
         try:
