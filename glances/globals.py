@@ -310,7 +310,7 @@ def pretty_date(ref, now=None):
     Source: https://stackoverflow.com/questions/1551382/user-friendly-time-format-in-python
     """
     now = now or datetime.now()
-    if isinstance(ref, int):
+    if isinstance(ref, (int, float)):
         diff = now - datetime.fromtimestamp(ref)
     elif isinstance(ref, datetime):
         diff = now - ref

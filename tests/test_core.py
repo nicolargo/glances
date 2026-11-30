@@ -135,6 +135,7 @@ class TestGlances(unittest.TestCase):
         self.assertEqual(pretty_date(datetime(2023, 6, 1, 0, 0), datetime(2024, 1, 1, 12, 0)), '7 months')
         self.assertEqual(pretty_date(datetime(2023, 1, 1, 0, 0), datetime(2024, 1, 1, 12, 0)), 'an year')
         self.assertEqual(pretty_date(datetime(2020, 1, 1, 0, 0), datetime(2024, 1, 1, 12, 0)), '4 years')
+        self.assertEqual(pretty_date(datetime(2024, 1, 1, 12, 0).timestamp(), datetime(2024, 1, 1, 12, 0)), 'just now')
 
     def test_024_split_esc(self):
         """Test split_esc function"""
