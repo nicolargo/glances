@@ -395,11 +395,11 @@ def _docker_container(status, health=None):
     return c
 
 
-def _podman_monitor():
+def _podman_monitor(health=None):
     m = model_mod.PodmanEngineMonitor.__new__(model_mod.PodmanEngineMonitor)
     m.engine_url = None
     m.image_cache = {}
-    m.container_stats_fetchers = {"c1": SimpleNamespace(activity_stats=_ACTIVITY)}
+    m.container_stats_fetchers = {"c1": SimpleNamespace(activity_stats=_ACTIVITY, health_status=lambda: health)}
     return m
 
 
@@ -462,6 +462,48 @@ def test_podman_started_at_is_none_when_not_running():
     # Podman keeps StartedAt after the container stops.
     stats = _podman_monitor().generate_stats(_podman_container("exited"))
     assert stats["started_at"] is None
+
+
+@pytest.mark.parametrize("health", ["starting", "healthy", "unhealthy"])
+def test_podman_running_container_with_healthcheck_reports_health(health):
+    stats = _podman_monitor(health).generate_stats(_podman_container("running"))
+    assert stats["status"] == health
+    # An unhealthy or starting container is still running: it keeps its stats.
+    assert stats["started_at"] == _STARTED_AT
+
+
+def test_podman_running_container_without_healthcheck_reports_state():
+    stats = _podman_monitor(None).generate_stats(_podman_container("running"))
+    assert stats["status"] == "running"
+
+
+def test_podman_stopped_container_ignores_health():
+    stats = _podman_monitor("healthy").generate_stats(_podman_container("exited"))
+    assert stats["status"] == "exited"
+
+
+def _podman_fetcher(inspect_data, later=None):
+    from glances.plugins.containers.engines.podman import PodmanContainerStatsFetcher
+
+    f = PodmanContainerStatsFetcher.__new__(PodmanContainerStatsFetcher)
+    f._inspect_data = inspect_data
+    f._container = MagicMock()
+    f._container.inspect.return_value = later
+    f._has_healthcheck = bool(inspect_data.get("Config", {}).get("Healthcheck"))
+    return f
+
+
+def test_podman_health_status_reads_a_fresh_inspect():
+    f = _podman_fetcher(
+        {"Config": {"Healthcheck": {"Test": ["CMD", "true"]}}}, {"State": {"Health": {"Status": "unhealthy"}}}
+    )
+    assert f.health_status() == "unhealthy"
+
+
+def test_podman_health_status_skips_inspect_without_healthcheck():
+    f = _podman_fetcher({"Config": {}})
+    assert f.health_status() is None
+    f._container.inspect.assert_not_called()
 
 
 @pytest.mark.skipif(not hasattr(time, "tzset"), reason="time.tzset is Unix-only")
