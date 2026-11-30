@@ -467,10 +467,12 @@ def auto_unit(number, low_precision=False, min_symbol='K', none_symbol='-'):
         # Avoid 0.0
         return '0'
 
+    negative = number < 0
+    magnitude = -number if negative else number
     # If a value is a float, decimal_precision is 2 else 0
     decimal_precision = 2 if isinstance(number, float) else 0
     for symbol in reversed(symbols):
-        value = float(number) / prefix[symbol]
+        value = float(magnitude) / prefix[symbol]
         if value > 1:
             decimal_precision = 0
             if value <= 9.995:
@@ -484,7 +486,8 @@ def auto_unit(number, low_precision=False, min_symbol='K', none_symbol='-'):
                     decimal_precision = min(1, decimal_precision)
             elif symbol in 'K':
                 decimal_precision = 0
-            return '{:.{decimal}f}{symbol}'.format(value, decimal=decimal_precision, symbol=symbol)
+            sign = '-' if negative else ''
+            return f'{sign}{value:.{decimal_precision}f}{symbol}'
 
     return f'{number:.{decimal_precision}f}'
 
