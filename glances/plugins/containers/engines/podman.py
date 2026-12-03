@@ -42,6 +42,12 @@ class PodmanContainerStatsFetcher:
         except Exception:
             self._inspect_data = {}
 
+        # Only containers with a healthcheck get a fresh inspect on each refresh
+        # (see health_status), so the others cost no extra API call.
+        self._has_healthcheck = bool(
+            self._inspect_data.get("Config", {}).get("Healthcheck") or self._inspect_data.get("State", {}).get("Health")
+        )
+
         # Previous stats are stored in the self._old_computed_stats variable
         # We store time data to enable rate calculations to avoid complexity for consumers of the APIs exposed.
         self._old_computed_stats = {}
@@ -64,6 +70,17 @@ class PodmanContainerStatsFetcher:
             return None
 
         return stats["Stats"][0]
+
+    def health_status(self) -> str | None:
+        """Return the healthcheck status (starting, healthy or unhealthy), or None."""
+        # The list API used to enumerate containers does not report health, and the
+        # inspect done at start-up is a snapshot, so inspect again (health changes).
+        if not self._has_healthcheck:
+            return None
+        try:
+            return self._container.inspect()["State"]["Health"]["Status"] or None
+        except Exception:
+            return None
 
     @property
     def activity_stats(self) -> dict[str, Any]:
@@ -439,6 +456,12 @@ class PodmanEngineMonitor:
         activity_stats = stats_fetcher.activity_stats
         stats.update(activity_stats)
 
+        # Show the healthcheck status in place of the run state, like the Docker
+        # engine does. The run state is kept apart for the activity check below.
+        state = container.attrs["State"]
+        if state == "running":
+            stats["status"] = stats_fetcher.health_status() or state
+
         # Additional fields
         stats["cpu_percent"] = stats["cpu"].get("total")
         stats["cpu_limit"] = stats["cpu"].get("limit")
@@ -459,7 +482,7 @@ class PodmanEngineMonitor:
         started_at = datetime.fromtimestamp(container.attrs["StartedAt"])
         stats["uptime"] = pretty_date(started_at)
         # Podman keeps StartedAt after the container stops
-        if stats["status"] in self.CONTAINER_ACTIVE_STATUS:
+        if state in self.CONTAINER_ACTIVE_STATUS:
             stats["started_at"] = int(container.attrs["StartedAt"])
 
         # Manage special chars in command (see issue#2733)
