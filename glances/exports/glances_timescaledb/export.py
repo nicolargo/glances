@@ -70,7 +70,13 @@ def normalize(value: Any) -> Any:
         if len(value) == 1 and isinstance(value[0], bool):
             return value[0]
         return ", ".join(str(v) for v in value)
-    return value
+    if value is None or isinstance(value, (bool, int, float, str)):
+        return value
+    return str(value)
+
+
+def _pg_type(value: Any) -> str:
+    return convert_types.get(type(normalize(value)).__name__, "TEXT")
 
 
 class Export(GlancesExportBase):
@@ -121,18 +127,17 @@ class Export(GlancesExportBase):
         columns = [("time", "TIMESTAMPTZ NOT NULL"), ("hostname_id", "TEXT NOT NULL")]
         if isinstance(payload, dict):
             stats = self._rename_user(plugin, payload)
-            columns += [(key, f"{convert_types[type(value).__name__]} NULL") for key, value in stats.items()]
+            columns += [(key, f"{_pg_type(value)} NULL") for key, value in stats.items()]
             return columns, ["hostname_id"], [[now, self.hostname] + [normalize(v) for v in stats.values()]]
         if isinstance(payload, list) and payload and "key" in payload[0]:
             items = [self._rename_user(plugin, item) for item in payload]
+            keys = list(dict.fromkeys(k for item in items for k in item if k != "key"))
             columns.append(("key_id", "TEXT NOT NULL"))
             columns += [
-                (key, f"{convert_types[type(value).__name__]} NULL") for key, value in items[0].items() if key != "key"
+                (k, f"{_pg_type(next((item[k] for item in items if item.get(k) is not None), None))} NULL")
+                for k in keys
             ]
-            rows = [
-                [now, self.hostname, item.get("key")] + [normalize(v) for k, v in item.items() if k != "key"]
-                for item in items
-            ]
+            rows = [[now, self.hostname, item.get("key")] + [normalize(item.get(k)) for k in keys] for item in items]
             return columns, ["hostname_id", "key_id"], rows
         return None
 

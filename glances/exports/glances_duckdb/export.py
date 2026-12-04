@@ -68,11 +68,13 @@ def normalize(value: Any) -> Any:
     """v4, verbatim: a one-item `['True']`/`['False']` list is a boolean."""
     if isinstance(value, list) and len(value) == 1 and value[0] in ["True", "False"]:
         return value[0] == "True"
-    return value
+    if value is None or isinstance(value, (bool, int, float, str, list)) or type(value) is tuple:
+        return value
+    return str(value)
 
 
 def _column(name: str, value: Any) -> str:
-    return f"{quote_identifier(name)} {convert_types[type(normalize(value)).__name__]}"
+    return f"{quote_identifier(name)} {convert_types.get(type(normalize(value)).__name__, 'VARCHAR')}"
 
 
 class Export(GlancesExportBase):
@@ -117,10 +119,11 @@ class Export(GlancesExportBase):
             columns += [_column(key, value) for key, value in payload.items()]
             return columns, [[now, self.hostname] + [normalize(v) for v in payload.values()]]
         if isinstance(payload, list) and payload and "key" in payload[0]:
+            keys = list(dict.fromkeys(k for item in payload for k in item))
             columns.append(f"{quote_identifier('key_id')} VARCHAR")
-            columns += [_column(key, value) for key, value in payload[0].items()]
+            columns += [_column(k, next((item[k] for item in payload if item.get(k) is not None), None)) for k in keys]
             rows = [
-                [now, self.hostname, f"{item.get('key')}"] + [normalize(v) for v in item.values()] for item in payload
+                [now, self.hostname, f"{item.get('key')}"] + [normalize(item.get(k)) for k in keys] for item in payload
             ]
             return columns, rows
         return None
