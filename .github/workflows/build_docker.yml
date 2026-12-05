@@ -37,10 +37,21 @@ jobs:
         run: |
           if [[ $GITHUB_REF == refs/tags/* ]]; then
             VERSION=${GITHUB_REF#refs/tags/v}
+            MAJOR=${VERSION%%.*}
+            # Final releases (vX.Y.Z, no a/b/rc suffix) of a newer major than this one
+            REMOTE_TAGS=$(git ls-remote --tags --refs "https://github.com/${GITHUB_REPOSITORY}")
+            NEWER_MAJOR=$(echo "$REMOTE_TAGS" \
+              | sed -n 's#.*refs/tags/v\([0-9][0-9]*\)\.[0-9][0-9]*\.[0-9][0-9]*$#\1#p' \
+              | awk -v m="$MAJOR" '$1 > m { print $1; exit }')
             TAG_ARRAY="[{ \"target\": \"minimal\", \"tag\": \"${VERSION}\" },"
-            TAG_ARRAY="$TAG_ARRAY { \"target\": \"minimal\", \"tag\": \"latest\" },"
-            TAG_ARRAY="$TAG_ARRAY { \"target\": \"full\", \"tag\": \"${VERSION}-full\" },"
-            TAG_ARRAY="$TAG_ARRAY { \"target\": \"full\", \"tag\": \"latest-full\" }]"
+            TAG_ARRAY="$TAG_ARRAY { \"target\": \"full\", \"tag\": \"${VERSION}-full\" }"
+            # A pre-release (4.5.10rc1...) never moves the latest tags,
+            # nor does an older major once a newer one is released (4.5.x after 5.0.0)
+            if [[ ! $VERSION =~ (a|b|rc)[0-9]+$ && -z $NEWER_MAJOR ]]; then
+              TAG_ARRAY="$TAG_ARRAY, { \"target\": \"minimal\", \"tag\": \"latest\" },"
+              TAG_ARRAY="$TAG_ARRAY { \"target\": \"full\", \"tag\": \"latest-full\" }"
+            fi
+            TAG_ARRAY="$TAG_ARRAY]"
           elif [[ $GITHUB_REF == refs/heads/develop ]]; then
             TAG_ARRAY="[{ \"target\": \"dev\", \"tag\": \"dev\" }]"
           else
