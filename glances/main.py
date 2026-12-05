@@ -1205,6 +1205,20 @@ def tui_view_options(args: argparse.Namespace) -> dict[str, Any]:
     }
 
 
+def _load_server_webserver():
+    """Import the server-only web stack with actionable missing-extra guidance."""
+    try:
+        webserver = importlib.import_module("glances.webserver")
+    except ModuleNotFoundError as error:
+        logger.critical(
+            "REST API server mode needs additional dependencies (missing %s). "
+            "Install them with: pip install 'glances[server]'",
+            error.name,
+        )
+        raise SystemExit(2) from None
+    return webserver.attach_mcp, webserver.build_app, webserver.register_plugin
+
+
 def assemble(
     args: argparse.Namespace, config: GlancesConfig
 ) -> tuple[FastAPI | None, AsyncScheduler, str, int, Tui | None]:
@@ -1305,7 +1319,7 @@ def assemble(
         # ``-s`` is headless per G2 design alignment point 1.
         # Local import — pulling FastAPI/pydantic in costs ~9 MB of RSS and
         # ~0.14s of CPU, and the TUI mode below never touches any of it.
-        from glances.webserver import attach_mcp, build_app, register_plugin
+        attach_mcp, build_app, register_plugin = _load_server_webserver()
 
         if args.api_doc is not None:
             config._merged.setdefault("outputs", {})["api_doc"] = bool(args.api_doc)
