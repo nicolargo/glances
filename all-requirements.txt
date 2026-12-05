@@ -730,9 +730,9 @@ elasticsearch==9.5.1 \
     --hash=sha256:98210cd96c256dd9936f58e1c762aba94da7db7d38d058bb0fbaf7e4b9567146 \
     --hash=sha256:a980d8888ae70c03f0a1db6b2c5e3e39bf4e235abea737f522d2fd1d2d20bb99
     # via glances
-fastapi==0.165.1 \
-    --hash=sha256:67064692e45839910709f7d39e1ebaafcc7af022e3b2e1d3a80eea6baceb3c8b \
-    --hash=sha256:d8c10e536963d61a40379cc9e7e3dc677b4be27061aa4c8b5332dea7ec30c4a8
+fastapi==0.165.2 \
+    --hash=sha256:152bb705f68001b485d84082cd542b33629515ec6c17038e4bc868581de8a8c1 \
+    --hash=sha256:ffafd88c235d7b710f37f4192ad1cb66ec893ca58dc4af7df7d40914ea703f16
     # via glances
 fastuuid==0.14.0 ; python_full_version < '3.15' \
     --hash=sha256:05a8dde1f395e0c9b4be515b7a521403d1e8349443e7641761af07c7ad1624b1 \
@@ -961,9 +961,9 @@ huggingface-hub==2.6.0 \
     # via
     #   litellm
     #   tokenizers
-humanfriendly==10.0 \
-    --hash=sha256:1697e1a8a8f550fd43c2865cd84542fc175a61dcb779b6fee18cf6b6ccba1477 \
-    --hash=sha256:6b0b831ce8f15f7300721aa49829fc4e83921a9a301cc7f606be6686a2288ddc
+humanfriendly==10.1 \
+    --hash=sha256:4b81ab6caae69668d04ba85f5446bf193a96e98ecc585ed211043892e912ac87 \
+    --hash=sha256:d3bb27038cff25c78e64cf09b3cd55bc7016f30f8e255d11022cc5883af17784
     # via pysmart
 hyperframe==6.1.0 \
     --hash=sha256:b03380493a519fce58ea5af42e4a42317bf9bd425596f7a0835ffce80f1a42e5 \
@@ -1880,7 +1880,7 @@ pycouchdb==1.17.1 \
     --hash=sha256:178ee5fe4a2a05320a7801a2b2a611cfd985aabcff443d43f95216c7502a5ac7 \
     --hash=sha256:a012b3cbbd244ebbcfb8b072ebb04b492082fa32b54617a35450671876227b72
     # via glances
-pycparser==3.12 ; (implementation_name != 'PyPy' and platform_python_implementation != 'PyPy') or (implementation_name == 'pypy' and platform_python_implementation == 'PyPy') \
+pycparser==3.12 ; implementation_name == 'pypy' or (implementation_name != 'PyPy' and implementation_name != 'pypy' and platform_python_implementation != 'PyPy') \
     --hash=sha256:a076f3f489b39b43ed13563a1dafe42447445bec2e294154ec5c57fcdda4c85e \
     --hash=sha256:f03387877eab82ce01bbdfd0ba7252ee55a90b1c708d5129e2ce915475cf1db6
     # via cffi
