@@ -22,31 +22,31 @@ TL;DR
     {'cpucore': 16,
      'ctx_switches': 0.0,
      'guest': 0.0,
-     'idle': 81.4,
+     'idle': 89.5,
      'interrupts': 0.0,
-     'iowait': 12.4,
+     'iowait': 0.0,
      'irq': 0.0,
      'nice': 0.0,
      'soft_interrupts': 0.0,
      'steal': 0.0,
      'syscalls': 0.0,
-     'system': 3.5,
-     'time_since_update': 0.565811961999998,
-     'total': 18.6,
-     'user': 2.7}
+     'system': 4.0,
+     'time_since_update': 0.544233195999368,
+     'total': 10.5,
+     'user': 6.5}
     >>> gl.cpu["total"]
-    18.6
+    10.5
     >>> gl.mem["used"]
-    6315528192
+    8615002112
     >>> gl.auto_unit(gl.mem["used"])
-    '5.88G'
+    '8.02G'
     >>> gl.network.keys()
     ['wlp0s20f3', 'tailscale0']
     >>> gl.network["wlp0s20f3"]
-    {'bytes_recv': 554.8510234529239,
-     'bytes_recv_cumul': 145480984,
-     'bytes_sent': 898.5971120567555,
-     'bytes_sent_cumul': 10218465,
+    {'bytes_recv': 536.3438512350102,
+     'bytes_recv_cumul': 2155841541,
+     'bytes_sent': 655.5313737316791,
+     'bytes_sent_cumul': 49146116,
      'bytes_speed_rate_per_sec': 0.0,
      'dropped_in': 0.0,
      'dropped_out': 0.0,
@@ -129,7 +129,7 @@ Glances amps
      'regex': True,
      'result': None,
      'result_float': None,
-     'timer': 0.6105623245239258}
+     'timer': 0.5989582538604736}
 
 Amps fields:
 
@@ -183,7 +183,7 @@ Glances core
 .. code-block:: python
 
     >>> gl.core
-    {'log': 16, 'phys': 10, 'time_since_update': 0.5698427620000075}
+    {'log': 16, 'phys': 10, 'time_since_update': 0.5490529520002383}
 
 Core fields:
 
@@ -199,18 +199,18 @@ Glances cpu
     {'cpucore': 16,
      'ctx_switches': 0.0,
      'guest': 0.0,
-     'idle': 81.4,
+     'idle': 89.5,
      'interrupts': 0.0,
-     'iowait': 12.4,
+     'iowait': 0.0,
      'irq': 0.0,
      'nice': 0.0,
      'soft_interrupts': 0.0,
      'steal': 0.0,
      'syscalls': 0.0,
-     'system': 3.5,
-     'time_since_update': 0.565811961999998,
-     'total': 18.6,
-     'user': 2.7}
+     'system': 4.0,
+     'time_since_update': 0.544233195999368,
+     'total': 10.5,
+     'user': 6.5}
 
 Cpu fields:
 
@@ -253,16 +253,16 @@ Glances diskio
     >>> gl.diskio['nvme0n1']
     {'disk_name': 'nvme0n1',
      'hidden': False,
-     'read_bytes': 0.0,
-     'read_bytes_cumul': 4564729856,
-     'read_count': 0.0,
-     'read_count_cumul': 153760,
+     'read_bytes': 82053.36147753563,
+     'read_bytes_cumul': 13699211776,
+     'read_count': 20.03255895447647,
+     'read_count_cumul': 751854,
      'read_latency': 0,
-     'read_time': 0.0,
+     'read_time': 18.211417231342246,
      'write_bytes': 0.0,
-     'write_bytes_cumul': 1247175680,
+     'write_bytes_cumul': 17179714560,
      'write_count': 0.0,
-     'write_count_cumul': 56869,
+     'write_count_cumul': 922909,
      'write_latency': 0,
      'write_time': 0.0}
 
@@ -309,13 +309,13 @@ Glances fs
     ['/']
     >>> gl.fs['/']
     {'device_name': '/dev/mapper/ubuntu--vg-ubuntu--lv',
-     'free': 433629302784,
+     'free': 427574448128,
      'fs_type': 'ext4',
      'mnt_point': '/',
      'options': 'rw,relatime',
-     'percent': 54.5,
+     'percent': 55.1,
      'size': 1003736440832,
-     'used': 519044632576}
+     'used': 525099487232}
 
 Fs fields:
 
@@ -346,9 +346,9 @@ Glances gpu
     {'fan_speed': None,
      'gpu_id': 'intel0',
      'hide_temperature': True,
-     'mem': None,
+     'mem': 7,
      'name': 'UHD Graphics',
-     'proc': 1,
+     'proc': 0,
      'temperature': None}
 
 Gpu fields:
@@ -376,10 +376,10 @@ Glances ip
 .. code-block:: python
 
     >>> gl.ip
-    {'address': '192.168.1.31',
+    {'address': '192.168.1.26',
      'mask': '255.255.255.0',
      'mask_cidr': 24,
-     'time_since_update': 0.5611938409999766}
+     'time_since_update': 0.5233152270002392}
 
 Ip fields:
 
@@ -397,10 +397,10 @@ Glances load
 
     >>> gl.load
     {'cpucore': 16,
-     'min1': 0.5400390625,
-     'min15': 0.462890625,
-     'min5': 0.5478515625,
-     'time_since_update': 0.5614903020000384}
+     'min1': 0.3876953125,
+     'min15': 0.65771484375,
+     'min5': 0.63623046875,
+     'time_since_update': 0.5237368990001414}
 
 Load fields:
 
@@ -423,18 +423,18 @@ Glances mem
 .. code-block:: python
 
     >>> gl.mem
-    {'active': 7416803328,
-     'available': 9564524544,
-     'buffers': 511610880,
-     'cached': 6729506560,
-     'free': 2666508288,
-     'inactive': 3797716992,
-     'percent': 39.8,
-     'shared': 888467456,
-     'slab': 815202304,
-     'time_since_update': 0.5381114429999343,
-     'total': 15880052736,
-     'used': 6315528192}
+    {'active': 3524251648,
+     'available': 7265046528,
+     'buffers': 361267200,
+     'cached': 8162406144,
+     'free': 548864000,
+     'inactive': 8620687360,
+     'percent': 54.3,
+     'shared': 1449107456,
+     'slab': 2332295168,
+     'time_since_update': 0.5058033790000991,
+     'total': 15880048640,
+     'used': 8615002112}
 
 Mem fields:
 
@@ -464,13 +464,13 @@ Glances memswap
 .. code-block:: python
 
     >>> gl.memswap
-    {'free': 4294963200,
-     'percent': 0.0,
+    {'free': 2697478144,
+     'percent': 37.2,
      'sin': 0.0,
      'sout': 0.0,
-     'time_since_update': 0.56174983599999,
+     'time_since_update': 0.5237541989999954,
      'total': 4294963200,
-     'used': 0}
+     'used': 1597485056}
 
 Memswap fields:
 
@@ -496,10 +496,10 @@ Glances network
     >>> gl.network.keys()
     ['wlp0s20f3', 'tailscale0']
     >>> gl.network['wlp0s20f3']
-    {'bytes_recv': 554.8510234529239,
-     'bytes_recv_cumul': 145480984,
-     'bytes_sent': 898.5971120567555,
-     'bytes_sent_cumul': 10218465,
+    {'bytes_recv': 536.3438512350102,
+     'bytes_recv_cumul': 2155841541,
+     'bytes_sent': 655.5313737316791,
+     'bytes_sent_cumul': 49146116,
      'bytes_speed_rate_per_sec': 0.0,
      'dropped_in': 0.0,
      'dropped_out': 0.0,
@@ -539,9 +539,9 @@ Glances now
 .. code-block:: python
 
     >>> gl.now
-    {'custom': '2026-11-28 11:44:18 CET',
-     'iso': '2026-11-28T11:44:18+01:00',
-     'time_since_update': 0.5610603879999871}
+    {'custom': '2026-12-05 10:50:52 CET',
+     'iso': '2026-12-05T10:50:52+01:00',
+     'time_since_update': 0.5234136580002087}
 
 Now fields:
 
@@ -559,15 +559,15 @@ Glances percpu
     {'cpu_number': 0,
      'guest': 0.0,
      'guest_nice': 0.0,
-     'idle': 90.9,
+     'idle': 88.2,
      'iowait': 0.0,
      'irq': 0.0,
      'nice': 0.0,
      'softirq': 0.0,
      'steal': 0.0,
-     'system': 9.1,
-     'total': 9.1,
-     'user': 0.0}
+     'system': 5.9,
+     'total': 11.8,
+     'user': 5.9}
 
 Percpu fields:
 
@@ -611,7 +611,7 @@ Glances ports
      'port': 0,
      'refresh': 30,
      'rtt_warning': None,
-     'status': 0.009881,
+     'status': 0.005156,
      'timeout': 3}
 
 Ports fields:
@@ -636,11 +636,11 @@ Glances processcount
     {'auto_sort': True,
      'pid_max': 4194304,
      'running': 0,
-     'sleeping': 320,
+     'sleeping': 321,
      'sort_key': 'cpu_percent',
-     'thread': 1750,
-     'time_since_update': 0.5473521820001679,
-     'total': 478}
+     'thread': 1795,
+     'time_since_update': 0.5125184700000318,
+     'total': 479}
 
 Processcount fields:
 
@@ -658,71 +658,72 @@ Glances processlist
 .. code-block:: python
 
     >>> gl.processlist.keys()
-    [50015, 128, 8964, 3443, 34077, 8715, 42764, 43423, 42448, 42723, 34042, 44920,
-     42731, 8339, 34545, 8925, 14739, 42666, 3430, 42812, 42675, 10748, 4078, 9655,
-     49635, 34405, 8947, 49708, 49868, 49787, 8767, 9656, 9872, 8660, 8954, 3105,
-     43861, 3463, 10043, 4091, 9670, 42646, 3447, 10341, 4081, 9074, 612, 9065,
-     43056, 11815, 50012, 42643, 8764, 3448, 8790, 8674, 8871, 9015, 9948, 4077,
-     7309, 8652, 7323, 3251, 7321, 9659, 3134, 1, 3427, 3473, 7298, 3142, 7239,
-     3140, 657, 8711, 9626, 681, 8717, 4095, 8724, 3361, 8698, 3252, 9016, 8963,
-     3087, 3402, 11791, 8281, 3872, 8692, 7302, 8708, 8752, 7030, 8741, 8695, 8770,
-     4221, 3873, 8696, 9615, 8881, 8746, 3121, 4098, 8739, 11792, 11804, 44584,
-     44599, 3067, 44569, 9107, 8254, 7761, 3108, 3077, 8709, 3369, 8923, 8719, 8216,
-     3129, 651, 8624, 9066, 9068, 9143, 7473, 9063, 8720, 8273, 3111, 3998, 14904,
-     9118, 8633, 654, 3066, 9099, 6554, 10930, 6553, 7501, 7296, 3152, 34429, 7742,
-     37711, 44596, 8661, 8219, 10266, 3224, 3098, 8217, 7319, 8631, 3994, 3065,
-     7304, 7263, 2879, 3071, 4653, 12236, 4090, 42537, 2894, 50008, 4088, 7514,
-     4307, 4099, 50011, 14901, 3439, 3434, 4093, 3199, 4308, 3997, 2, 3, 4, 5, 6, 7,
-     8, 10, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 27, 28, 29, 30,
-     31, 33, 34, 35, 36, 37, 39, 40, 41, 42, 43, 45, 46, 47, 48, 49, 51, 52, 53, 54,
-     55, 57, 58, 59, 60, 61, 63, 64, 65, 66, 67, 69, 70, 71, 72, 73, 75, 76, 77, 78,
-     79, 81, 82, 83, 84, 85, 87, 88, 89, 90, 91, 93, 94, 95, 96, 97, 98, 99, 100,
-     101, 102, 103, 105, 106, 107, 108, 109, 110, 111, 112, 113, 114, 115, 116, 117,
-     118, 120, 121, 122, 123, 124, 125, 126, 127, 131, 132, 134, 135, 136, 137, 138,
-     139, 142, 143, 144, 145, 146, 147, 148, 149, 150, 152, 154, 155, 156, 158, 159,
-     162, 163, 176, 262, 263, 265, 267, 268, 269, 270, 273, 298, 325, 326, 327, 328,
-     329, 490, 491, 492, 493, 502, 528, 531, 532, 533, 560, 603, 650, 653, 676, 684,
-     688, 689, 690, 691, 718, 731, 769, 794, 827, 829, 830, 831, 832, 833, 834, 835,
-     836, 837, 838, 839, 840, 841, 842, 843, 844, 845, 849, 853, 895, 944, 984, 986,
-     987, 988, 1129, 1151, 1173, 1239, 1240, 1280, 1305, 1306, 1308, 1510, 1528,
-     2135, 2164, 2165, 2166, 2167, 2169, 2170, 2171, 2172, 2173, 2174, 2175, 2176,
-     2177, 2178, 2179, 2180, 2181, 2182, 2183, 3293, 4157, 4405, 4406, 4407, 4408,
-     4409, 4410, 4411, 4412, 4414, 4415, 4416, 4417, 4419, 4420, 4421, 4422, 5071,
-     7253, 12337, 18626, 19252, 24626, 31759, 31762, 34540, 34646, 34650, 34652,
-     34889, 36427, 37512, 38337, 40867, 42717, 44031, 44036, 44156, 44269, 44311,
-     44328, 44340, 44341, 44343, 44344, 44345, 44346, 44352, 44583, 44696, 44702,
-     44740, 48951, 49264, 49465, 49578, 49675, 49757, 49758, 49839, 49844, 49908,
-     49924]
-    >>> gl.processlist[50015]
+    [128771, 128, 8835, 61030, 3240, 128066, 12953, 13596, 12487, 101127, 13330,
+     13542, 60992, 62703, 99229, 4221, 61495, 12203, 13629, 3595, 12707, 126210,
+     10437, 66913, 13835, 9579, 126231, 128474, 126030, 3583, 10427, 9358, 61357,
+     128735, 10619, 9250, 9572, 9553, 10414, 13316, 4235, 62319, 12687, 12715, 3597,
+     10912, 3279, 9420, 9349, 9305, 9674, 9542, 12684, 101025, 10849, 61594, 3599,
+     9513, 3388, 9263, 62626, 636, 16933, 1, 10402, 3305, 4227, 7864, 9242, 3613,
+     11178, 7800, 3632, 3308, 3311, 12767, 681, 708, 3262, 9304, 9299, 7870, 4238,
+     9327, 10401, 3524, 9503, 3564, 62294, 9627, 3393, 16926, 9289, 7858, 78563,
+     7592, 9301, 9296, 9367, 4351, 8711, 7861, 9286, 62296, 3294, 62308, 9345, 9288,
+     10381, 9342, 9337, 4189, 8038, 9715, 9284, 8236, 9332, 3281, 9467, 3250, 8670,
+     9506, 3526, 3297, 677, 9297, 8633, 9311, 9687, 3285, 9743, 9725, 87507, 30432,
+     3966, 676, 8704, 9430, 9214, 9316, 9223, 9699, 9419, 3238, 8054, 8210, 61382,
+     107436, 16930, 20087, 3967, 9251, 3317, 7855, 14052, 8638, 3273, 8635, 9221,
+     38764, 3237, 11091, 7866, 7863, 7830, 3052, 3244, 4759, 62323, 4112, 4233,
+     3060, 128731, 4230, 8069, 4242, 128734, 3593, 12577, 3589, 4469, 4234, 3361,
+     4103, 4471, 2, 3, 4, 5, 6, 7, 8, 10, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22,
+     23, 24, 25, 27, 28, 29, 30, 31, 33, 34, 35, 36, 37, 39, 40, 41, 42, 43, 45, 46,
+     47, 48, 49, 51, 52, 53, 54, 55, 57, 58, 59, 60, 61, 63, 64, 65, 66, 67, 69, 70,
+     71, 72, 73, 75, 76, 77, 78, 79, 81, 82, 83, 84, 85, 87, 88, 89, 90, 91, 93, 94,
+     95, 96, 97, 99, 100, 101, 102, 103, 105, 106, 107, 108, 109, 111, 112, 113,
+     114, 115, 116, 117, 118, 121, 122, 123, 124, 125, 126, 127, 129, 131, 133, 134,
+     135, 136, 137, 138, 139, 140, 142, 143, 144, 145, 146, 147, 150, 153, 154, 155,
+     156, 176, 263, 265, 266, 267, 268, 269, 270, 273, 274, 318, 319, 323, 324, 485,
+     486, 487, 488, 497, 523, 524, 526, 528, 529, 531, 533, 535, 557, 558, 590, 603,
+     667, 705, 706, 712, 812, 880, 1015, 1045, 1047, 1085, 1086, 1087, 1088, 1160,
+     1161, 1194, 1195, 1259, 1308, 1310, 1311, 1312, 1314, 1315, 1316, 1317, 1318,
+     1319, 1320, 1321, 1322, 1323, 1325, 1326, 1525, 1664, 1672, 1722, 1843, 2137,
+     2330, 2331, 2332, 2333, 2334, 2335, 2336, 2337, 2338, 2339, 2340, 2341, 2342,
+     2343, 2344, 2345, 2346, 2347, 2348, 2448, 4294, 4426, 4427, 4428, 4429, 4430,
+     4431, 4432, 4433, 4434, 4435, 4436, 4437, 4438, 4439, 4440, 4441, 5325, 51400,
+     71098, 71157, 78456, 78457, 79326, 86421, 86991, 87582, 88298, 88299, 94629,
+     94817, 99498, 101316, 101584, 102312, 106971, 106975, 107020, 107065, 107067,
+     107158, 107292, 108063, 108103, 108243, 108245, 108255, 108256, 108257, 108344,
+     109729, 109805, 109810, 109932, 110577, 110631, 110731, 113001, 113009, 113011,
+     113031, 115796, 115866, 115879, 117571, 117756, 125125, 125642, 125643, 126523,
+     126784, 126785, 128461, 128462, 128464, 128720]
+    >>> gl.processlist[128771]
     {'cmdline': ['/home/nicolargo/dev/glances/.venv/bin/python',
                  '-m',
                  'glances.api_doc',
                  '-C',
                  'conf/glances.conf'],
-     'cpu_num': 4,
-     'cpu_percent': 63.9,
-     'cpu_times': {'children_system': 0.0,
+     'cpu_num': 6,
+     'cpu_percent': 66.3,
+     'cpu_times': {'children_system': 0.01,
                    'children_user': 0.0,
                    'iowait': 0.0,
-                   'system': 0.31,
-                   'user': 0.33},
+                   'system': 0.34,
+                   'user': 0.4},
      'gids': {'effective': 1000, 'real': 1000, 'saved': 1000},
-     'io_counters': [73728, 0, 73728, 0, 1],
+     'io_counters': [679936, 1384448, 679936, 1384448, 1],
      'key': 'pid',
-     'memory_info': {'data': 175960064,
+     'memory_info': {'data': 124542976,
                      'dirty': 0,
                      'lib': 0,
-                     'rss': 88969216,
-                     'shared': 26152960,
+                     'rss': 90963968,
+                     'shared': 28839936,
                      'text': 31211520,
-                     'vms': 719826944},
-     'memory_percent': 0.5602576860359363,
+                     'vms': 668647424},
+     'memory_percent': 0.5728192026494952,
      'name': 'python',
      'nice': 0,
      'num_threads': 7,
-     'pid': 50015,
+     'pid': 128771,
      'status': 'S',
-     'time_since_update': 0.5613820552825928,
+     'time_since_update': 0.5232393741607666,
      'username': 'nicolargo'}
 
 Processlist fields:
@@ -801,154 +802,151 @@ Glances programlist
 .. code-block:: python
 
     >>> gl.programlist.keys()
-    ['python', 'irq/9-acpi', 'dropbox', 'multipassd', 'zed-editor', 'gsd-power',
-     'Isolated Web Co', 'WebExtensions', 'firefox', 'gnome-shell', 'claude',
-     'snap-store', 'ghostty', 'Privileged Cont', 'python3', 'RDD Process',
-     'terminator', 'dockerd', 'mutter-x11-frames', 'Isolated Servic',
-     'claude-agent-acp', 'Xwayland', 'Web Content', 'evolution-alarm-notify',
-     'ibus-x11', 'gjs', 'evolution-source-registry', 'evolution-calendar-factory',
-     'snapd', 'Utility Process', 'containerd', 'fwupd', 'libvirtd',
-     'xdg-desktop-portal-gnome', 'Socket Process', 'tailscaled',
-     'snapd-desktop-integration', 'ollama', 'localsearch-3', 'systemd-journald',
-     'ibus-extension-gtk3', 'snap', 'uv', 'forkserver', 'update-notifier',
-     'unattended-upgr', 'goa-daemon', 'evolution-addressbook-factory',
-     'xdg-desktop-portal-gtk', 'cups-browsed', 'wireplumber',
-     'gnome-shell-calendar-server', 'NetworkManager', 'pipewire-pulse',
-     'xdg-desktop-portal', 'udisksd', 'systemd', 'cupsd', 'colord', 'pipewire',
-     'virtlogd', 'virtlockd', 'systemd-udevd', 'gsd-media-keys', 'gsd-xsettings',
-     'systemd-resolved', 'gsd-print-notifications', 'snmpd', 'gsd-sharing',
-     'ModemManager', 'gsd-datetime', 'wpa_supplicant',
-     'gvfs-udisks2-volume-monitor', 'gsd-printer', 'polkitd', 'upowerd',
-     'gvfsd-recent', 'gnome-session-service', 'ibus-daemon', 'gnome-keyring-daemon',
-     'gsd-housekeeping', 'gsd-wwan', 'gdm-session-worker', 'gsd-sound',
-     'gsd-a11y-settings', 'gsd-disk-utility-notify', 'gdm3', 'cups-proxyd',
-     'gsd-color', 'gvfsd-trash', 'goa-identity-service', 'gsd-usb-protection',
-     'systemd-logind', 'thermald', 'gsd-smartcard', 'gvfsd-network', 'gvfsd-dnssd',
-     'sd_espeak-ng', 'dbus-daemon', 'speech-dispatcher', 'gvfs-afc-volume-monitor',
-     'gvfsd', 'gnome-session-init-worker', 'accounts-daemon', 'iio-sensor-proxy',
-     'gsd-keyboard', 'boltd', 'gvfsd-metadata', 'gsd-rfkill', 'gcr-ssh-agent',
-     'systemd-machined', 'systemd-timesyncd', 'at-spi-bus-launcher',
-     'gvfs-gphoto2-volume-monitor', 'ibus-portal', 'ibus-engine-simple',
-     'xdg-document-portal', 'ibus-memconf', 'gsd-screensaver-proxy', 'gvfsd-fuse',
-     'switcheroo-control', 'sleep', 'bash', 'gvfs-mtp-volume-monitor',
-     'at-spi2-registryd', 'systemd-oomd', 'bluetoothd', 'gvfs-goa-volume-monitor',
-     'dbus', 'xdg-permission-store', 'zed', 'gdm-wayland-session', 'ssh-agent',
-     'sd_dummy', 'dconf-service', 'user-session-helper', 'rsyslogd', 'smartd',
-     'gnome-session-ctl', 'dnsmasq', 'avahi-daemon', 'mpris-proxy', '(sd-pam)',
-     'rpcbind', 'fsidd', 'rtkit-daemon', 'uuidd', 'cron', 'crashhelper', 'nfsdcld',
-     'make', 'rpc.idmapd', 'fusermount3', 'rpc.statd', 'sh', 'run-cupsd',
-     'run-cups-browse', 'rpc.mountd', 'kthreadd', 'pool_workqueue_release',
-     'kworker/R-rcu_gp', 'kworker/R-sync_wq', 'kworker/R-kvfree_rcu_reclaim',
-     'kworker/R-slub_flushwq', 'kworker/R-netns', 'kworker/0:0H-kblockd',
-     'kworker/u64:0-kcryptd-252:0-1', 'kworker/R-mm_percpu_wq', 'ksoftirqd/0',
-     'rcu_preempt', 'rcu_exp_par_gp_kthread_worker/0', 'rcu_exp_gp_kthread_worker',
-     'migration/0', 'kprobe-optimizer', 'idle_inject/0', 'cpuhp/0', 'cpuhp/2',
-     'idle_inject/2', 'migration/2', 'ksoftirqd/2', 'kworker/2:0H-kblockd',
-     'cpuhp/4', 'idle_inject/4', 'migration/4', 'ksoftirqd/4',
-     'kworker/4:0H-kblockd', 'cpuhp/6', 'idle_inject/6', 'migration/6',
-     'ksoftirqd/6', 'kworker/6:0H-kblockd', 'cpuhp/8', 'idle_inject/8',
-     'migration/8', 'ksoftirqd/8', 'kworker/8:0H-kblockd', 'cpuhp/10',
-     'idle_inject/10', 'migration/10', 'ksoftirqd/10', 'kworker/10:0H-kblockd',
-     'cpuhp/12', 'idle_inject/12', 'migration/12', 'ksoftirqd/12',
-     'kworker/12:0H-kblockd', 'cpuhp/13', 'idle_inject/13', 'migration/13',
-     'ksoftirqd/13', 'kworker/13:0H-kblockd', 'cpuhp/14', 'idle_inject/14',
-     'migration/14', 'ksoftirqd/14', 'kworker/14:0H-kblockd', 'cpuhp/15',
-     'idle_inject/15', 'migration/15', 'ksoftirqd/15', 'kworker/15:0H-kblockd',
-     'cpuhp/1', 'idle_inject/1', 'migration/1', 'ksoftirqd/1',
-     'kworker/1:0H-kblockd', 'cpuhp/3', 'idle_inject/3', 'migration/3',
-     'ksoftirqd/3', 'kworker/3:0H-kblockd', 'cpuhp/5', 'idle_inject/5',
-     'migration/5', 'ksoftirqd/5', 'kworker/5:0H-kblockd', 'cpuhp/7',
-     'idle_inject/7', 'migration/7', 'ksoftirqd/7', 'kworker/7:0-events',
-     'kworker/7:0H-i915_cleanup', 'cpuhp/9', 'idle_inject/9', 'migration/9',
-     'ksoftirqd/9', 'kworker/9:0H-kblockd', 'cpuhp/11', 'idle_inject/11',
-     'migration/11', 'ksoftirqd/11', 'kworker/11:0-mm_percpu_wq',
+    ['python', 'irq/9-acpi', 'gnome-shell', 'zed-editor', 'dbus-daemon',
+     '(udev-worker)', 'WebExtensions', 'Isolated Web Co', 'firefox', 'MainThread',
+     'claude', 'dockerd', 'dropbox', 'multipassd', 'Privileged Cont',
+     'mutter-x11-frames', 'terminator', 'Xwayland', 'Web Content', 'python3',
+     'ibus-x11', 'evolution-alarm-notify', 'claude-agent-acp', 'uv', 'gjs',
+     'evolution-source-registry', 'evolution-calendar-factory', 'localsearch-3',
+     'xdg-desktop-portal-gnome', 'Utility Process', 'libvirtd', 'Socket Process',
+     'RDD Process', 'tailscaled', 'fwupd', 'snapd', 'ibus-extension-gtk3',
+     'update-notifier', 'goa-daemon', 'evolution-addressbook-factory', 'snap-store',
+     'forkserver', 'ruff', 'xdg-desktop-portal-gtk', 'unattended-upgr',
+     'NetworkManager', 'systemd-journald', 'cups-browsed', 'systemd',
+     'xdg-desktop-portal', 'udisksd', 'ollama', 'wireplumber',
+     'gnome-shell-calendar-server', 'containerd', 'snapd-desktop-integration',
+     'colord', 'virtlockd', 'virtlogd', 'snap', 'systemd-udevd', 'systemd-resolved',
+     'polkitd', 'gsd-print-notifications', 'gsd-media-keys', 'pipewire-pulse',
+     'snmpd', 'gsd-sharing', 'gsd-xsettings', 'ModemManager', 'gsd-printer',
+     'upowerd', 'gvfsd-recent', 'gvfs-udisks2-volume-monitor', 'wpa_supplicant',
+     'cupsd', 'gsd-datetime', 'pipewire', 'gvfsd-http', 'gdm-session-worker',
+     'gsd-power', 'gsd-housekeeping', 'gsd-disk-utility-notify', 'gdm3',
+     'gnome-session-service', 'gnome-keyring-daemon', 'gsd-a11y-settings',
+     'gvfsd-network', 'systemd-logind', 'gvfsd-dnssd', 'gsd-wwan', 'gsd-color',
+     'gvfsd-trash', 'gsd-usb-protection', 'gsd-sound', 'thermald',
+     'xdg-document-portal', 'gvfs-afc-volume-monitor', 'ibus-daemon',
+     'gnome-session-init-worker', 'gsd-smartcard', 'accounts-daemon',
+     'goa-identity-service', 'iio-sensor-proxy', 'gvfsd', 'gvfsd-metadata', 'boltd',
+     'systemd-machined', 'systemd-timesyncd', 'gsd-keyboard', 'gcr-ssh-agent',
+     'gsd-rfkill', 'gvfs-gphoto2-volume-monitor', 'switcheroo-control',
+     'ibus-engine-simple', 'gvfs-mtp-volume-monitor', 'sleep', 'bash',
+     'systemd-oomd', 'gvfsd-fuse', 'ibus-portal', 'at-spi-bus-launcher',
+     'gsd-screensaver-proxy', 'at-spi2-registryd', 'gvfs-goa-volume-monitor',
+     'ibus-memconf', 'bluetoothd', 'xdg-permission-store', 'gdm-wayland-session',
+     'dbus', 'ssh-agent', 'cups-proxyd', 'dconf-service', 'zed', 'smartd',
+     'gnome-session-ctl', 'rsyslogd', 'avahi-daemon', 'user-session-helper',
+     'mpris-proxy', '(sd-pam)', 'rpcbind', 'fsidd', 'rtkit-daemon', 'uuidd',
+     'dnsmasq', 'cron', 'nfsdcld', 'make', 'rpc.idmapd', 'fusermount3', 'rpc.statd',
+     'sh', 'run-cupsd', 'crashhelper', 'run-cups-browse', 'rpc.mountd', 'kthreadd',
+     'pool_workqueue_release', 'kworker/R-rcu_gp', 'kworker/R-sync_wq',
+     'kworker/R-kvfree_rcu_reclaim', 'kworker/R-slub_flushwq', 'kworker/R-netns',
+     'kworker/0:0H-kblockd', 'kworker/R-mm_percpu_wq', 'ksoftirqd/0', 'rcu_preempt',
+     'rcu_exp_par_gp_kthread_worker/0', 'rcu_exp_gp_kthread_worker', 'migration/0',
+     'kprobe-optimizer', 'idle_inject/0', 'cpuhp/0', 'cpuhp/2', 'idle_inject/2',
+     'migration/2', 'ksoftirqd/2', 'kworker/2:0H-kblockd', 'cpuhp/4',
+     'idle_inject/4', 'migration/4', 'ksoftirqd/4', 'kworker/4:0H-kblockd',
+     'cpuhp/6', 'idle_inject/6', 'migration/6', 'ksoftirqd/6',
+     'kworker/6:0H-kblockd', 'cpuhp/8', 'idle_inject/8', 'migration/8',
+     'ksoftirqd/8', 'kworker/8:0H-kblockd', 'cpuhp/10', 'idle_inject/10',
+     'migration/10', 'ksoftirqd/10', 'kworker/10:0H-kblockd', 'cpuhp/12',
+     'idle_inject/12', 'migration/12', 'ksoftirqd/12', 'kworker/12:0H-kblockd',
+     'cpuhp/13', 'idle_inject/13', 'migration/13', 'ksoftirqd/13',
+     'kworker/13:0H-kblockd', 'cpuhp/14', 'idle_inject/14', 'migration/14',
+     'ksoftirqd/14', 'kworker/14:0H-kblockd', 'cpuhp/15', 'idle_inject/15',
+     'migration/15', 'ksoftirqd/15', 'kworker/15:0H-kblockd', 'cpuhp/1',
+     'idle_inject/1', 'migration/1', 'ksoftirqd/1', 'kworker/1:0H-kblockd',
+     'cpuhp/3', 'idle_inject/3', 'migration/3', 'ksoftirqd/3',
+     'kworker/3:0H-kblockd', 'cpuhp/5', 'idle_inject/5', 'migration/5',
+     'ksoftirqd/5', 'kworker/5:0H-kblockd', 'cpuhp/7', 'idle_inject/7',
+     'migration/7', 'ksoftirqd/7', 'kworker/7:0H-kblockd', 'cpuhp/9',
+     'idle_inject/9', 'migration/9', 'ksoftirqd/9', 'kworker/9:0H-kblockd',
+     'cpuhp/11', 'idle_inject/11', 'migration/11', 'ksoftirqd/11',
      'kworker/11:0H-kblockd', 'kdevtmpfs', 'kworker/R-inet_frag_wq',
      'rcu_tasks_kthread', 'rcu_tasks_rude_kthread', 'kauditd', 'khungtaskd',
-     'oom_reaper', 'kworker/u64:2-kcryptd-252:0-1', 'kworker/R-writeback',
-     'kcompactd0', 'ksmd', 'khugepaged', 'kworker/R-kblockd',
-     'kworker/R-blkcg_punt_bio', 'kworker/R-kintegrityd',
-     'kworker/12:1-i915-unordered', 'kworker/R-tpm_dev_wq', 'kworker/R-ata_sff',
+     'oom_reaper', 'kworker/R-writeback', 'kcompactd0', 'ksmd', 'khugepaged',
+     'kworker/R-kblockd', 'kworker/R-blkcg_punt_bio', 'kworker/R-kintegrityd',
+     'kworker/1:1-mm_percpu_wq', 'kworker/R-tpm_dev_wq', 'kworker/R-ata_sff',
      'kworker/R-md_bitmap', 'kworker/R-md_llbitmap_io',
      'kworker/R-md_llbitmap_unplug', 'kworker/R-edac-poller',
      'kworker/R-devfreq_wq', 'watchdogd', 'kworker/R-quota_events_unbound',
      'kswapd0', 'ecryptfs-kthread', 'kworker/R-kthrotld', 'irq/123-pciehp',
-     'irq/124-pciehp', 'kworker/R-acpi_thermal_pm', 'kworker/u64:3-kcryptd-252:0-1',
-     'hwrng', 'kworker/R-hfi-updates', 'kworker/15:1-mm_percpu_wq', 'kworker/R-mld',
-     'kworker/R-ipv6_addrconf', 'kworker/R-kstrp', 'kworker/9:1-mm_percpu_wq',
-     'kworker/4:1-events', 'kworker/R-charger_manager', 'irq/178-VEN_04F3:00',
-     'kworker/5:2-events', 'spi0', 'kworker/R-nvme-wq', 'kworker/R-nvme-reset-wq',
-     'kworker/R-nvme-delete-wq', 'kworker/R-nvme-auth-wq', 'kworker/10:2-events',
-     'kworker/8:10-events', 'kworker/R-USBC000:00-con1',
-     'kworker/R-USBC000:00-con2', 'kworker/R-USBC000:00-con3',
-     'kworker/0:1H-kblockd', 'kworker/4:1H-i915_cleanup',
+     'irq/124-pciehp', 'kworker/R-acpi_thermal_pm', 'hwrng',
+     'kworker/R-hfi-updates', 'kworker/R-mld', 'kworker/R-ipv6_addrconf',
+     'kworker/R-kstrp', 'kworker/R-charger_manager', 'irq/178-VEN_04F3:00', 'spi0',
+     'kworker/15:2-events', 'kworker/R-nvme-wq', 'kworker/R-nvme-reset-wq',
+     'kworker/R-nvme-delete-wq', 'kworker/R-nvme-auth-wq', 'kworker/5:2-events',
+     'kworker/R-USBC000:00-con1', 'kworker/R-USBC000:00-con2', 'kworker/8:4-events',
+     'kworker/R-USBC000:00-con3', 'kworker/6:1H-kblockd',
      'kworker/R-kdmflush/252:0', 'kworker/R-kcryptd_io-252:0-1',
      'kworker/R-kcryptd-252:0-1', 'dmcrypt_write/252:0', 'kworker/R-kdmflush/252:1',
-     'kworker/13:1H-i915_cleanup', 'kworker/u64:5-kcryptd-252:0-1', 'jbd2/dm-1-8',
-     'kworker/R-ext4-rsv-conversion', 'kworker/u64:8-kcryptd-252:0-1', 'psimon',
-     'kworker/10:1H-i915_cleanup', 'kworker/8:1H-i915_cleanup',
-     'kworker/14:1H-i915_cleanup', 'kworker/2:1H-i915_cleanup',
-     'kworker/11:1H-kblockd', 'kworker/1:1H-kblockd', 'kworker/3:1H-kblockd',
-     'kworker/12:1H-i915_cleanup', 'kworker/15:1H-i915_cleanup',
-     'kworker/9:1H-kblockd', 'kworker/R-cfg80211', 'kworker/5:1H-kblockd',
-     'irq/197-iwlwifi:default_queue', 'irq/198-iwlwifi:queue_1',
-     'irq/199-iwlwifi:queue_2', 'irq/200-iwlwifi:queue_3',
-     'irq/201-iwlwifi:queue_4', 'irq/202-iwlwifi:queue_5',
-     'irq/203-iwlwifi:queue_6', 'irq/204-iwlwifi:queue_7',
-     'irq/205-iwlwifi:queue_8', 'kworker/6:1H-i915_cleanup',
-     'irq/206-iwlwifi:queue_9', 'irq/207-iwlwifi:queue_10',
-     'irq/208-iwlwifi:queue_11', 'irq/209-iwlwifi:queue_12',
-     'irq/210-iwlwifi:queue_13', 'irq/211-iwlwifi:queue_14',
-     'irq/212-iwlwifi:exception', 'kworker/15:2-events',
-     'irq/16-processor_thermal_device_pci', 'irq/214-mei_me', 'kworker/R-ttm',
-     'card1-crtc0', 'card1-crtc1', 'card1-crtc2', 'card1-crtc3',
-     'kworker/7:1H-kblockd', 'kworker/1:2-events', 'jbd2/nvme0n1p2-8',
-     'irq/213-cs35l41 IRQ1 Controller', 'kworker/R-rpciod', 'kworker/R-xprtiod',
-     'irq/217-mei_gsc', 'irq/218-mei_gsc', 'irq/233-AudioDSP', 'spl_system_task',
-     'spl_delay_taskq', 'spl_dynamic_tas', 'spl_kmem_cache', 'zvol_tq-0',
-     'zvol_tq-1', 'zvol_tq-2', 'arc_prune', 'arc_evict', 'arc_flush', 'arc_reap',
-     'dbu_evict', 'dbuf_evict', 'z_vdev_file', 'l2arc_feed',
-     'kworker/3:3-mm_percpu_wq', 'lockd', 'nfsd', 'krfcommd',
-     'kworker/2:3-mm_percpu_wq', 'kworker/11:8-kacpi_notify',
-     'kworker/10:0-mm_percpu_wq', 'kworker/13:6-mm_percpu_wq', 'kworker/8:0-memcg',
-     'kworker/0:0-events', 'kworker/6:2-events', 'kworker/u65:2-rb_allocator',
-     'kworker/u64:9-kcryptd-252:0-1', 'kworker/u64:14-kcryptd-252:0-1',
-     'kworker/u64:16-kcryptd-252:0-1', 'kworker/9:0-mm_percpu_wq',
-     'kworker/14:0-mm_percpu_wq', 'kworker/4:3-events', 'kworker/5:3-events',
-     'kworker/0:1', 'kworker/u64:1-kcryptd-252:0-1', 'kworker/u65:3-hci0',
-     'kworker/u64:4-kcryptd-252:0-1', 'kworker/u64:6-kcryptd-252:0-1',
-     'kworker/1:1-mm_percpu_wq', 'kworker/10:1-cgroup_release',
-     'kworker/14:1-events', 'kworker/u64:7-kcryptd-252:0-1',
-     'kworker/u64:10-kcryptd-252:0-1', 'kworker/u64:11-events_unbound',
-     'kworker/u64:12-events_unbound', 'kworker/u64:13-kcryptd-252:0-1',
-     'kworker/u64:15-kcryptd-252:0-1', 'kworker/2:0-events', 'sd_espeak-ng-mb',
-     'kworker/7:1-events', 'kworker/13:0', 'kworker/6:0-i915-unordered',
-     'kworker/3:1-events', 'kworker/5:0-events', 'kworker/12:0',
-     'kworker/10:3-events', 'kworker/9:2-mm_percpu_wq', 'kworker/2:1',
-     'kworker/4:0', 'kworker/5:1-events', 'kworker/1:0-mm_percpu_wq',
-     'kworker/u65:0', 'kworker/11:1-events']
+     'kworker/8:1H-i915_cleanup', 'kworker/14:1H-i915_cleanup',
+     'kworker/11:1H-kblockd', 'kworker/2:1H-kblockd', 'kworker/15:1H-kblockd',
+     'kworker/12:1H-i915_cleanup', 'kworker/9:1H-kblockd',
+     'kworker/7:1H-i915_cleanup', 'jbd2/dm-1-8', 'kworker/R-ext4-rsv-conversion',
+     'kworker/5:1H-kblockd', 'kworker/0:1H-kblockd', 'kworker/13:1H-i915_cleanup',
+     'kworker/4:1H-kblockd', 'kworker/10:1H-i915_cleanup', 'psimon',
+     'irq/16-processor_thermal_device_pci', 'kworker/3:1H-kblockd', 'kworker/R-ttm',
+     'kworker/R-cfg80211', 'irq/198-mei_me', 'card1-crtc0', 'card1-crtc1',
+     'card1-crtc2', 'card1-crtc3', 'jbd2/nvme0n1p2-8', 'kworker/R-rpciod',
+     'kworker/R-xprtiod', 'irq/203-iwlwifi:default_queue',
+     'irq/204-iwlwifi:queue_1', 'irq/205-iwlwifi:queue_2',
+     'irq/206-iwlwifi:queue_3', 'irq/207-iwlwifi:queue_4',
+     'irq/208-iwlwifi:queue_5', 'irq/209-iwlwifi:queue_6',
+     'irq/210-iwlwifi:queue_7', 'irq/211-iwlwifi:queue_8',
+     'irq/212-iwlwifi:queue_9', 'irq/213-iwlwifi:queue_10',
+     'irq/214-iwlwifi:queue_11', 'irq/215-iwlwifi:queue_12',
+     'irq/216-iwlwifi:queue_13', 'irq/217-iwlwifi:queue_14',
+     'irq/218-iwlwifi:exception', 'kworker/u64:13-kcryptd-252:0-1',
+     'irq/201-mei_gsc', 'irq/202-mei_gsc', 'irq/197-cs35l41 IRQ1 Controller',
+     'irq/233-AudioDSP', 'spl_system_task', 'spl_delay_taskq', 'spl_dynamic_tas',
+     'spl_kmem_cache', 'zvol_tq-0', 'zvol_tq-1', 'zvol_tq-2', 'arc_prune',
+     'arc_evict', 'arc_flush', 'arc_reap', 'dbu_evict', 'dbuf_evict', 'z_vdev_file',
+     'l2arc_feed', 'kworker/1:1H-kblockd', 'lockd', 'nfsd', 'krfcommd',
+     'kworker/15:0-events', 'kworker/2:0-events', 'kworker/u64:7-kcryptd-252:0-1',
+     'kworker/u64:12-kcryptd-252:0-1', 'kworker/u65:1-rb_allocator',
+     'kworker/u64:0-kcryptd-252:0-1', 'kworker/u64:8-kcryptd-252:0-1',
+     'kworker/12:0-events', 'kworker/7:2-events', 'kworker/u64:15-kcryptd-252:0-1',
+     'kworker/13:2-events', 'kworker/3:0-mm_percpu_wq', 'kworker/0:0-cgroup_free',
+     'kworker/10:3-events', 'kworker/4:0-events', 'kworker/6:0-events',
+     'kworker/11:0-mm_percpu_wq', 'kworker/9:3-events', 'kworker/14:2-events',
+     'kworker/u64:5-kcryptd-252:0-1', 'kworker/u65:0-hci0',
+     'kworker/0:2-mm_percpu_wq', 'kworker/13:1-events',
+     'kworker/u64:9-events_unbound', 'kworker/12:2-events',
+     'kworker/u64:10-kcryptd-252:0-1', 'kworker/u65:3-hci0',
+     'kworker/10:0-i915-unordered', 'kworker/u64:14-kcryptd-252:0-1',
+     'kworker/4:2-cgroup_release', 'kworker/u64:16-kcryptd-252:0-1',
+     'kworker/6:1-memcg', 'kworker/5:1-events', 'kworker/u64:17-kcryptd-252:0-1',
+     'kworker/8:0-cgroup_release', 'kworker/7:0-i915-unordered',
+     'kworker/2:2-events', 'kworker/9:0-events', 'kworker/u64:18-kcryptd-252:0-1',
+     'kworker/u64:19-kcryptd-252:0-1', 'kworker/u64:21-events_unbound',
+     'kworker/u64:22-kcryptd-252:0-1', 'kworker/9:2-events', 'kworker/11:1-events',
+     'kworker/1:2-mm_percpu_wq', 'kworker/3:2-mm_percpu_wq', 'kworker/14:0-events',
+     'kworker/u65:2', 'kworker/13:0', 'kworker/0:1-events', 'kworker/1:0-events',
+     'kworker/11:2-events', 'kworker/11:3', 'kworker/6:2', 'kworker/4:1-events',
+     'kworker/9:1-events', 'kworker/14:1']
     >>> gl.programlist['python']
     {'cmdline': ['python'],
-     'cpu_percent': 63.9,
-     'cpu_times': {'children_system': 0.0,
+     'cpu_percent': 66.3,
+     'cpu_times': {'children_system': 0.01,
                    'children_user': 0.0,
                    'iowait': 0.0,
-                   'system': 0.31,
-                   'user': 0.33},
-     'io_counters': [73728, 0, 73728, 0, 1],
-     'memory_info': {'data': 175960064,
+                   'system': 0.34,
+                   'user': 0.4},
+     'io_counters': [679936, 1384448, 679936, 1384448, 1],
+     'memory_info': {'data': 124542976,
                      'dirty': 0,
                      'lib': 0,
-                     'rss': 88969216,
-                     'shared': 26152960,
+                     'rss': 90963968,
+                     'shared': 28839936,
                      'text': 31211520,
-                     'vms': 719826944},
-     'memory_percent': 0.5602576860359363,
+                     'vms': 668647424},
+     'memory_percent': 0.5728192026494952,
      'name': 'python',
      'nice': 0,
      'nprocs': 1,
      'num_threads': 7,
      'status': 'S',
-     'time_since_update': 0.5613820552825928,
+     'time_since_update': 0.5232393741607666,
      'username': 'nicolargo'}
 
 Programlist fields:
@@ -983,7 +981,7 @@ Glances psutilversion
 .. code-block:: python
 
     >>> gl.psutilversion
-    {'time_since_update': 0.5513746479998645, 'version': '7.2.2'}
+    {'time_since_update': 0.521139944999959, 'version': '7.2.2'}
 
 Psutilversion fields:
 
@@ -996,36 +994,37 @@ Glances quicklook
 
     >>> gl.quicklook
     {'bar_char': '▪',
-     'cpu': 18.6,
+     'cpu': 10.5,
      'cpu_hz': 4475000000,
-     'cpu_hz_current': 867006312,
+     'cpu_hz_current': 1288150375,
      'cpu_log_core': 16,
      'cpu_name': '13th Gen Intel(R) Core(TM) i7-13620H',
      'cpu_phys_core': 10,
-     'gpu_proc': 0.5,
-     'load': 2.9,
+     'gpu_mem': 3.5,
+     'gpu_proc': 0.0,
+     'load': 4.1,
      'max_cpu_display': 4,
-     'mem': 39.8,
-     'percpu': [{'cpu_number': 0, 'level': 'ok', 'total': 9.1},
-                {'cpu_number': 1, 'level': 'ok', 'total': 0.0},
-                {'cpu_number': 2, 'level': 'ok', 'total': 0.0},
+     'mem': 54.3,
+     'percpu': [{'cpu_number': 0, 'level': 'ok', 'total': 11.8},
+                {'cpu_number': 1, 'level': 'ok', 'total': 11.1},
+                {'cpu_number': 2, 'level': 'ok', 'total': 25.0},
                 {'cpu_number': 3, 'level': 'ok', 'total': 0.0},
-                {'cpu_number': 4, 'level': 'warning', 'total': 70.0},
-                {'cpu_number': 5, 'level': 'ok', 'total': 0.0},
-                {'cpu_number': 6, 'level': 'ok', 'total': 0.0},
+                {'cpu_number': 4, 'level': 'ok', 'total': 6.3},
+                {'cpu_number': 5, 'level': 'ok', 'total': 18.7},
+                {'cpu_number': 6, 'level': 'careful', 'total': 68.7},
                 {'cpu_number': 7, 'level': 'ok', 'total': 0.0},
-                {'cpu_number': 8, 'level': 'critical', 'total': 100.0},
+                {'cpu_number': 8, 'level': 'ok', 'total': 25.0},
                 {'cpu_number': 9, 'level': 'ok', 'total': 0.0},
-                {'cpu_number': 10, 'level': 'ok', 'total': 9.1},
+                {'cpu_number': 10, 'level': 'ok', 'total': 11.8},
                 {'cpu_number': 11, 'level': 'ok', 'total': 0.0},
-                {'cpu_number': 12, 'level': 'ok', 'total': 9.1},
-                {'cpu_number': 13, 'level': 'critical', 'total': 100.0},
-                {'cpu_number': 14, 'level': 'ok', 'total': 10.0},
-                {'cpu_number': 15, 'level': 'ok', 'total': 0.0}],
-     'percpu_other': {'level': 'ok', 'total': 2.275},
+                {'cpu_number': 12, 'level': 'ok', 'total': 6.3},
+                {'cpu_number': 13, 'level': 'ok', 'total': 11.8},
+                {'cpu_number': 14, 'level': 'ok', 'total': 13.3},
+                {'cpu_number': 15, 'level': 'ok', 'total': 6.3}],
+     'percpu_other': {'level': 'ok', 'total': 6.558333333333334},
      'stats_list': ['cpu', 'mem', 'load'],
-     'swap': 0.0,
-     'time_since_update': 0.5512009740000394}
+     'swap': 37.2,
+     'time_since_update': 0.5208349930007898}
 
 Quicklook fields:
 
@@ -1072,7 +1071,7 @@ Glances sensors
      'label': 'Ambient (mean)',
      'type': 'temperature_core',
      'unit': 'C',
-     'value': 39,
+     'value': 36,
      'warning': 0}
 
 Sensors fields:
@@ -1097,7 +1096,7 @@ Glances system
      'os_name': 'Linux',
      'os_version': '7.0.0-44-generic',
      'platform': '64bit',
-     'time_since_update': 0.24507673499988414}
+     'time_since_update': 0.26788216199929593}
 
 System fields:
 
@@ -1114,7 +1113,7 @@ Glances uptime
 .. code-block:: python
 
     >>> gl.uptime
-    {'seconds': 1845, 'time_since_update': 0.2452627330001178}
+    {'seconds': 6110, 'time_since_update': 0.26828713299983065}
 
 Uptime fields:
 
@@ -1126,7 +1125,7 @@ Glances version
 .. code-block:: python
 
     >>> gl.version
-    {'time_since_update': 0.24540986300007717, 'version': '5.0.0b2'}
+    {'time_since_update': 0.2686153929998909, 'version': '5.0.0'}
 
 Version fields:
 
@@ -1140,7 +1139,7 @@ Glances wifi
     >>> gl.wifi.keys()
     ['wlp0s20f3']
     >>> gl.wifi['wlp0s20f3']
-    {'quality_level': -63.0, 'quality_link': 47.0, 'ssid': 'wlp0s20f3'}
+    {'quality_level': -54.0, 'quality_link': 56.0, 'ssid': 'wlp0s20f3'}
 
 Wifi fields:
 
@@ -1156,32 +1155,32 @@ Human-readable units, as the terminal interface shows them:
 .. code-block:: python
 
     >>> gl.auto_unit(gl.mem["used"])
-    '5.88G'
+    '8.02G'
 
 A percentage as a text bar:
 
 .. code-block:: python
 
     >>> gl.bar(gl.mem["percent"])
-    '■■■■■■■□□□□□□□□□□□'
+    '■■■■■■■■■■□□□□□□□□'
 
 The top processes (the API's own process is left out):
 
 .. code-block:: python
 
     >>> gl.top_process()
-    [{'cpu_percent': 1.8,
-      'memory_percent': 1.9262227215817729,
-      'name': 'dropbox',
-      'pid': 8964},
-     {'cpu_percent': 1.8,
-      'memory_percent': 1.265964158571419,
-      'name': 'multipassd',
-      'pid': 3443},
-     {'cpu_percent': 1.8,
-      'memory_percent': 0.22927722347835913,
+    [{'cpu_percent': 1.9,
+      'memory_percent': 1.7691931704309944,
+      'name': 'gnome-shell',
+      'pid': 8835},
+     {'cpu_percent': 1.9,
+      'memory_percent': 0.22641421833831363,
       'name': 'zed-editor',
-      'pid': 34077}]
+      'pid': 61030},
+     {'cpu_percent': 1.9,
+      'memory_percent': 0.06365804179300046,
+      'name': 'dbus-daemon',
+      'pid': 3240}]
 
 Reference
 ---------
