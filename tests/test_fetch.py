@@ -19,6 +19,7 @@ import pytest
 
 from glances import api
 from glances.config import GlancesConfig
+from glances.globals import auto_unit
 from glances.outputs import fetch
 from glances.outputs.fetch import DEFAULT_TEMPLATE, FetchUI, render, visible_len
 
@@ -96,6 +97,16 @@ def test_bits_is_the_tui_network_unit(gl):
     ui = FetchUI(gl, color=False)
     iface = gl.network.keys()[0]
     assert ui.bits("network", "bytes_recv", iface).endswith("b")
+
+
+@pytest.mark.parametrize(
+    ("bytes_per_sec", "expected"),
+    [(62.065, "496b"), (750.0, "5.9Kb"), (412.5, "3.2Kb"), (1_310_720.0, "10.0Mb"), (0.0, "0b"), (None, "-")],
+)
+def test_bits_reads_like_the_tui_network_block(bytes_per_sec, expected):
+    """Same text as the TUI rate column: one decimal from K up, a whole number of bits below."""
+    gl = SimpleNamespace(network={"eth0": {"bytes_recv": bytes_per_sec}}, auto_unit=auto_unit)
+    assert FetchUI(gl, color=False).bits("network", "bytes_recv", "eth0") == expected
 
 
 def test_pad_ignores_colour_escapes():
