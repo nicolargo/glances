@@ -21,7 +21,7 @@ All the stats are available in the command line through the use of the
 For a plugin with several items (network interfaces, file systems,
 containers, processes...), the stats are the ones of the item in alert.
 
-Additionaly to the stats of the current plugin, the following variables are
+Additionally to the stats of the current plugin, the following variables are
 also available:
 
 - ``{{_glances_timestamp}}``: current time in ISO 8601 format (UTC)
