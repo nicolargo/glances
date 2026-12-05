@@ -62,6 +62,13 @@ plugin. To hide it for every card:
     [gpu]
     hide_temperature=True
 
+or to show it for every card, AMD and Intel included:
+
+.. code-block:: ini
+
+    [gpu]
+    hide_temperature=False
+
 The temperature stays available in the API and in the exports, and its
 thresholds still apply.
 

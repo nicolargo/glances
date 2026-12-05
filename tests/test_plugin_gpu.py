@@ -447,7 +447,7 @@ class _HwmonBackend(_FakeBackend):
 @pytest.mark.asyncio
 async def test_cards_whose_temperature_is_in_sensors_hide_it(store, config):
     p = PluginModel(store, config)
-    p._hide_temperature = False  # `config` may read the maintainer's own conf
+    p._hide_temperature = None  # `config` may read the maintainer's own conf
     p._backends = [_FakeBackend([_card("nvidia0", "A")]), _HwmonBackend([_card("intel0", "B")])]
     out = await p._grab_stats()
     assert {c["gpu_id"]: c["hide_temperature"] for c in out} == {"nvidia0": False, "intel0": True}
@@ -464,6 +464,28 @@ async def test_hide_temperature_key_hides_it_for_every_card(store, tmp_path, mon
     p._backends = [_FakeBackend([_card("nvidia0", "A")]), _HwmonBackend([_card("intel0", "B")])]
     out = await p._grab_stats()
     assert [c["hide_temperature"] for c in out] == [True, True]
+
+
+@pytest.mark.asyncio
+async def test_hide_temperature_unset_defers_to_sensors_coverage(store, tmp_path, monkeypatch):
+    monkeypatch.setattr(GlancesConfig, "SYSTEM_CONFIG_PATH", tmp_path / "etc" / "glances.conf")
+    conf = tmp_path / "glances.conf"
+    conf.write_text("[gpu]\n")
+    p = PluginModel(store, GlancesConfig(str(conf)))
+    p._backends = [_FakeBackend([_card("nvidia0", "A")]), _HwmonBackend([_card("intel0", "B")])]
+    out = await p._grab_stats()
+    assert [c["hide_temperature"] for c in out] == [False, True]
+
+
+@pytest.mark.asyncio
+async def test_hide_temperature_false_shows_it_for_every_card(store, tmp_path, monkeypatch):
+    monkeypatch.setattr(GlancesConfig, "SYSTEM_CONFIG_PATH", tmp_path / "etc" / "glances.conf")
+    conf = tmp_path / "glances.conf"
+    conf.write_text("[gpu]\nhide_temperature=False\n")
+    p = PluginModel(store, GlancesConfig(str(conf)))
+    p._backends = [_FakeBackend([_card("nvidia0", "A")]), _HwmonBackend([_card("intel0", "B")])]
+    out = await p._grab_stats()
+    assert [c["hide_temperature"] for c in out] == [False, False]
 
 
 def test_card_backends_declare_sensors_coverage():
