@@ -7,11 +7,14 @@
 # SPDX-License-Identifier: LGPL-3.0-only
 #
 
-"""Tests for the Podman engine stats parsing (unknown units must not raise)."""
+"""Tests for the Podman engine stats stream and parsing."""
+
+from threading import Event
+from types import SimpleNamespace
 
 import pytest
 
-from glances.plugins.containers.engines.podman import PodmanPodStatsFetcher
+from glances.plugins.containers.engines.podman import PodmanContainerStatsFetcher, PodmanPodStatsFetcher
 
 
 def build_fetcher():
@@ -19,6 +22,60 @@ def build_fetcher():
     fetcher = PodmanPodStatsFetcher.__new__(PodmanPodStatsFetcher)
     fetcher._log_debug = lambda msg, exception=None: None
     return fetcher
+
+
+class TestPodmanContainerStatsFetcher:
+    def test_stats_are_available_after_the_first_stream_sample(self, caplog):
+        release_sample = Event()
+        sample_published = Event()
+        api_stats = {
+            'CPU': 1.5,
+            'MemUsage': 20,
+            'MemLimit': 50,
+            'BlockInput': 1,
+            'BlockOutput': 2,
+            'NetInput': 3,
+            'NetOutput': 4,
+        }
+
+        def stream_stats(*, decode):
+            assert decode is True
+            release_sample.wait()
+            yield {'Stats': [api_stats]}
+            # The streamer requests the next item after publishing the sample.
+            sample_published.set()
+
+        container = SimpleNamespace(
+            id='deadbeef',
+            inspect=lambda: {'HostConfig': {'NanoCpus': 2_000_000_000}},
+            stats=stream_stats,
+        )
+        fetcher = PodmanContainerStatsFetcher(container)
+        try:
+            caplog.set_level('ERROR')
+            assert fetcher.activity_stats == {'cpu': {}, 'memory': {}, 'io': {}, 'network': {}}
+            assert not caplog.records
+
+            release_sample.set()
+            assert sample_published.wait(timeout=5)
+            assert fetcher.activity_stats == {
+                'cpu': {'total': 1.5, 'limit': 2.0},
+                'memory': {'usage': 20, 'limit': 50},
+                'io': {'ior': 1, 'iow': 2, 'time_since_update': 1},
+                'network': {'rx': 3, 'tx': 4, 'time_since_update': 1},
+            }
+        finally:
+            release_sample.set()
+            fetcher.stop()
+
+    @pytest.mark.parametrize('raw_stats', [None, {'Error': 'stats unavailable'}])
+    def test_failed_stream_sample_returns_empty_stats(self, raw_stats, caplog):
+        fetcher = PodmanContainerStatsFetcher.__new__(PodmanContainerStatsFetcher)
+        fetcher._container = SimpleNamespace(id='deadbeef')
+        fetcher._streamer = SimpleNamespace(stats=raw_stats)
+
+        assert fetcher.activity_stats == {'cpu': {}, 'memory': {}, 'io': {}, 'network': {}}
+        assert 'Stats fetching failed' in caplog.text
 
 
 class TestPodmanStatsParsing:
