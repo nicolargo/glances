@@ -39,6 +39,7 @@ import jinja2.sandbox
 
 from glances.globals import CONTROL_CHARS_TO_QUESTION_MARK
 from glances.outputs.curses_formatters import format_value
+from glances.plugins.network.render_curses import _format_rate
 
 # The TUI's level colours as ANSI SGR codes (glances_curses._init_colors):
 # green, blue, magenta, red. Titles are bold in the terminal's own foreground
@@ -176,7 +177,7 @@ class FetchUI:
     def bits(self, plugin: str, field: str, item: Any = None) -> str:
         """A byte rate as bits, as the TUI's network block shows it (`3.3Kb`)."""
         value = self.value(plugin, field, item)
-        return "-" if value is None else f"{self._gl.auto_unit(value * 8, low_precision=True)}b"
+        return "-" if value is None else _format_rate(value)
 
     def process(self, process: dict[str, Any], field: str) -> str:
         """A process's value, in the colour of its level in the process list."""
