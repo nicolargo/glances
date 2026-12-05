@@ -3,1586 +3,1298 @@
 Python API documentation
 ========================
 
-This documentation describes the Glances Python API.
+This page describes the Glances v5 Python API. Every example below is a real
+read, taken when the page was generated.
 
-Note: This API is only available in Glances 4.4.0 or higher.
+.. note::
 
+    During the Glances 5 alphas the module is ``glances.api``. It becomes
+    ``glances.api`` with Glances 5.0.0, replacing the Glances 4 API.
 
 TL;DR
 -----
 
-You can access the Glances API by importing the `glances.api` module and creating an
-instance of the `GlancesAPI` class. This instance provides access to all Glances plugins
-and their fields. For example, to access the CPU plugin and its total field, you can
-use the following code:
-
 .. code-block:: python
 
     >>> from glances import api
     >>> gl = api.GlancesAPI()
     >>> gl.cpu
     {'cpucore': 16,
-     'ctx_switches': 53109200,
+     'ctx_switches': 0.0,
      'guest': 0.0,
-     'idle': 88.4,
-     'interrupts': 33041760,
-     'iowait': 0.3,
+     'idle': 81.4,
+     'interrupts': 0.0,
+     'iowait': 12.4,
      'irq': 0.0,
      'nice': 0.0,
-     'soft_interrupts': 15876784,
+     'soft_interrupts': 0.0,
      'steal': 0.0,
-     'syscalls': 0,
-     'system': 4.7,
-     'total': 5.6,
-     'user': 6.7}
-    >>> gl.cpu.get("total")
-    5.6
-    >>> gl.mem.get("used")
-    8619295560
-    >>> gl.auto_unit(gl.mem.get("used"))
-    8.03G
-
-If the stats return a list of items (like network interfaces or processes), you can
-access them by their name:
-
-.. code-block:: python
-
+     'syscalls': 0.0,
+     'system': 3.5,
+     'time_since_update': 0.565811961999998,
+     'total': 18.6,
+     'user': 2.7}
+    >>> gl.cpu["total"]
+    18.6
+    >>> gl.mem["used"]
+    6315528192
+    >>> gl.auto_unit(gl.mem["used"])
+    '5.88G'
     >>> gl.network.keys()
-    ['wlp0s20f3']
+    ['wlp0s20f3', 'tailscale0']
     >>> gl.network["wlp0s20f3"]
-    {'alias': None,
-     'bytes_all': 0,
-     'bytes_all_gauge': 1379340577,
-     'bytes_all_rate_per_sec': 0.0,
-     'bytes_recv': 0,
-     'bytes_recv_gauge': 1324938750,
-     'bytes_recv_rate_per_sec': 0.0,
-     'bytes_sent': 0,
-     'bytes_sent_gauge': 54401827,
-     'bytes_sent_rate_per_sec': 0.0,
+    {'bytes_recv': 554.8510234529239,
+     'bytes_recv_cumul': 145480984,
+     'bytes_sent': 898.5971120567555,
+     'bytes_sent_cumul': 10218465,
+     'bytes_speed_rate_per_sec': 0.0,
+     'dropped_in': 0.0,
+     'dropped_out': 0.0,
+     'errors_in': 0.0,
+     'errors_out': 0.0,
+     'hidden': False,
      'interface_name': 'wlp0s20f3',
-     'key': 'interface_name',
-     'speed': 0,
-     'time_since_update': 0.16384387016296387}
+     'is_up': True}
 
-Init Glances Python API
------------------------
+On demand, or in the background
+-------------------------------
 
-Init the Glances API:
+By default the API collects **on demand**: reading ``gl.<plugin>`` updates
+that plugin when its last update is older than ``[global] refresh`` (2 seconds
+by default), and nothing runs between two reads. That suits a script.
+
+With ``background=True`` the Glances scheduler runs in a thread: the stats stay
+fresh, and the history and the alerts fill up between reads. That suits a
+notebook or a long-running tool.
 
 .. code-block:: python
 
-    >>> from glances import api
-    >>> gl = api.GlancesAPI()
+    >>> with api.GlancesAPI(background=True) as gl:
+    ...     time.sleep(60)
+    ...     gl.cpu.history(nb=30)
+    ...     gl.alerts()
 
-Get Glances plugins list
-------------------------
+In both modes the API reads ``glances.conf`` as Glances does (``config_path``
+adds a file on top), never the command line of the script that uses it.
+``refresh=1`` overrides ``[global] refresh``, as ``-t`` does on the command
+line: the cache duration on demand, the collection cadence in the background.
+``plugins=["cpu", "mem"]`` builds only those plugins, plus what they depend
+on. Alerts are recorded, but the actions ``glances.conf`` configures for them
+never run, and no exporter is started.
 
-Get the plugins list:
+Close the API when done, or use it as a context manager: some plugins hold
+background resources until then.
+
+Plugin views
+------------
+
+``gl.<plugin>`` returns a read-only snapshot of the plugin, taken when it was
+read. It is a mapping: ``[]``, ``get``, ``keys``, ``items``, ``len``, ``in``.
+A collection plugin (network interfaces, file systems, processes...) is keyed
+by its primary key; a scalar plugin by its field names.
+
+* ``raw``: the payload, as ``/api/5/<plugin>`` serves it
+* ``fields``: each field's description and unit
+* ``limits``: the thresholds in effect
+* ``levels``: the alert level of each watched field
+* ``history()``: the recorded history, as ``/api/5/<plugin>/history`` serves it
+
+Changing a view changes nothing Glances, or a later read, sees. Read
+``gl.<plugin>`` again for fresh values.
+
+Plugins list
+------------
 
 .. code-block:: python
 
     >>> gl.plugins()
-    ['alert', 'ports', 'diskio', 'containers', 'processcount', 'programlist', 'gpu', 'percpu', 'system', 'network', 'cpu', 'amps', 'processlist', 'load', 'sensors', 'uptime', 'now', 'fs', 'wifi', 'ip', 'help', 'version', 'psutilversion', 'core', 'mem', 'folders', 'quicklook', 'memswap']
+    ['amps', 'containers', 'core', 'cpu', 'diskio', 'folders', 'fs', 'gpu', 'ip',
+     'load', 'mem', 'memswap', 'network', 'now', 'percpu', 'ports', 'processcount',
+     'processlist', 'programlist', 'psutilversion', 'quicklook', 'sensors',
+     'system', 'uptime', 'version', 'wifi']
 
-Glances alert
--------------
-
-Alert stats:
-
-.. code-block:: python
-
-    >>> type(gl.alert)
-    <class 'glances.plugins.alert.AlertPlugin'>
-    >>> gl.alert
-    []
-
-Alert fields description:
-
-* begin: Begin timestamp of the event
-* end: End timestamp of the event (or -1 if ongoing)
-* state: State of the event (WARNING|CRITICAL)
-* type: Type of the event (CPU|LOAD|MEM)
-* max: Maximum value during the event period
-* avg: Average value during the event period
-* min: Minimum value during the event period
-* sum: Sum of the values during the event period
-* count: Number of values during the event period
-* top: Top 3 processes name during the event period
-* desc: Description of the event
-* sort: Sort key of the top processes
-* global_msg: Global alert message
-
-Alert limits:
+Glances amps
+------------
 
 .. code-block:: python
 
-    >>> gl.alert.limits
-    {'alert_disable': ['False'], 'history_size': 1200.0}
+    >>> gl.amps.keys()
+    ['Dropbox', 'Python', 'Conntrack', 'Nginx', 'Systemd', 'SystemV']
+    >>> gl.amps['Dropbox']
+    {'count': 0,
+     'countmax': None,
+     'countmin': 1.0,
+     'name': 'Dropbox',
+     'refresh': 3.0,
+     'regex': True,
+     'result': None,
+     'result_float': None,
+     'timer': 0.6105623245239258}
 
-Glances ports
--------------
+Amps fields:
 
-Ports stats:
-
-.. code-block:: python
-
-    >>> type(gl.ports)
-    <class 'glances.plugins.ports.PortsPlugin'>
-    >>> gl.ports
-    [{'description': 'DefaultGateway',
-      'host': '192.168.1.254',
-      'indice': 'port_0',
-      'port': 0,
-      'refresh': 30,
-      'rtt_warning': None,
-      'status': 0.008447,
-      'timeout': 3}]
-
-Ports fields description:
-
-* host: Measurement is be done on this host (or IP address)
-* port: Measurement is be done on this port (0 for ICMP)
-* url: Measurement is be done on this URL (credentials are redacted)
-* description: Human readable description for the host/port
-* refresh: Refresh time (in seconds) for this host/port
-* timeout: Timeout (in seconds) for the measurement
-* status: Measurement result (in seconds)
-* rtt_warning: Warning threshold (in seconds) for the measurement
-* indice: Unique indice for the host/port
-
-Ports limits:
-
-.. code-block:: python
-
-    >>> gl.ports.limits
-    {'history_size': 1200.0,
-     'ports_disable': ['False'],
-     'ports_port_default_gateway': ['True'],
-     'ports_refresh': 30.0,
-     'ports_timeout': 3.0}
-
-Glances diskio
---------------
-
-Diskio stats:
-
-.. code-block:: python
-
-    >>> type(gl.diskio)
-    <class 'glances.plugins.diskio.DiskioPlugin'>
-    >>> gl.diskio
-    Return a dict of dict with key=<disk_name>
-    >>> gl.diskio.keys()
-    ['nvme0n1', 'nvme0n1p1', 'nvme0n1p2', 'nvme0n1p3', 'dm-0', 'dm-1']
-    >>> gl.diskio.get("nvme0n1")
-    {'disk_name': 'nvme0n1',
-     'key': 'disk_name',
-     'read_bytes': 9712463872,
-     'read_count': 638466,
-     'read_latency': 0,
-     'read_time': 82822,
-     'write_bytes': 12997583872,
-     'write_count': 873991,
-     'write_latency': 0,
-     'write_time': 593800}
-
-Diskio fields description:
-
-* disk_name: Disk name.
-* read_count: Number of reads.
-* write_count: Number of writes.
-* read_bytes: Number of bytes read.
-* write_bytes: Number of bytes written.
-* read_time: Time spent reading.
-* write_time: Time spent writing.
-* read_latency: Mean time spent reading per operation.
-* write_latency: Mean time spent writing per operation.
-
-Diskio limits:
-
-.. code-block:: python
-
-    >>> gl.diskio.limits
-    {'diskio_disable': ['False'],
-     'diskio_hide': ['loop.*', '/dev/loop.*'],
-     'diskio_hide_zero': ['False'],
-     'diskio_rx_latency_careful': 10.0,
-     'diskio_rx_latency_critical': 50.0,
-     'diskio_rx_latency_warning': 20.0,
-     'diskio_tx_latency_careful': 10.0,
-     'diskio_tx_latency_critical': 50.0,
-     'diskio_tx_latency_warning': 20.0,
-     'history_size': 1200.0}
+* ``name``: AMP name. (unit is *string*)
+* ``result``: AMP result (a string, possibly multi-line). (unit is *string*)
+* ``result_float``: Numeric value of \`result\` when it parses as a number, else None. (unit is *number*)
+* ``refresh``: AMP refresh interval. (unit is *second*)
+* ``timer``: Time until next refresh. (unit is *second*)
+* ``count``: Number of matching processes. (unit is *number*)
+* ``countmin``: Minimum number of matching processes. (unit is *number*)
+* ``countmax``: Maximum number of matching processes. (unit is *number*)
+* ``regex``: True when a regex is configured for this AMP. (unit is *bool*)
 
 Glances containers
 ------------------
 
-Containers stats:
-
 .. code-block:: python
 
-    >>> type(gl.containers)
-    <class 'glances.plugins.containers.ContainersPlugin'>
-    >>> gl.containers
+    >>> gl.containers.keys()
     []
 
-Containers fields description:
+Containers fields:
 
-* name: Container name
-* id: Container ID
-* image: Container image
-* status: Container status
-* created: Container creation date
-* command: Container command
-* cpu_percent: Container CPU consumption
-* cpu_limit: Container CPU limit
-* memory_inactive_file: Container memory inactive file
-* memory_limit: Container memory limit
-* memory_usage: Container memory usage
-* io_rx: Container IO bytes read rate
-* io_wx: Container IO bytes write rate
-* network_rx: Container network RX bitrate
-* network_tx: Container network TX bitrate
-* ports: Container ports
-* uptime: Container uptime
-* engine: Container engine (Docker, Podman, and LXD are currently supported)
-* pod_name: Pod name (only with Podman)
-* pod_id: Pod ID (only with Podman)
+* ``name``: Container name. (unit is *string*)
+* ``id``: Container ID. (unit is *string*)
+* ``image``: Container image. (unit is *string*)
+* ``status``: Container status. (unit is *string*)
+* ``created``: Container creation date. (unit is *string*)
+* ``command``: Container command. (unit is *string*)
+* ``cpu_percent``: Container CPU consumption. (unit is *percent*)
+* ``cpu_limit``: Container CPU limit. (unit is *number*)
+* ``memory_usage``: Container memory usage (v4 export value: usage − cache when present). Feeds export/REST. (unit is *byte*)
+* ``memory_usage_no_cache``: Container memory usage minus inactive\_file. TUI display value. (unit is *byte*)
+* ``memory_inactive_file``: Container memory inactive file. (unit is *byte*)
+* ``memory_limit``: Container memory limit. (unit is *byte*)
+* ``memory_percent``: Container memory usage as a percentage of its limit. (unit is *percent*)
+* ``io_rx``: Container IO bytes read rate. (unit is *bytepersecond*)
+* ``io_wx``: Container IO bytes write rate. (unit is *bytepersecond*)
+* ``network_rx``: Container network RX bitrate. (unit is *bitpersecond*)
+* ``network_tx``: Container network TX bitrate. (unit is *bitpersecond*)
+* ``ports``: Container ports. (unit is *string*)
+* ``started_at``: Container start time (Unix timestamp, seconds). None when the container is not active. (unit is *number*)
+* ``engine``: Container engine (Docker, Podman, LXD). (unit is *string*)
+* ``engine_url``: Container engine base URL / endpoint (creds are hidden). (unit is *string*)
+* ``pod_name``: Pod name (Podman only). (unit is *string*)
+* ``pod_id``: Pod ID (Podman only). (unit is *string*)
 
-Containers limits:
-
-.. code-block:: python
-
-    >>> gl.containers.limits
-    {'containers_all': ['False'],
-     'containers_disable': ['False'],
-     'containers_disable_stats': ['command'],
-     'containers_max_name_size': 20.0,
-     'history_size': 1200.0}
-
-Glances processcount
---------------------
-
-Processcount stats:
+Glances core
+------------
 
 .. code-block:: python
 
-    >>> type(gl.processcount)
-    <class 'glances.plugins.processcount.ProcesscountPlugin'>
-    >>> gl.processcount
-    {'pid_max': 4194304,
-     'running': 2,
-     'sleeping': 457,
-     'thread': 2122,
-     'total': 642}
-    >>> gl.processcount.keys()
-    ['total', 'running', 'sleeping', 'thread', 'pid_max']
-    >>> gl.processcount.get("total")
-    642
+    >>> gl.core
+    {'log': 16, 'phys': 10, 'time_since_update': 0.5698427620000075}
 
-Processcount fields description:
+Core fields:
 
-* total: Total number of processes
-* running: Total number of running processes
-* sleeping: Total number of sleeping processes
-* thread: Total number of threads
-* pid_max: Maximum number of processes
-
-Processcount limits:
-
-.. code-block:: python
-
-    >>> gl.processcount.limits
-    {'history_size': 1200.0, 'processcount_disable': ['False']}
-
-Glances gpu
------------
-
-Gpu stats:
-
-.. code-block:: python
-
-    >>> type(gl.gpu)
-    <class 'glances.plugins.gpu.GpuPlugin'>
-    >>> gl.gpu
-    Return a dict of dict with key=<gpu_id>
-    >>> gl.gpu.keys()
-    ['intel0', 'intel1']
-    >>> gl.gpu.get("intel0")
-    {'fan_speed': None,
-     'gpu_id': 'intel0',
-     'key': 'gpu_id',
-     'mem': None,
-     'name': 'UHD Graphics',
-     'proc': 0,
-     'temperature': None}
-
-Gpu fields description:
-
-* gpu_id: GPU identification
-* name: GPU name
-* mem: Memory consumption
-* proc: GPU processor consumption
-* temperature: GPU temperature
-* fan_speed: GPU fan speed
-
-Gpu limits:
-
-.. code-block:: python
-
-    >>> gl.gpu.limits
-    {'gpu_disable': ['False'],
-     'gpu_mem_careful': 50.0,
-     'gpu_mem_critical': 90.0,
-     'gpu_mem_warning': 70.0,
-     'gpu_proc_careful': 50.0,
-     'gpu_proc_critical': 90.0,
-     'gpu_proc_warning': 70.0,
-     'gpu_temperature_careful': 60.0,
-     'gpu_temperature_critical': 80.0,
-     'gpu_temperature_warning': 70.0,
-     'history_size': 1200.0}
-
-Glances percpu
---------------
-
-Percpu stats:
-
-.. code-block:: python
-
-    >>> type(gl.percpu)
-    <class 'glances.plugins.percpu.PercpuPlugin'>
-    >>> gl.percpu
-    Return a dict of dict with key=<cpu_number>
-    >>> gl.percpu.keys()
-    [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15]
-    >>> gl.percpu.get("0")
-    {'cpu_number': 0,
-     'dpc': None,
-     'guest': 0.0,
-     'guest_nice': 0.0,
-     'idle': 29.0,
-     'interrupt': None,
-     'iowait': 0.0,
-     'irq': 0.0,
-     'key': 'cpu_number',
-     'nice': 0.0,
-     'softirq': 0.0,
-     'steal': 0.0,
-     'system': 11.0,
-     'total': 71.0,
-     'user': 0.0}
-
-Percpu fields description:
-
-* cpu_number: CPU number
-* total: Sum of CPU percentages (except idle) for current CPU number.
-* system: Percent time spent in kernel space. System CPU time is the time spent running code in the Operating System kernel.
-* user: CPU percent time spent in user space. User CPU time is the time spent on the processor running your program's code (or code in libraries).
-* iowait: *(Linux)*: percent time spent by the CPU waiting for I/O operations to complete.
-* idle: percent of CPU used by any program. Every program or task that runs on a computer system occupies a certain amount of processing time on the CPU. If the CPU has completed all tasks it is idle.
-* irq: *(Linux and BSD)*: percent time spent servicing/handling hardware/software interrupts. Time servicing interrupts (hardware + software).
-* nice: *(Unix)*: percent time occupied by user level processes with a positive nice value. The time the CPU has spent running users' processes that have been *niced*.
-* steal: *(Linux)*: percentage of time a virtual CPU waits for a real CPU while the hypervisor is servicing another virtual processor.
-* guest: *(Linux)*: percent of time spent running a virtual CPU for guest operating systems under the control of the Linux kernel.
-* guest_nice: *(Linux)*: percent of time spent running a niced guest (virtual CPU).
-* softirq: *(Linux)*: percent of time spent handling software interrupts.
-* dpc: *(Windows)*: percent of time spent handling deferred procedure calls.
-* interrupt: *(Windows)*: percent of time spent handling software interrupts.
-
-Percpu limits:
-
-.. code-block:: python
-
-    >>> gl.percpu.limits
-    {'history_size': 1200.0,
-     'percpu_disable': ['False'],
-     'percpu_iowait_careful': 50.0,
-     'percpu_iowait_critical': 90.0,
-     'percpu_iowait_warning': 70.0,
-     'percpu_max_cpu_display': 4.0,
-     'percpu_system_careful': 50.0,
-     'percpu_system_critical': 90.0,
-     'percpu_system_warning': 70.0,
-     'percpu_user_careful': 50.0,
-     'percpu_user_critical': 90.0,
-     'percpu_user_warning': 70.0}
-
-Glances system
---------------
-
-System stats:
-
-.. code-block:: python
-
-    >>> type(gl.system)
-    <class 'glances.plugins.system.SystemPlugin'>
-    >>> gl.system
-    {'hostname': 'nicolargo-xps15',
-     'hr_name': 'Ubuntu 26.04 64bit / Linux 7.0.0-38-generic',
-     'linux_distro': 'Ubuntu 26.04',
-     'os_name': 'Linux',
-     'os_version': '7.0.0-38-generic',
-     'platform': '64bit'}
-    >>> gl.system.keys()
-    ['os_name', 'hostname', 'platform', 'os_version', 'linux_distro', 'hr_name']
-    >>> gl.system.get("os_name")
-    'Linux'
-
-System fields description:
-
-* os_name: Operating system name
-* hostname: Hostname
-* platform: Platform (32 or 64 bits)
-* linux_distro: Linux distribution
-* os_version: Operating system version
-* hr_name: Human readable operating system name
-
-System limits:
-
-.. code-block:: python
-
-    >>> gl.system.limits
-    {'history_size': 1200.0, 'system_disable': ['False'], 'system_refresh': 60}
-
-Glances network
----------------
-
-Network stats:
-
-.. code-block:: python
-
-    >>> type(gl.network)
-    <class 'glances.plugins.network.NetworkPlugin'>
-    >>> gl.network
-    Return a dict of dict with key=<interface_name>
-    >>> gl.network.keys()
-    ['wlp0s20f3']
-    >>> gl.network.get("wlp0s20f3")
-    {'alias': None,
-     'bytes_all': 212,
-     'bytes_all_gauge': 1379340789,
-     'bytes_all_rate_per_sec': 29803.0,
-     'bytes_recv': 0,
-     'bytes_recv_gauge': 1324938750,
-     'bytes_recv_rate_per_sec': 0.0,
-     'bytes_sent': 212,
-     'bytes_sent_gauge': 54402039,
-     'bytes_sent_rate_per_sec': 29803.0,
-     'interface_name': 'wlp0s20f3',
-     'key': 'interface_name',
-     'speed': 0,
-     'time_since_update': 0.007113218307495117}
-
-Network fields description:
-
-* interface_name: Interface name.
-* alias: Interface alias name (optional).
-* bytes_recv: Number of bytes received.
-* bytes_sent: Number of bytes sent.
-* bytes_all: Number of bytes received and sent.
-* speed: Maximum interface speed (in bit per second). Can return 0 on some operating-system.
-* is_up: Is the interface up ?
-
-Network limits:
-
-.. code-block:: python
-
-    >>> gl.network.limits
-    {'history_size': 1200.0,
-     'network_disable': ['False'],
-     'network_hide': ['docker.*', 'lo'],
-     'network_hide_no_ip': ['True'],
-     'network_hide_no_up': ['True'],
-     'network_hide_zero': ['False'],
-     'network_rx_careful': 70.0,
-     'network_rx_critical': 90.0,
-     'network_rx_warning': 80.0,
-     'network_tx_careful': 70.0,
-     'network_tx_critical': 90.0,
-     'network_tx_warning': 80.0}
+* ``phys``: Number of physical cores (hyper-thread CPUs excluded). (unit is *number*)
+* ``log``: Number of logical CPU cores (physical cores × threads per core). (unit is *number*)
 
 Glances cpu
 -----------
 
-Cpu stats:
-
 .. code-block:: python
 
-    >>> type(gl.cpu)
-    <class 'glances.plugins.cpu.CpuPlugin'>
     >>> gl.cpu
     {'cpucore': 16,
-     'ctx_switches': 53109200,
+     'ctx_switches': 0.0,
      'guest': 0.0,
-     'idle': 88.4,
-     'interrupts': 33041760,
-     'iowait': 0.3,
+     'idle': 81.4,
+     'interrupts': 0.0,
+     'iowait': 12.4,
      'irq': 0.0,
      'nice': 0.0,
-     'soft_interrupts': 15876784,
+     'soft_interrupts': 0.0,
      'steal': 0.0,
-     'syscalls': 0,
-     'system': 4.7,
-     'total': 5.6,
-     'user': 6.7}
-    >>> gl.cpu.keys()
-    ['total', 'user', 'nice', 'system', 'idle', 'iowait', 'irq', 'steal', 'guest', 'ctx_switches', 'interrupts', 'soft_interrupts', 'syscalls', 'cpucore']
-    >>> gl.cpu.get("total")
-    5.6
+     'syscalls': 0.0,
+     'system': 3.5,
+     'time_since_update': 0.565811961999998,
+     'total': 18.6,
+     'user': 2.7}
 
-Cpu fields description:
+Cpu fields:
 
-* total: Sum of all CPU percentages (except idle).
-* system: Percent time spent in kernel space. System CPU time is the time spent running code in the Operating System kernel.
-* user: CPU percent time spent in user space. User CPU time is the time spent on the processor running your program's code (or code in libraries).
-* iowait: *(Linux)*: percent time spent by the CPU waiting for I/O operations to complete.
-* dpc: *(Windows)*: time spent servicing deferred procedure calls (DPCs)
-* idle: percent of CPU used by any program. Every program or task that runs on a computer system occupies a certain amount of processing time on the CPU. If the CPU has completed all tasks it is idle.
-* irq: *(Linux and BSD)*: percent time spent servicing/handling hardware/software interrupts. Time servicing interrupts (hardware + software).
-* nice: *(Unix)*: percent time occupied by user level processes with a positive nice value. The time the CPU has spent running users' processes that have been *niced*.
-* steal: *(Linux)*: percentage of time a virtual CPU waits for a real CPU while the hypervisor is servicing another virtual processor.
-* guest: *(Linux)*: time spent running a virtual CPU for guest operating systems under the control of the Linux kernel.
-* ctx_switches: number of context switches (voluntary + involuntary) per second. A context switch is a procedure that a computer's CPU (central processing unit) follows to change from one task (or process) to another while ensuring that the tasks do not conflict.
-* interrupts: number of interrupts per second.
-* soft_interrupts: number of software interrupts per second. Always set to 0 on Windows and SunOS.
-* syscalls: number of system calls per second. Always 0 on Linux OS.
-* cpucore: Total number of CPU core.
-* time_since_update: Number of seconds since last update.
-* total_min: Minimum total observed since Glances startup.
-* total_max: Maximum total observed since Glances startup.
-* total_mean: Mean (average) total computed from the history.
+* ``total``: Sum of all CPU percentages (except idle). (unit is *percent*)
+* ``system``: Percent time spent in kernel space. System CPU time is the time spent running code in the operating system kernel. (unit is *percent*)
+* ``user``: Percent time spent in user space. User CPU time is the time spent on the processor running the program's code (or code in libraries). (unit is *percent*)
+* ``iowait``: (Linux) Percent time spent by the CPU waiting for I/O operations to complete. (unit is *percent*)
+* ``dpc``: (Windows) Percent time spent servicing deferred procedure calls (DPCs). (unit is *percent*)
+* ``idle``: Percent of CPU not used by any program. Every program or task that runs occupies a certain amount of processing time on the CPU; when the CPU has completed all tasks it is idle. (unit is *percent*)
+* ``irq``: (Linux and BSD) Percent time spent servicing hardware and software interrupts. (unit is *percent*)
+* ``nice``: (UNIX) Percent time occupied by user-level processes with a positive nice value (processes that have been niced down). (unit is *percent*)
+* ``steal``: (Linux) Percentage of time a virtual CPU waits for a real CPU while the hypervisor is servicing another virtual processor. (unit is *percent*)
+* ``guest``: (Linux) Time spent running a virtual CPU for guest operating systems under the control of the Linux kernel. (unit is *percent*)
+* ``ctx_switches``: Number of context switches (voluntary + involuntary) per second. A context switch is the procedure a CPU follows to change from one task to another while ensuring the tasks do not conflict. (unit is *number*)
+* ``interrupts``: Number of interrupts per second. (unit is *number*)
+* ``soft_interrupts``: Number of software interrupts per second. Always 0 on Windows and SunOS. (unit is *number*)
+* ``syscalls``: Number of system calls per second. Always 0 on Linux. (unit is *number*)
+* ``cpucore``: Total number of logical CPU cores. (unit is *number*)
 
 Cpu limits:
 
 .. code-block:: python
 
     >>> gl.cpu.limits
-    {'cpu_ctx_switches_careful': 640000.0,
-     'cpu_ctx_switches_critical': 800000.0,
-     'cpu_ctx_switches_warning': 720000.0,
-     'cpu_disable': ['False'],
-     'cpu_iowait_careful': 50.0,
-     'cpu_iowait_critical': 90.0,
-     'cpu_iowait_warning': 70.0,
-     'cpu_steal_careful': 50.0,
-     'cpu_steal_critical': 90.0,
-     'cpu_steal_warning': 70.0,
-     'cpu_system_careful': 50.0,
-     'cpu_system_critical': 90.0,
-     'cpu_system_log': ['False'],
-     'cpu_system_warning': 70.0,
-     'cpu_total_careful': 65.0,
-     'cpu_total_critical': 85.0,
-     'cpu_total_log': ['True'],
-     'cpu_total_warning': 75.0,
-     'cpu_user_careful': 50.0,
-     'cpu_user_critical': 90.0,
-     'cpu_user_log': ['False'],
-     'cpu_user_warning': 70.0,
-     'history_size': 1200.0}
+    {'ctx_switches': {'careful': 25000.0, 'critical': 50000.0, 'warning': 37500.0},
+     'dpc': {'careful': 50.0, 'critical': 90.0, 'warning': 70.0},
+     'iowait': {'careful': 50.0, 'critical': 90.0, 'warning': 70.0},
+     'steal': {'careful': 50.0, 'critical': 90.0, 'warning': 70.0},
+     'system': {'careful': 50.0, 'critical': 90.0, 'warning': 70.0},
+     'total': {'careful': 65.0, 'critical': 85.0, 'warning': 75.0},
+     'user': {'careful': 50.0, 'critical': 90.0, 'warning': 70.0}}
 
-Glances amps
-------------
-
-Amps stats:
-
-.. code-block:: python
-
-    >>> type(gl.amps)
-    <class 'glances.plugins.amps.AmpsPlugin'>
-    >>> gl.amps
-    Return a dict of dict with key=<name>
-    >>> gl.amps.keys()
-    ['Dropbox', 'Python', 'Conntrack', 'Nginx', 'Systemd', 'SystemV']
-    >>> gl.amps.get("Dropbox")
-    {'count': 0,
-     'countmax': None,
-     'countmin': 1.0,
-     'key': 'name',
-     'name': 'Dropbox',
-     'refresh': 3.0,
-     'regex': True,
-     'result': None,
-     'timer': 0.2114887237548828}
-
-Amps fields description:
-
-* name: AMP name.
-* result: AMP result (a string).
-* refresh: AMP refresh interval.
-* timer: Time until next refresh.
-* count: Number of matching processes.
-* countmin: Minimum number of matching processes.
-* countmax: Maximum number of matching processes.
-
-Amps limits:
-
-.. code-block:: python
-
-    >>> gl.amps.limits
-    {'amps_disable': ['False'], 'history_size': 1200.0}
-
-Glances processlist
--------------------
-
-Processlist stats:
-
-.. code-block:: python
-
-    >>> type(gl.processlist)
-    <class 'glances.plugins.processlist.ProcesslistPlugin'>
-    >>> gl.processlist
-    Return a dict of dict with key=<pid>
-    >>> gl.processlist.keys()
-    [77256, 13119, 4162, 130, 8167, 73753, 48714, 3365, 3586, 13177, 48157, 12141, 11261, 10380, 48904, 47999, 12413, 47873, 8584, 14250, 8605, 3637, 10682, 49020, 48176, 48134, 3647, 48175, 48959, 48074, 11150, 8581, 72923, 47906, 9499, 73458, 76007, 77022, 9532, 8368, 60823, 72382, 37934, 47876, 9988, 3354, 47875, 8259, 12132, 8582, 10659, 9463, 10691, 4175, 77253, 4167, 8490, 8358, 8360, 48825, 8557, 14317, 8624, 3651, 10653, 9846, 11022, 3658, 7610, 74467, 8268, 3497, 8438, 623, 7606, 16406, 8251, 9456, 1, 3371, 10263, 7609, 3678, 7540, 3374, 3380, 668, 9483, 8301, 693, 8303, 4179, 3336, 8300, 7587, 3583, 3612, 8311, 48739, 8616, 8468, 3501, 8292, 7272, 16401, 8113, 8293, 14293, 8375, 4286, 7591, 8290, 8339, 9224, 8291, 75737, 75738, 75784, 3310, 8331, 8326, 4130, 75771, 8729, 75745, 75746, 75748, 75749, 75750, 75751, 75757, 75759, 75760, 75761, 75762, 75769, 75773, 75774, 75775, 75776, 75777, 75778, 75779, 75780, 75781, 75782, 75783, 75785, 75786, 75787, 75788, 75789, 75758, 7793, 7733, 8323, 8461, 3355, 14306, 14294, 8288, 3321, 8544, 8077, 4053, 8306, 8298, 664, 37145, 8678, 3367, 3357, 8763, 8064, 8220, 8746, 57664, 8505, 4054, 8308, 8229, 7586, 8489, 8086, 8701, 663, 26093, 17361, 62652, 7737, 7775, 9106, 36904, 11543, 8066, 48333, 3348, 3485, 8065, 8227, 7608, 3308, 10096, 7599, 48758, 7565, 3132, 14358, 3315, 48556, 4713, 14321, 48565, 4174, 3477, 47891, 77249, 4173, 10509, 7744, 14356, 4183, 3642, 4630, 77252, 3639, 4178, 3454, 14357, 4631, 4059, 2, 3, 4, 5, 6, 7, 8, 10, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 27, 28, 29, 30, 31, 33, 34, 35, 36, 37, 39, 40, 41, 42, 43, 45, 46, 47, 48, 49, 51, 52, 53, 54, 55, 57, 58, 59, 60, 61, 63, 64, 65, 66, 67, 69, 70, 71, 72, 73, 75, 76, 77, 78, 79, 81, 82, 83, 84, 85, 87, 88, 89, 90, 91, 93, 94, 95, 96, 97, 99, 100, 101, 102, 103, 105, 106, 107, 108, 109, 111, 112, 113, 114, 115, 116, 117, 118, 121, 122, 123, 124, 125, 126, 127, 134, 136, 137, 138, 139, 140, 141, 142, 143, 146, 147, 148, 149, 150, 151, 152, 154, 156, 158, 159, 160, 175, 259, 262, 264, 265, 266, 267, 273, 316, 317, 381, 482, 483, 484, 485, 489, 515, 519, 520, 523, 524, 543, 546, 547, 661, 696, 697, 698, 699, 860, 868, 873, 948, 949, 998, 1015, 1056, 1057, 1086, 1087, 1088, 1089, 1261, 1477, 1478, 1479, 1480, 1481, 1482, 1483, 1484, 1485, 1486, 1487, 1488, 1490, 1491, 1493, 1494, 1511, 1527, 1543, 1702, 1706, 2030, 2143, 2311, 2312, 2313, 2314, 2315, 2316, 2317, 2318, 2319, 2320, 2321, 2322, 2323, 2324, 2325, 2326, 2327, 2328, 2329, 2359, 2360, 2361, 2362, 2363, 2364, 2365, 2366, 2367, 2368, 2369, 2370, 2400, 2401, 2402, 2403, 2404, 2405, 2406, 2407, 2408, 2409, 2410, 2411, 2412, 2413, 2414, 2415, 2416, 2417, 2418, 2419, 2420, 2421, 2422, 2423, 2424, 2427, 2428, 2429, 2430, 2431, 2432, 2433, 2434, 2435, 2436, 2437, 2438, 2439, 2440, 2441, 2442, 2443, 2444, 2445, 2446, 2447, 2448, 2449, 2450, 2451, 2452, 2453, 2454, 2455, 2456, 2457, 2469, 2474, 2475, 2476, 2477, 2478, 2479, 2480, 2481, 2482, 2483, 2484, 2485, 2486, 2487, 2488, 2489, 2490, 2491, 2492, 2493, 2494, 2495, 2496, 2498, 2530, 4120, 4226, 4325, 4326, 4327, 4329, 4330, 4331, 4332, 4333, 4334, 4335, 4336, 4337, 4338, 4339, 4340, 4341, 5304, 17339, 25250, 25411, 29373, 29967, 30257, 30403, 33962, 36777, 36778, 49005, 49096, 49161, 49892, 52119, 52316, 52667, 53554, 54861, 56621, 57066, 58106, 58926, 61726, 62221, 62223, 62253, 62565, 63248, 64106, 65059, 67526, 67538, 68097, 68185, 68314, 68336, 68973, 69218, 69396, 69550, 70494, 70586, 70994, 71949, 71950, 71951, 71952, 71953, 71954, 72548, 72549, 72563, 72648, 72702, 72709, 72710, 72716, 72769, 72808, 72838, 72885, 73683, 73748, 73752, 73754, 74026, 74031, 74032, 74033, 74055, 74400, 74531, 74577, 74578, 74579, 74580, 74581, 74582, 74583, 74584, 74585, 74625, 74849, 76233, 76533]
-    >>> gl.processlist.get("77256")
-    {'cmdline': ['/home/nicolargo/dev/glances/.venv/bin/python',
-                 '-m',
-                 'glances',
-                 '-C',
-                 'conf/glances.conf',
-                 '--api-doc'],
-     'cpu_percent': 75.7,
-     'cpu_times': {'children_system': 0.02,
-                   'children_user': 0.0,
-                   'iowait': 0.0,
-                   'system': 0.4,
-                   'user': 0.51},
-     'gids': {'effective': 1000, 'real': 1000, 'saved': 1000},
-     'io_counters': [35598336, 1155072, 23797760, 1155072, 1],
-     'key': 'pid',
-     'memory_info': {'data': 124903424,
-                     'dirty': 0,
-                     'lib': 0,
-                     'rss': 97972224,
-                     'shared': 28155904,
-                     'text': 31211520,
-                     'vms': 681422848},
-     'memory_percent': 0.6169511845338935,
-     'name': 'python',
-     'nice': 0,
-     'num_threads': 4,
-     'pid': 77256,
-     'status': 'R',
-     'time_since_update': 0.4696826934814453,
-     'username': 'nicolargo'}
-
-Processlist fields description:
-
-* pid: Process identifier (ID)
-* name: Process name
-* cmdline: Command line with arguments
-* username: Process owner
-* num_threads: Number of threads
-* cpu_percent: Process CPU consumption (returned value can be > 100.0 in case of a process running multiple threads on different CPU cores)
-* memory_percent: Process memory consumption
-* memory_info: Process memory information (dict with rss, vms, shared, text, lib, data, dirty keys)
-* status: Process status
-* nice: Process nice value
-* cpu_times: Process CPU times (dict with user, system, iowait keys)
-* gids: Process group IDs (dict with real, effective, saved keys)
-* io_counters: Process IO counters (list with read_count, write_count, read_bytes, write_bytes, io_tag keys)
-* cpu_num: CPU core number where the process is currently executing (0-based indexing)
-
-Processlist limits:
-
-.. code-block:: python
-
-    >>> gl.processlist.limits
-    {'history_size': 1200.0,
-     'processlist_cpu_careful': 50.0,
-     'processlist_cpu_critical': 90.0,
-     'processlist_cpu_warning': 70.0,
-     'processlist_disable': ['False'],
-     'processlist_disable_stats': ['cpu_num'],
-     'processlist_mem_careful': 50.0,
-     'processlist_mem_critical': 90.0,
-     'processlist_mem_warning': 70.0,
-     'processlist_nice_warning': ['-20',
-                                  '-19',
-                                  '-18',
-                                  '-17',
-                                  '-16',
-                                  '-15',
-                                  '-14',
-                                  '-13',
-                                  '-12',
-                                  '-11',
-                                  '-10',
-                                  '-9',
-                                  '-8',
-                                  '-7',
-                                  '-6',
-                                  '-5',
-                                  '-4',
-                                  '-3',
-                                  '-2',
-                                  '-1',
-                                  '1',
-                                  '2',
-                                  '3',
-                                  '4',
-                                  '5',
-                                  '6',
-                                  '7',
-                                  '8',
-                                  '9',
-                                  '10',
-                                  '11',
-                                  '12',
-                                  '13',
-                                  '14',
-                                  '15',
-                                  '16',
-                                  '17',
-                                  '18',
-                                  '19'],
-     'processlist_status_critical': ['Z', 'D'],
-     'processlist_status_ok': ['R', 'W', 'P', 'I']}
-
-Glances load
-------------
-
-Load stats:
-
-.. code-block:: python
-
-    >>> type(gl.load)
-    <class 'glances.plugins.load.LoadPlugin'>
-    >>> gl.load
-    {'cpucore': 16, 'min1': 0.73046875, 'min15': 0.93994140625, 'min5': 1.099609375}
-    >>> gl.load.keys()
-    ['min1', 'min5', 'min15', 'cpucore']
-    >>> gl.load.get("min1")
-    0.73046875
-
-Load fields description:
-
-* min1: Average sum of the number of processes waiting in the run-queue plus the number currently executing over 1 minute.
-* min5: Average sum of the number of processes waiting in the run-queue plus the number currently executing over 5 minutes.
-* min15: Average sum of the number of processes waiting in the run-queue plus the number currently executing over 15 minutes.
-* cpucore: Total number of CPU core.
-* min1_min: Minimum min1 observed since Glances startup.
-* min1_max: Maximum min1 observed since Glances startup.
-* min1_mean: Mean (average) min1 computed from the history.
-
-Load limits:
-
-.. code-block:: python
-
-    >>> gl.load.limits
-    {'history_size': 1200.0,
-     'load_careful': 0.7,
-     'load_critical': 5.0,
-     'load_disable': ['False'],
-     'load_warning': 1.0}
-
-Glances sensors
----------------
-
-Sensors stats:
-
-.. code-block:: python
-
-    >>> type(gl.sensors)
-    <class 'glances.plugins.sensors.SensorsPlugin'>
-    >>> gl.sensors
-    Return a dict of dict with key=<label>
-    >>> gl.sensors.keys()
-    ['Ambient', 'Ambient 3', 'Ambient 5', 'Ambient 6', 'CPU', 'Composite', 'Core 0', 'Core 4', 'Core 8', 'Core 12', 'Core 16', 'Core 20', 'Core 28', 'Core 29', 'Core 30', 'Core 31', 'HDD', 'Package id 0', 'SODIMM', 'Sensor 1', 'Sensor 2', 'dell_smm 0', 'dell_smm 1', 'dell_smm 2', 'dell_smm 3', 'dell_smm 4', 'dell_smm 5', 'dell_smm 6', 'dell_smm 7', 'dell_smm 8', 'dell_smm 9', 'i915 0', 'iwlwifi_1_14 0', 'temp', 'CPU Fan', 'Video Fan', 'BAT BAT0']
-    >>> gl.sensors.get("Ambient")
-    {'critical': None,
-     'key': 'label',
-     'label': 'Ambient',
-     'type': 'temperature_core',
-     'unit': 'C',
-     'value': 40,
-     'warning': 0}
-
-Sensors fields description:
-
-* label: Sensor label
-* unit: Sensor unit
-* value: Sensor value
-* warning: System warning threshold (regardless of the user configuration in the glances.conf file)
-* critical: System critical threshold (regardless of the user configuration in the glances.conf file)
-* type: Sensor type (one of battery, temperature_core, fan_speed)
-
-Sensors limits:
-
-.. code-block:: python
-
-    >>> gl.sensors.limits
-    {'history_size': 1200.0,
-     'sensors_battery_careful': 70.0,
-     'sensors_battery_critical': 90.0,
-     'sensors_battery_warning': 80.0,
-     'sensors_disable': ['False'],
-     'sensors_hide': ['unknown.*'],
-     'sensors_refresh': 10.0,
-     'sensors_temperature_core_careful': 45.0,
-     'sensors_temperature_core_critical': 80.0,
-     'sensors_temperature_core_warning': 65.0,
-     'sensors_temperature_hdd_careful': 45.0,
-     'sensors_temperature_hdd_critical': 60.0,
-     'sensors_temperature_hdd_warning': 52.0}
-
-Glances uptime
+Glances diskio
 --------------
 
-Uptime stats:
+.. code-block:: python
+
+    >>> gl.diskio.keys()
+    ['nvme0n1', 'nvme0n1p1', 'nvme0n1p2', 'nvme0n1p3', 'dm-0', 'dm-1']
+    >>> gl.diskio['nvme0n1']
+    {'disk_name': 'nvme0n1',
+     'hidden': False,
+     'read_bytes': 0.0,
+     'read_bytes_cumul': 4564729856,
+     'read_count': 0.0,
+     'read_count_cumul': 153760,
+     'read_latency': 0,
+     'read_time': 0.0,
+     'write_bytes': 0.0,
+     'write_bytes_cumul': 1247175680,
+     'write_count': 0.0,
+     'write_count_cumul': 56869,
+     'write_latency': 0,
+     'write_time': 0.0}
+
+Diskio fields:
+
+* ``disk_name``: Disk name (e.g. sda, nvme0n1). (unit is *string*)
+* ``read_count``: Read operations per second (rate of psutil read\_count counter). (unit is *number*)
+* ``write_count``: Write operations per second (rate of psutil write\_count counter). (unit is *number*)
+* ``read_time``: Time spent reading, in milliseconds per second (rate of psutil read\_time counter). (unit is *number*)
+* ``write_time``: Time spent writing, in milliseconds per second (rate of psutil write\_time counter). (unit is *number*)
+* ``read_latency``: Mean time spent reading per operation, in milliseconds. (unit is *number*)
+* ``write_latency``: Mean time spent writing per operation, in milliseconds. (unit is *number*)
+* ``read_bytes_cumul``: Bytes read since boot (cumulative counter). (unit is *bytes*)
+* ``write_bytes_cumul``: Bytes written since boot (cumulative counter). (unit is *bytes*)
+* ``read_count_cumul``: Read operations since boot (cumulative counter). (unit is *number*)
+* ``write_count_cumul``: Write operations since boot (cumulative counter). (unit is *number*)
+* ``read_bytes``: Bytes read per second (rate of psutil read\_bytes counter). (unit is *bytespers*)
+* ``write_bytes``: Bytes written per second (rate of psutil write\_bytes counter). (unit is *bytespers*)
+
+Glances folders
+---------------
 
 .. code-block:: python
 
-    >>> type(gl.uptime)
-    <class 'glances.plugins.uptime.UptimePlugin'>
-    >>> gl.uptime
-    '1 day, 7:49:40'
+    >>> gl.folders.keys()
+    []
 
-Uptime limits:
+Folders fields:
 
-.. code-block:: python
-
-    >>> gl.uptime.limits
-    {'history_size': 1200.0}
-
-Glances now
------------
-
-Now stats:
-
-.. code-block:: python
-
-    >>> type(gl.now)
-    <class 'glances.plugins.now.NowPlugin'>
-    >>> gl.now
-    {'custom': '2026-10-11 16:43:49 CEST', 'iso': '2026-10-11T16:43:49+02:00'}
-    >>> gl.now.keys()
-    ['iso', 'custom']
-    >>> gl.now.get("iso")
-    '2026-10-11T16:43:49+02:00'
-
-Now fields description:
-
-* custom: Current date in custom format.
-* iso: Current date in ISO 8601 format.
-
-Now limits:
-
-.. code-block:: python
-
-    >>> gl.now.limits
-    {'history_size': 1200.0}
+* ``path``: Absolute path. (unit is *string*)
+* ``size``: Folder size in bytes. (unit is *bytes*)
+* ``refresh``: Refresh interval in seconds. (unit is *seconds*)
+* ``errno``: Return code when retrieving folder size (0 is no error). (unit is *number*)
+* ``careful``: Careful threshold in MB. (unit is *megabyte*)
+* ``warning``: Warning threshold in MB. (unit is *megabyte*)
+* ``critical``: Critical threshold in MB. (unit is *megabyte*)
 
 Glances fs
 ----------
 
-Fs stats:
-
 .. code-block:: python
 
-    >>> type(gl.fs)
-    <class 'glances.plugins.fs.FsPlugin'>
-    >>> gl.fs
-    Return a dict of dict with key=<mnt_point>
     >>> gl.fs.keys()
-    ['/', '/zsfpool']
-    >>> gl.fs.get("/")
+    ['/']
+    >>> gl.fs['/']
     {'device_name': '/dev/mapper/ubuntu--vg-ubuntu--lv',
-     'free': 449877291008,
+     'free': 433629302784,
      'fs_type': 'ext4',
-     'key': 'mnt_point',
      'mnt_point': '/',
      'options': 'rw,relatime',
-     'percent': 52.8,
+     'percent': 54.5,
      'size': 1003736440832,
-     'used': 502796644352}
+     'used': 519044632576}
 
-Fs fields description:
+Fs fields:
 
-* device_name: Device name.
-* fs_type: File system type.
-* mnt_point: Mount point.
-* options: Mount options.
-* size: Total size.
-* used: Used size.
-* free: Free size.
-* percent: File system usage in percent.
+* ``mnt_point``: Mount point. (unit is *string*)
+* ``device_name``: Device name backing the filesystem (e.g. /dev/sda1). (unit is *string*)
+* ``fs_type``: File system type (e.g. ext4, xfs, btrfs). (unit is *string*)
+* ``options``: Mount options string (comma-separated). (unit is *string*)
+* ``size``: Total size of the filesystem in bytes. (unit is *bytes*)
+* ``used``: Used size in bytes. (unit is *bytes*)
+* ``free``: Free size in bytes. (unit is *bytes*)
+* ``percent``: Filesystem usage as a percentage of total size. (unit is *percent*)
 
 Fs limits:
 
 .. code-block:: python
 
     >>> gl.fs.limits
-    {'fs_careful': 50.0,
-     'fs_critical': 90.0,
-     'fs_disable': ['False'],
-     'fs_hide': ['/boot.*', '.*/snap.*'],
-     'fs_refresh': 60.0,
-     'fs_warning': 70.0,
-     'history_size': 1200.0}
+    {'percent': {'careful': 50.0, 'critical': 90.0, 'warning': 70.0}}
 
-Glances wifi
-------------
-
-Wifi stats:
+Glances gpu
+-----------
 
 .. code-block:: python
 
-    >>> type(gl.wifi)
-    <class 'glances.plugins.wifi.WifiPlugin'>
-    >>> gl.wifi
-    Return a dict of dict with key=<ssid>
-    >>> gl.wifi.keys()
-    ['wlp0s20f3']
-    >>> gl.wifi.get("wlp0s20f3")
-    {'key': 'ssid',
-     'quality_level': -71.0,
-     'quality_link': 39.0,
-     'ssid': 'wlp0s20f3'}
+    >>> gl.gpu.keys()
+    ['intel0', 'intel1']
+    >>> gl.gpu['intel0']
+    {'fan_speed': None,
+     'gpu_id': 'intel0',
+     'hide_temperature': True,
+     'mem': None,
+     'name': 'UHD Graphics',
+     'proc': 1,
+     'temperature': None}
 
-Wifi limits:
+Gpu fields:
+
+* ``gpu_id``: GPU identifier (e.g. nvidia0). (unit is *string*)
+* ``name``: GPU product name. (unit is *string*)
+* ``proc``: GPU processor consumption. (unit is *percent*)
+* ``mem``: GPU memory consumption. (unit is *percent*)
+* ``temperature``: GPU temperature. (unit is *celsius*)
+* ``hide_temperature``: Display hint: the temperature is not shown for this card (already in sensors, or [gpu] hide\_temperature). (unit is *bool*)
+* ``fan_speed``: GPU fan speed. (unit is *percent*)
+
+Gpu limits:
 
 .. code-block:: python
 
-    >>> gl.wifi.limits
-    {'history_size': 1200.0,
-     'wifi_careful': -65.0,
-     'wifi_critical': -85.0,
-     'wifi_disable': ['False'],
-     'wifi_warning': -75.0}
+    >>> gl.gpu.limits
+    {'mem': {'careful': 50.0, 'critical': 90.0, 'warning': 70.0},
+     'proc': {'careful': 50.0, 'critical': 90.0, 'warning': 70.0},
+     'temperature': {'careful': 60.0, 'critical': 80.0, 'warning': 70.0}}
 
 Glances ip
 ----------
 
-Ip stats:
-
 .. code-block:: python
 
-    >>> type(gl.ip)
-    <class 'glances.plugins.ip.IpPlugin'>
     >>> gl.ip
-    {'address': '192.168.1.44', 'mask': '255.255.255.0', 'mask_cidr': 24}
-    >>> gl.ip.keys()
-    ['address', 'mask', 'mask_cidr']
-    >>> gl.ip.get("address")
-    '192.168.1.44'
+    {'address': '192.168.1.31',
+     'mask': '255.255.255.0',
+     'mask_cidr': 24,
+     'time_since_update': 0.5611938409999766}
 
-Ip fields description:
+Ip fields:
 
-* address: Private IP address
-* mask: Private IP mask
-* mask_cidr: Private IP mask in CIDR format
-* gateway: Private IP gateway
-* public_address: Public IP address
-* public_info_human: Public IP information
+* ``address``: Private IP address. (unit is *string*)
+* ``mask``: Private IP mask. (unit is *string*)
+* ``mask_cidr``: Private IP mask in CIDR format. (unit is *number*)
+* ``gateway``: Private IP gateway. (unit is *string*)
+* ``public_address``: Public IP address. (unit is *string*)
+* ``public_info_human``: Public IP information (human readable). (unit is *string*)
 
-Ip limits:
-
-.. code-block:: python
-
-    >>> gl.ip.limits
-    {'history_size': 1200.0,
-     'ip_disable': ['False'],
-     'ip_public_api': ['https://ipv4.ipleak.net/json/'],
-     'ip_public_disabled': ['True'],
-     'ip_public_field': ['ip'],
-     'ip_public_refresh_interval': 300.0,
-     'ip_public_template': ['{continent_name}/{country_name}/{city_name}'],
-     'ip_refresh': 60.0}
-
-Glances version
----------------
-
-Version stats:
-
-.. code-block:: python
-
-    >>> type(gl.version)
-    <class 'glances.plugins.version.VersionPlugin'>
-    >>> gl.version
-    '4.5.8'
-
-Version limits:
-
-.. code-block:: python
-
-    >>> gl.version.limits
-    {'history_size': 1200.0}
-
-Glances psutilversion
----------------------
-
-Psutilversion stats:
-
-.. code-block:: python
-
-    >>> type(gl.psutilversion)
-    <class 'glances.plugins.psutilversion.PsutilversionPlugin'>
-    >>> gl.psutilversion
-    '7.2.2'
-
-Psutilversion limits:
-
-.. code-block:: python
-
-    >>> gl.psutilversion.limits
-    {'history_size': 1200.0}
-
-Glances core
+Glances load
 ------------
 
-Core stats:
+.. code-block:: python
+
+    >>> gl.load
+    {'cpucore': 16,
+     'min1': 0.5400390625,
+     'min15': 0.462890625,
+     'min5': 0.5478515625,
+     'time_since_update': 0.5614903020000384}
+
+Load fields:
+
+* ``min1``: Average number of processes waiting in the run-queue plus those currently executing, over 1 minute. (unit is *float*)
+* ``min5``: Average number of processes waiting in the run-queue plus those currently executing, over 5 minutes. (unit is *float*)
+* ``min15``: Average number of processes waiting in the run-queue plus those currently executing, over 15 minutes. (unit is *float*)
+* ``cpucore``: Total number of logical CPU cores. (unit is *number*)
+
+Load limits:
 
 .. code-block:: python
 
-    >>> type(gl.core)
-    <class 'glances.plugins.core.CorePlugin'>
-    >>> gl.core
-    {'log': 16, 'phys': 10}
-    >>> gl.core.keys()
-    ['phys', 'log']
-    >>> gl.core.get("phys")
-    10
-
-Core fields description:
-
-* phys: Number of physical cores (hyper thread CPUs are excluded).
-* log: Number of logical CPU cores. A logical CPU is the number of physical cores multiplied by the number of threads that can run on each core.
-
-Core limits:
-
-.. code-block:: python
-
-    >>> gl.core.limits
-    {'history_size': 1200.0}
+    >>> gl.load.limits
+    {'min15': {'careful': 0.7, 'critical': 5.0, 'warning': 1.0},
+     'min5': {'careful': 0.7, 'critical': 5.0, 'warning': 1.0}}
 
 Glances mem
 -----------
 
-Mem stats:
-
 .. code-block:: python
 
-    >>> type(gl.mem)
-    <class 'glances.plugins.mem.MemPlugin'>
     >>> gl.mem
-    {'active': 4688871424,
-     'available': 7260765368,
-     'buffers': 310931456,
-     'cached': 6742659256,
-     'free': 1779499008,
-     'inactive': 6675955712,
-     'percent': 54.3,
-     'percent_max': 54.3,
-     'percent_mean': 54.3,
-     'percent_min': 54.3,
-     'shared': 1178271744,
-     'total': 15880060928,
-     'used': 8619295560}
-    >>> gl.mem.keys()
-    ['total', 'available', 'percent', 'used', 'free', 'active', 'inactive', 'buffers', 'cached', 'shared', 'percent_min', 'percent_max', 'percent_mean']
-    >>> gl.mem.get("total")
-    15880060928
+    {'active': 7416803328,
+     'available': 9564524544,
+     'buffers': 511610880,
+     'cached': 6729506560,
+     'free': 2666508288,
+     'inactive': 3797716992,
+     'percent': 39.8,
+     'shared': 888467456,
+     'slab': 815202304,
+     'time_since_update': 0.5381114429999343,
+     'total': 15880052736,
+     'used': 6315528192}
 
-Mem fields description:
+Mem fields:
 
-* total: Total physical memory available.
-* available: The actual amount of available memory that can be given instantly to processes that request more memory in bytes; this is calculated by summing different memory values depending on the platform (e.g. free + buffers + cached on Linux) and it is supposed to be used to monitor actual memory usage in a cross platform fashion.
-* percent: The percentage usage calculated as (total - available) / total * 100.
-* used: Memory used, calculated differently depending on the platform and designed for informational purposes only.
-* free: Memory not being used at all (zeroed) that is readily available; note that this doesn't reflect the actual memory available (use 'available' instead).
-* active: *(UNIX)*: memory currently in use or very recently used, and so it is in RAM.
-* inactive: *(UNIX)*: memory that is marked as not used.
-* buffers: *(Linux, BSD)*: cache for things like file system metadata.
-* cached: *(Linux, BSD)*: cache for various things (including ZFS cache).
-* wired: *(BSD, macOS)*: memory that is marked to always stay in RAM. It is never moved to disk.
-* shared: *(BSD)*: memory that may be simultaneously accessed by multiple processes.
-* percent_min: Minimum percent observed since Glances startup.
-* percent_max: Maximum percent observed since Glances startup.
-* percent_mean: Mean (average) percent computed from the history.
+* ``total``: Total physical memory available. (unit is *bytes*)
+* ``available``: Actual amount of available memory that can be given instantly to processes that request more memory; calculated by summing different memory values depending on the platform (e.g. free + buffers + cached on Linux). Suitable for monitoring actual memory usage in a cross-platform fashion. (unit is *bytes*)
+* ``percent``: Percentage usage calculated as (total - available) / total \* 100. (unit is *percent*)
+* ``used``: Memory used, calculated differently depending on the platform and designed for informational purposes only. (unit is *bytes*)
+* ``free``: Memory not being used at all (zeroed) that is readily available; note that this does not reflect the actual memory available — use \`available\` instead. (unit is *bytes*)
+* ``active``: (UNIX) Memory currently in use or very recently used, resident in RAM. (unit is *bytes*)
+* ``inactive``: (UNIX) Memory that is marked as not used. (unit is *bytes*)
+* ``buffers``: (Linux, BSD) Cache for items like filesystem metadata. (unit is *bytes*)
+* ``cached``: (Linux, BSD) Cache for various things (including ZFS cache). (unit is *bytes*)
+* ``shared``: (BSD) Memory that may be simultaneously accessed by multiple processes. (unit is *bytes*)
+* ``wired``: (BSD, macOS) Memory marked to always stay in RAM — never paged to disk. (unit is *bytes*)
+* ``slab``: (Linux) In-kernel data structures cache. (unit is *bytes*)
 
 Mem limits:
 
 .. code-block:: python
 
     >>> gl.mem.limits
-    {'history_size': 1200.0,
-     'mem_careful': 50.0,
-     'mem_critical': 90.0,
-     'mem_disable': ['False'],
-     'mem_warning': 70.0}
-
-Glances folders
----------------
-
-Folders stats:
-
-.. code-block:: python
-
-    >>> type(gl.folders)
-    <class 'glances.plugins.folders.FoldersPlugin'>
-    >>> gl.folders
-    []
-
-Folders fields description:
-
-* path: Absolute path.
-* size: Folder size in bytes.
-* refresh: Refresh interval in seconds.
-* errno: Return code when retrieving folder size (0 is no error).
-* careful: Careful threshold in MB.
-* warning: Warning threshold in MB.
-* critical: Critical threshold in MB.
-
-Folders limits:
-
-.. code-block:: python
-
-    >>> gl.folders.limits
-    {'folders_disable': ['False'], 'folders_refresh': 60.0, 'history_size': 1200.0}
-
-Glances quicklook
------------------
-
-Quicklook stats:
-
-.. code-block:: python
-
-    >>> type(gl.quicklook)
-    <class 'glances.plugins.quicklook.QuicklookPlugin'>
-    >>> gl.quicklook
-    {'cpu': 5.6,
-     'cpu_hz': 4475000000.0,
-     'cpu_hz_current': 625683375.0,
-     'cpu_log_core': 16,
-     'cpu_name': '13th Gen Intel(R) Core(TM) i7-13620H',
-     'cpu_phys_core': 10,
-     'gpu_mem': 0,
-     'gpu_proc': 0,
-     'load': 5.9,
-     'mem': 54.3,
-     'percpu': [{'cpu_number': 0,
-                 'dpc': None,
-                 'guest': 0.0,
-                 'guest_nice': 0.0,
-                 'idle': 29.0,
-                 'interrupt': None,
-                 'iowait': 0.0,
-                 'irq': 0.0,
-                 'key': 'cpu_number',
-                 'nice': 0.0,
-                 'softirq': 0.0,
-                 'steal': 0.0,
-                 'system': 11.0,
-                 'total': 71.0,
-                 'user': 0.0},
-                {'cpu_number': 1,
-                 'dpc': None,
-                 'guest': 0.0,
-                 'guest_nice': 0.0,
-                 'idle': 39.0,
-                 'interrupt': None,
-                 'iowait': 0.0,
-                 'irq': 0.0,
-                 'key': 'cpu_number',
-                 'nice': 0.0,
-                 'softirq': 0.0,
-                 'steal': 0.0,
-                 'system': 0.0,
-                 'total': 61.0,
-                 'user': 0.0},
-                {'cpu_number': 2,
-                 'dpc': None,
-                 'guest': 0.0,
-                 'guest_nice': 0.0,
-                 'idle': 39.0,
-                 'interrupt': None,
-                 'iowait': 0.0,
-                 'irq': 0.0,
-                 'key': 'cpu_number',
-                 'nice': 0.0,
-                 'softirq': 0.0,
-                 'steal': 0.0,
-                 'system': 0.0,
-                 'total': 61.0,
-                 'user': 0.0},
-                {'cpu_number': 3,
-                 'dpc': None,
-                 'guest': 0.0,
-                 'guest_nice': 0.0,
-                 'idle': 39.0,
-                 'interrupt': None,
-                 'iowait': 0.0,
-                 'irq': 0.0,
-                 'key': 'cpu_number',
-                 'nice': 0.0,
-                 'softirq': 0.0,
-                 'steal': 0.0,
-                 'system': 0.0,
-                 'total': 61.0,
-                 'user': 0.0},
-                {'cpu_number': 4,
-                 'dpc': None,
-                 'guest': 0.0,
-                 'guest_nice': 0.0,
-                 'idle': 33.0,
-                 'interrupt': None,
-                 'iowait': 0.0,
-                 'irq': 0.0,
-                 'key': 'cpu_number',
-                 'nice': 0.0,
-                 'softirq': 0.0,
-                 'steal': 0.0,
-                 'system': 1.0,
-                 'total': 67.0,
-                 'user': 3.0},
-                {'cpu_number': 5,
-                 'dpc': None,
-                 'guest': 0.0,
-                 'guest_nice': 0.0,
-                 'idle': 40.0,
-                 'interrupt': None,
-                 'iowait': 0.0,
-                 'irq': 0.0,
-                 'key': 'cpu_number',
-                 'nice': 0.0,
-                 'softirq': 0.0,
-                 'steal': 0.0,
-                 'system': 0.0,
-                 'total': 60.0,
-                 'user': 0.0},
-                {'cpu_number': 6,
-                 'dpc': None,
-                 'guest': 0.0,
-                 'guest_nice': 0.0,
-                 'idle': 37.0,
-                 'interrupt': None,
-                 'iowait': 0.0,
-                 'irq': 0.0,
-                 'key': 'cpu_number',
-                 'nice': 0.0,
-                 'softirq': 0.0,
-                 'steal': 0.0,
-                 'system': 3.0,
-                 'total': 63.0,
-                 'user': 0.0},
-                {'cpu_number': 7,
-                 'dpc': None,
-                 'guest': 0.0,
-                 'guest_nice': 0.0,
-                 'idle': 20.0,
-                 'interrupt': None,
-                 'iowait': 2.0,
-                 'irq': 0.0,
-                 'key': 'cpu_number',
-                 'nice': 0.0,
-                 'softirq': 0.0,
-                 'steal': 0.0,
-                 'system': 8.0,
-                 'total': 80.0,
-                 'user': 7.0},
-                {'cpu_number': 8,
-                 'dpc': None,
-                 'guest': 0.0,
-                 'guest_nice': 0.0,
-                 'idle': 39.0,
-                 'interrupt': None,
-                 'iowait': 0.0,
-                 'irq': 0.0,
-                 'key': 'cpu_number',
-                 'nice': 0.0,
-                 'softirq': 0.0,
-                 'steal': 0.0,
-                 'system': 0.0,
-                 'total': 61.0,
-                 'user': 0.0},
-                {'cpu_number': 9,
-                 'dpc': None,
-                 'guest': 0.0,
-                 'guest_nice': 0.0,
-                 'idle': 40.0,
-                 'interrupt': None,
-                 'iowait': 0.0,
-                 'irq': 0.0,
-                 'key': 'cpu_number',
-                 'nice': 0.0,
-                 'softirq': 0.0,
-                 'steal': 0.0,
-                 'system': 0.0,
-                 'total': 60.0,
-                 'user': 0.0},
-                {'cpu_number': 10,
-                 'dpc': None,
-                 'guest': 0.0,
-                 'guest_nice': 0.0,
-                 'idle': 39.0,
-                 'interrupt': None,
-                 'iowait': 1.0,
-                 'irq': 0.0,
-                 'key': 'cpu_number',
-                 'nice': 0.0,
-                 'softirq': 0.0,
-                 'steal': 0.0,
-                 'system': 1.0,
-                 'total': 61.0,
-                 'user': 0.0},
-                {'cpu_number': 11,
-                 'dpc': None,
-                 'guest': 0.0,
-                 'guest_nice': 0.0,
-                 'idle': 40.0,
-                 'interrupt': None,
-                 'iowait': 0.0,
-                 'irq': 0.0,
-                 'key': 'cpu_number',
-                 'nice': 0.0,
-                 'softirq': 0.0,
-                 'steal': 0.0,
-                 'system': 0.0,
-                 'total': 60.0,
-                 'user': 0.0},
-                {'cpu_number': 12,
-                 'dpc': None,
-                 'guest': 0.0,
-                 'guest_nice': 0.0,
-                 'idle': 39.0,
-                 'interrupt': None,
-                 'iowait': 0.0,
-                 'irq': 0.0,
-                 'key': 'cpu_number',
-                 'nice': 0.0,
-                 'softirq': 0.0,
-                 'steal': 0.0,
-                 'system': 0.0,
-                 'total': 61.0,
-                 'user': 1.0},
-                {'cpu_number': 13,
-                 'dpc': None,
-                 'guest': 0.0,
-                 'guest_nice': 0.0,
-                 'idle': 39.0,
-                 'interrupt': None,
-                 'iowait': 0.0,
-                 'irq': 0.0,
-                 'key': 'cpu_number',
-                 'nice': 0.0,
-                 'softirq': 0.0,
-                 'steal': 0.0,
-                 'system': 0.0,
-                 'total': 61.0,
-                 'user': 0.0},
-                {'cpu_number': 14,
-                 'dpc': None,
-                 'guest': 0.0,
-                 'guest_nice': 0.0,
-                 'idle': 39.0,
-                 'interrupt': None,
-                 'iowait': 0.0,
-                 'irq': 0.0,
-                 'key': 'cpu_number',
-                 'nice': 0.0,
-                 'softirq': 0.0,
-                 'steal': 0.0,
-                 'system': 0.0,
-                 'total': 61.0,
-                 'user': 0.0},
-                {'cpu_number': 15,
-                 'dpc': None,
-                 'guest': 0.0,
-                 'guest_nice': 0.0,
-                 'idle': 39.0,
-                 'interrupt': None,
-                 'iowait': 0.0,
-                 'irq': 0.0,
-                 'key': 'cpu_number',
-                 'nice': 0.0,
-                 'softirq': 0.0,
-                 'steal': 0.0,
-                 'system': 1.0,
-                 'total': 61.0,
-                 'user': 0.0}],
-     'swap': 37.4}
-    >>> gl.quicklook.keys()
-    ['cpu_name', 'cpu_hz_current', 'cpu_hz', 'cpu', 'percpu', 'mem', 'swap', 'cpu_log_core', 'cpu_phys_core', 'load', 'gpu_mem', 'gpu_proc']
-    >>> gl.quicklook.get("cpu_name")
-    '13th Gen Intel(R) Core(TM) i7-13620H'
-
-Quicklook fields description:
-
-* cpu: CPU percent usage
-* mem: MEM percent usage
-* swap: SWAP percent usage
-* load: LOAD percent usage
-* cpu_log_core: Number of logical CPU core
-* cpu_phys_core: Number of physical CPU core
-* cpu_name: CPU name
-* cpu_hz_current: CPU current frequency
-* cpu_hz: CPU max frequency
-* gpu_mem: Average GPU Memory consumption
-* gpu_proc: Average GPU Processor consumption
-
-Quicklook limits:
-
-.. code-block:: python
-
-    >>> gl.quicklook.limits
-    {'history_size': 1200.0,
-     'quicklook_bar_char': ['▪'],
-     'quicklook_cpu_careful': 50.0,
-     'quicklook_cpu_critical': 90.0,
-     'quicklook_cpu_warning': 70.0,
-     'quicklook_disable': ['False'],
-     'quicklook_gpu_mem_careful': 50.0,
-     'quicklook_gpu_mem_critical': 90.0,
-     'quicklook_gpu_mem_warning': 70.0,
-     'quicklook_gpu_proc_careful': 50.0,
-     'quicklook_gpu_proc_critical': 90.0,
-     'quicklook_gpu_proc_warning': 70.0,
-     'quicklook_list': ['cpu', 'mem', 'load'],
-     'quicklook_load_careful': 70.0,
-     'quicklook_load_critical': 500.0,
-     'quicklook_load_warning': 100.0,
-     'quicklook_mem_careful': 50.0,
-     'quicklook_mem_critical': 90.0,
-     'quicklook_mem_warning': 70.0,
-     'quicklook_swap_careful': 50.0,
-     'quicklook_swap_critical': 90.0,
-     'quicklook_swap_warning': 70.0}
+    {'percent': {'careful': 50.0, 'critical': 90.0, 'warning': 70.0}}
 
 Glances memswap
 ---------------
 
-Memswap stats:
-
 .. code-block:: python
 
-    >>> type(gl.memswap)
-    <class 'glances.plugins.memswap.MemswapPlugin'>
     >>> gl.memswap
-    {'free': 2688270336,
-     'percent': 37.4,
-     'sin': 300142592,
-     'sout': 1597149184,
-     'time_since_update': 0.3954155445098877,
+    {'free': 4294963200,
+     'percent': 0.0,
+     'sin': 0.0,
+     'sout': 0.0,
+     'time_since_update': 0.56174983599999,
      'total': 4294963200,
-     'used': 1606692864}
-    >>> gl.memswap.keys()
-    ['total', 'used', 'free', 'percent', 'sin', 'sout', 'time_since_update']
-    >>> gl.memswap.get("total")
-    4294963200
+     'used': 0}
 
-Memswap fields description:
+Memswap fields:
 
-* total: Total swap memory.
-* used: Used swap memory.
-* free: Free swap memory.
-* percent: Used swap memory in percentage.
-* sin: The number of bytes the system has swapped in from disk (cumulative).
-* sout: The number of bytes the system has swapped out from disk (cumulative).
-* time_since_update: Number of seconds since last update.
+* ``total``: Total swap memory. (unit is *bytes*)
+* ``used``: Used swap memory. (unit is *bytes*)
+* ``free``: Free swap memory. (unit is *bytes*)
+* ``percent``: Used swap memory as a percentage of total. (unit is *percent*)
+* ``sin``: Bytes the system has swapped in from disk (per second — v4 reports the cumulative counter; v5 converts it to a rate). (unit is *bytespers*)
+* ``sout``: Bytes the system has swapped out to disk (per second — v4 reports the cumulative counter; v5 converts it to a rate). (unit is *bytespers*)
 
 Memswap limits:
 
 .. code-block:: python
 
     >>> gl.memswap.limits
-    {'history_size': 1200.0,
-     'memswap_careful': 50.0,
-     'memswap_critical': 90.0,
-     'memswap_disable': ['False'],
-     'memswap_warning': 70.0}
+    {'percent': {'careful': 60.0, 'critical': 95.0, 'warning': 80.0}}
 
-Use auto_unit to display a human-readable string with the unit
---------------------------------------------------------------
-
-Use auto_unit() function to generate a human-readable string with the unit:
+Glances network
+---------------
 
 .. code-block:: python
 
-    >>> gl.mem.get("used")
-    8619295560
+    >>> gl.network.keys()
+    ['wlp0s20f3', 'tailscale0']
+    >>> gl.network['wlp0s20f3']
+    {'bytes_recv': 554.8510234529239,
+     'bytes_recv_cumul': 145480984,
+     'bytes_sent': 898.5971120567555,
+     'bytes_sent_cumul': 10218465,
+     'bytes_speed_rate_per_sec': 0.0,
+     'dropped_in': 0.0,
+     'dropped_out': 0.0,
+     'errors_in': 0.0,
+     'errors_out': 0.0,
+     'hidden': False,
+     'interface_name': 'wlp0s20f3',
+     'is_up': True}
 
-    >>> gl.auto_unit(gl.mem.get("used"))
-    8.03G
+Network fields:
 
+* ``interface_name``: Network interface name. (unit is *string*)
+* ``bytes_recv``: Bytes received per second. (unit is *bytespers*)
+* ``bytes_sent``: Bytes sent per second. (unit is *bytespers*)
+* ``bytes_recv_cumul``: Bytes received since the interface came up (cumulative counter). (unit is *bytes*)
+* ``bytes_sent_cumul``: Bytes sent since the interface came up (cumulative counter). (unit is *bytes*)
+* ``errors_in``: Receive errors per second. (unit is *number*)
+* ``errors_out``: Send errors per second. (unit is *number*)
+* ``dropped_in``: Receive packets dropped per second. (unit is *number*)
+* ``dropped_out``: Send packets dropped per second. (unit is *number*)
+* ``bytes_speed_rate_per_sec``: Per-direction bandwidth capacity in bytes/s. Computed from net\_if\_stats().speed (Mbit/s), each direction getting the full link speed: speed\_mbits \* 1e6 / 8. Returns 0 when the OS does not report a link speed (loopback, virtual interfaces) — in which case threshold normalisation is skipped for bytes\_recv / bytes\_sent. (unit is *bytespers*)
+* ``is_up``: Whether the interface is up. (unit is *bool*)
 
-Args:
+Network limits:
 
-    number (float or int): The numeric value to be converted.
+.. code-block:: python
 
-    low_precision (bool, optional): If True, use lower precision for the output. Defaults to False.
+    >>> gl.network.limits
+    {'bytes_recv': {'careful': 0.7, 'critical': 0.9, 'warning': 0.8},
+     'bytes_sent': {'careful': 0.7, 'critical': 0.9, 'warning': 0.8},
+     'errors_in': {'careful': 1.0, 'critical': 20.0, 'warning': 5.0},
+     'errors_out': {'careful': 1.0, 'critical': 20.0, 'warning': 5.0}}
 
-    min_symbol (str, optional): The minimum unit symbol to use (e.g., 'K' for kilo). Defaults to 'K'.
+Glances now
+-----------
 
-    none_symbol (str, optional): The symbol to display if the number is None. Defaults to '-'.
+.. code-block:: python
 
-Returns:
+    >>> gl.now
+    {'custom': '2026-11-28 11:44:18 CET',
+     'iso': '2026-11-28T11:44:18+01:00',
+     'time_since_update': 0.5610603879999871}
 
-    str: A human-readable string representation of the number with units.
+Now fields:
 
+* ``custom``: Current date in custom format. (unit is *string*)
+* ``iso``: Current date in ISO 8601 format. (unit is *string*)
 
-Use to display stat as a bar
-----------------------------
+Glances percpu
+--------------
 
-Use bar() function to generate a bar:
+.. code-block:: python
+
+    >>> gl.percpu.keys()
+    [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15]
+    >>> gl.percpu[0]
+    {'cpu_number': 0,
+     'guest': 0.0,
+     'guest_nice': 0.0,
+     'idle': 90.9,
+     'iowait': 0.0,
+     'irq': 0.0,
+     'nice': 0.0,
+     'softirq': 0.0,
+     'steal': 0.0,
+     'system': 9.1,
+     'total': 9.1,
+     'user': 0.0}
+
+Percpu fields:
+
+* ``cpu_number``: CPU core number (zero-based logical core index). (unit is *number*)
+* ``total``: Sum of CPU percentages (except idle) for this core. (unit is *percent*)
+* ``system``: Percent time spent in kernel space on this core. System CPU time is the time spent running code in the operating system kernel. (unit is *percent*)
+* ``user``: Percent time spent in user space on this core. User CPU time is the time spent on the processor running the program's code. (unit is *percent*)
+* ``idle``: Percent time this core was idle. (unit is *percent*)
+* ``iowait``: (Linux) Percent time this core spent waiting for I/O operations to complete. (unit is *percent*)
+* ``irq``: (Linux and BSD) Percent time this core spent servicing hardware/software interrupts. (unit is *percent*)
+* ``softirq``: (Linux) Percent time this core spent handling software interrupts. (unit is *percent*)
+* ``nice``: (UNIX) Percent time this core spent on niced user-level processes. (unit is *percent*)
+* ``steal``: (Linux) Percentage of time this virtual CPU waited for a real CPU while the hypervisor was servicing another virtual processor. (unit is *percent*)
+* ``guest``: (Linux) Percent of time this core spent running a virtual CPU for guest OSes. (unit is *percent*)
+* ``guest_nice``: (Linux) Percent of time this core spent running a niced guest virtual CPU. (unit is *percent*)
+* ``dpc``: (Windows) Percent of time this core spent handling deferred procedure calls. (unit is *percent*)
+* ``interrupt``: (Windows) Percent of time this core spent handling software interrupts. (unit is *percent*)
+* ``max_cpu_display``: Maximum number of CPU cores displayed before the mean row ([percpu] max\_cpu\_display). (unit is *number*)
+* ``thresholds``: Effective [percpu] thresholds per column, used to colour the CPU\* mean row. (unit is *string*)
+* ``stat_fields``: OS-specific stat columns, in the order the TUI renders them (define\_headers\_from\_os). (unit is *string*)
+
+Percpu limits:
+
+.. code-block:: python
+
+    >>> gl.percpu.limits
+    {'system': {'careful': 50.0, 'critical': 90.0, 'warning': 70.0},
+     'user': {'careful': 50.0, 'critical': 90.0, 'warning': 70.0}}
+
+Glances ports
+-------------
+
+.. code-block:: python
+
+    >>> gl.ports.keys()
+    ['port_0']
+    >>> gl.ports['port_0']
+    {'description': 'DefaultGateway',
+     'host': '192.168.1.1',
+     'indice': 'port_0',
+     'port': 0,
+     'refresh': 30,
+     'rtt_warning': None,
+     'status': 0.009881,
+     'timeout': 3}
+
+Ports fields:
+
+* ``indice``: Unique indice for the host/port. (unit is *string*)
+* ``description``: Human readable description for the host/port/URL. (unit is *string*)
+* ``host``: Measurement is done on this host (or IP address). (unit is *string*)
+* ``port``: Measurement is done on this port (0 for ICMP). (unit is *number*)
+* ``url``: Measurement is done on this URL (HEAD request). (unit is *string*)
+* ``status``: Measurement result: None while scanning, 0/False on timeout, the RTT in seconds for a port, or the HTTP status code for a URL. (unit is *second*)
+* ``elapsed``: HTTP response time (URL items only). (unit is *second*)
+* ``rtt_warning``: Warning threshold (in seconds) for the measurement. (unit is *second*)
+* ``timeout``: Timeout (in seconds) for the measurement. (unit is *second*)
+* ``refresh``: Refresh time (in seconds) for this host/port. (unit is *second*)
+
+Glances processcount
+--------------------
+
+.. code-block:: python
+
+    >>> gl.processcount
+    {'auto_sort': True,
+     'pid_max': 4194304,
+     'running': 0,
+     'sleeping': 320,
+     'sort_key': 'cpu_percent',
+     'thread': 1750,
+     'time_since_update': 0.5473521820001679,
+     'total': 478}
+
+Processcount fields:
+
+* ``total``: Total number of processes. (unit is *number*)
+* ``running``: Number of running processes. (unit is *number*)
+* ``sleeping``: Number of sleeping processes. (unit is *number*)
+* ``thread``: Total number of threads across all processes. (unit is *number*)
+* ``pid_max``: Maximum PID value supported by the kernel (Linux) or None. (unit is *number*)
+* ``sort_key``: Key the processes, containers and VMs are sorted by. (unit is *string*)
+* ``auto_sort``: True when the sort key is chosen automatically (from the alerts). (unit is *bool*)
+
+Glances processlist
+-------------------
+
+.. code-block:: python
+
+    >>> gl.processlist.keys()
+    [50015, 128, 8964, 3443, 34077, 8715, 42764, 43423, 42448, 42723, 34042, 44920,
+     42731, 8339, 34545, 8925, 14739, 42666, 3430, 42812, 42675, 10748, 4078, 9655,
+     49635, 34405, 8947, 49708, 49868, 49787, 8767, 9656, 9872, 8660, 8954, 3105,
+     43861, 3463, 10043, 4091, 9670, 42646, 3447, 10341, 4081, 9074, 612, 9065,
+     43056, 11815, 50012, 42643, 8764, 3448, 8790, 8674, 8871, 9015, 9948, 4077,
+     7309, 8652, 7323, 3251, 7321, 9659, 3134, 1, 3427, 3473, 7298, 3142, 7239,
+     3140, 657, 8711, 9626, 681, 8717, 4095, 8724, 3361, 8698, 3252, 9016, 8963,
+     3087, 3402, 11791, 8281, 3872, 8692, 7302, 8708, 8752, 7030, 8741, 8695, 8770,
+     4221, 3873, 8696, 9615, 8881, 8746, 3121, 4098, 8739, 11792, 11804, 44584,
+     44599, 3067, 44569, 9107, 8254, 7761, 3108, 3077, 8709, 3369, 8923, 8719, 8216,
+     3129, 651, 8624, 9066, 9068, 9143, 7473, 9063, 8720, 8273, 3111, 3998, 14904,
+     9118, 8633, 654, 3066, 9099, 6554, 10930, 6553, 7501, 7296, 3152, 34429, 7742,
+     37711, 44596, 8661, 8219, 10266, 3224, 3098, 8217, 7319, 8631, 3994, 3065,
+     7304, 7263, 2879, 3071, 4653, 12236, 4090, 42537, 2894, 50008, 4088, 7514,
+     4307, 4099, 50011, 14901, 3439, 3434, 4093, 3199, 4308, 3997, 2, 3, 4, 5, 6, 7,
+     8, 10, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 27, 28, 29, 30,
+     31, 33, 34, 35, 36, 37, 39, 40, 41, 42, 43, 45, 46, 47, 48, 49, 51, 52, 53, 54,
+     55, 57, 58, 59, 60, 61, 63, 64, 65, 66, 67, 69, 70, 71, 72, 73, 75, 76, 77, 78,
+     79, 81, 82, 83, 84, 85, 87, 88, 89, 90, 91, 93, 94, 95, 96, 97, 98, 99, 100,
+     101, 102, 103, 105, 106, 107, 108, 109, 110, 111, 112, 113, 114, 115, 116, 117,
+     118, 120, 121, 122, 123, 124, 125, 126, 127, 131, 132, 134, 135, 136, 137, 138,
+     139, 142, 143, 144, 145, 146, 147, 148, 149, 150, 152, 154, 155, 156, 158, 159,
+     162, 163, 176, 262, 263, 265, 267, 268, 269, 270, 273, 298, 325, 326, 327, 328,
+     329, 490, 491, 492, 493, 502, 528, 531, 532, 533, 560, 603, 650, 653, 676, 684,
+     688, 689, 690, 691, 718, 731, 769, 794, 827, 829, 830, 831, 832, 833, 834, 835,
+     836, 837, 838, 839, 840, 841, 842, 843, 844, 845, 849, 853, 895, 944, 984, 986,
+     987, 988, 1129, 1151, 1173, 1239, 1240, 1280, 1305, 1306, 1308, 1510, 1528,
+     2135, 2164, 2165, 2166, 2167, 2169, 2170, 2171, 2172, 2173, 2174, 2175, 2176,
+     2177, 2178, 2179, 2180, 2181, 2182, 2183, 3293, 4157, 4405, 4406, 4407, 4408,
+     4409, 4410, 4411, 4412, 4414, 4415, 4416, 4417, 4419, 4420, 4421, 4422, 5071,
+     7253, 12337, 18626, 19252, 24626, 31759, 31762, 34540, 34646, 34650, 34652,
+     34889, 36427, 37512, 38337, 40867, 42717, 44031, 44036, 44156, 44269, 44311,
+     44328, 44340, 44341, 44343, 44344, 44345, 44346, 44352, 44583, 44696, 44702,
+     44740, 48951, 49264, 49465, 49578, 49675, 49757, 49758, 49839, 49844, 49908,
+     49924]
+    >>> gl.processlist[50015]
+    {'cmdline': ['/home/nicolargo/dev/glances/.venv/bin/python',
+                 '-m',
+                 'glances.api_doc',
+                 '-C',
+                 'conf/glances.conf'],
+     'cpu_num': 4,
+     'cpu_percent': 63.9,
+     'cpu_times': {'children_system': 0.0,
+                   'children_user': 0.0,
+                   'iowait': 0.0,
+                   'system': 0.31,
+                   'user': 0.33},
+     'gids': {'effective': 1000, 'real': 1000, 'saved': 1000},
+     'io_counters': [73728, 0, 73728, 0, 1],
+     'key': 'pid',
+     'memory_info': {'data': 175960064,
+                     'dirty': 0,
+                     'lib': 0,
+                     'rss': 88969216,
+                     'shared': 26152960,
+                     'text': 31211520,
+                     'vms': 719826944},
+     'memory_percent': 0.5602576860359363,
+     'name': 'python',
+     'nice': 0,
+     'num_threads': 7,
+     'pid': 50015,
+     'status': 'S',
+     'time_since_update': 0.5613820552825928,
+     'username': 'nicolargo'}
+
+Processlist fields:
+
+* ``pid``: Process identifier (PID). (unit is *number*)
+* ``name``: Process name. (unit is *string*)
+* ``username``: Process owner (user name). (unit is *string*)
+* ``status``: Process status (single letter — S sleeping, R running, etc.). (unit is *string*)
+* ``nice``: Process nice value. (unit is *number*)
+* ``num_threads``: Number of threads spawned by the process. (unit is *number*)
+* ``cpu_percent``: Process CPU consumption (can exceed 100% on multi-threaded workloads spread across cores). (unit is *percent*)
+* ``memory_percent``: Process resident memory consumption as a percentage of total RAM. (unit is *percent*)
+* ``cmdline``: Command line of the process (list of argv tokens). (unit is *list*)
+* ``cpu_num``: CPU core number where the process is currently running. (unit is *number*)
+* ``memory_info``: Process memory information (psutil pmem namedtuple). (unit is *byte*)
+* ``cpu_times``: Process CPU times (psutil pcputimes namedtuple). (unit is *second*)
+* ``io_counters``: Process I/O counters (list [read\_bytes, write\_bytes, ..., io\_tag]). (unit is *byte*)
+* ``gids``: Process group IDs (psutil pgids namedtuple). (unit is *number*)
+* ``time_since_update``: Wall-clock interval since the previous engine refresh (seconds). (unit is *second*)
+* ``key``: Name of the primary key field (always \`\`pid\`\`). (unit is *string*)
+* ``cpucore``: Number of logical CPU cores (divisor of the Irix-mode CPU%). (unit is *number*)
+* ``disable_virtual_memory``: Hide the VIRT column (\`[processlist] disable\_virtual\_memory\`). (unit is *boolean*)
+
+Processlist limits:
+
+.. code-block:: python
+
+    >>> gl.processlist.limits
+    {'_categorical': {'nice': {'warning': ['-1',
+                                           '-10',
+                                           '-11',
+                                           '-12',
+                                           '-13',
+                                           '-14',
+                                           '-15',
+                                           '-16',
+                                           '-17',
+                                           '-18',
+                                           '-19',
+                                           '-2',
+                                           '-20',
+                                           '-3',
+                                           '-4',
+                                           '-5',
+                                           '-6',
+                                           '-7',
+                                           '-8',
+                                           '-9',
+                                           '1',
+                                           '10',
+                                           '11',
+                                           '12',
+                                           '13',
+                                           '14',
+                                           '15',
+                                           '16',
+                                           '17',
+                                           '18',
+                                           '19',
+                                           '2',
+                                           '3',
+                                           '4',
+                                           '5',
+                                           '6',
+                                           '7',
+                                           '8',
+                                           '9']},
+                      'status': {'critical': ['D', 'Z'],
+                                 'ok': ['I', 'P', 'R', 'W']}},
+     'cpu_percent': {'careful': 50.0, 'critical': 90.0, 'warning': 70.0},
+     'memory_percent': {'careful': 50.0, 'critical': 90.0, 'warning': 70.0}}
+
+Glances programlist
+-------------------
+
+.. code-block:: python
+
+    >>> gl.programlist.keys()
+    ['python', 'irq/9-acpi', 'dropbox', 'multipassd', 'zed-editor', 'gsd-power',
+     'Isolated Web Co', 'WebExtensions', 'firefox', 'gnome-shell', 'claude',
+     'snap-store', 'ghostty', 'Privileged Cont', 'python3', 'RDD Process',
+     'terminator', 'dockerd', 'mutter-x11-frames', 'Isolated Servic',
+     'claude-agent-acp', 'Xwayland', 'Web Content', 'evolution-alarm-notify',
+     'ibus-x11', 'gjs', 'evolution-source-registry', 'evolution-calendar-factory',
+     'snapd', 'Utility Process', 'containerd', 'fwupd', 'libvirtd',
+     'xdg-desktop-portal-gnome', 'Socket Process', 'tailscaled',
+     'snapd-desktop-integration', 'ollama', 'localsearch-3', 'systemd-journald',
+     'ibus-extension-gtk3', 'snap', 'uv', 'forkserver', 'update-notifier',
+     'unattended-upgr', 'goa-daemon', 'evolution-addressbook-factory',
+     'xdg-desktop-portal-gtk', 'cups-browsed', 'wireplumber',
+     'gnome-shell-calendar-server', 'NetworkManager', 'pipewire-pulse',
+     'xdg-desktop-portal', 'udisksd', 'systemd', 'cupsd', 'colord', 'pipewire',
+     'virtlogd', 'virtlockd', 'systemd-udevd', 'gsd-media-keys', 'gsd-xsettings',
+     'systemd-resolved', 'gsd-print-notifications', 'snmpd', 'gsd-sharing',
+     'ModemManager', 'gsd-datetime', 'wpa_supplicant',
+     'gvfs-udisks2-volume-monitor', 'gsd-printer', 'polkitd', 'upowerd',
+     'gvfsd-recent', 'gnome-session-service', 'ibus-daemon', 'gnome-keyring-daemon',
+     'gsd-housekeeping', 'gsd-wwan', 'gdm-session-worker', 'gsd-sound',
+     'gsd-a11y-settings', 'gsd-disk-utility-notify', 'gdm3', 'cups-proxyd',
+     'gsd-color', 'gvfsd-trash', 'goa-identity-service', 'gsd-usb-protection',
+     'systemd-logind', 'thermald', 'gsd-smartcard', 'gvfsd-network', 'gvfsd-dnssd',
+     'sd_espeak-ng', 'dbus-daemon', 'speech-dispatcher', 'gvfs-afc-volume-monitor',
+     'gvfsd', 'gnome-session-init-worker', 'accounts-daemon', 'iio-sensor-proxy',
+     'gsd-keyboard', 'boltd', 'gvfsd-metadata', 'gsd-rfkill', 'gcr-ssh-agent',
+     'systemd-machined', 'systemd-timesyncd', 'at-spi-bus-launcher',
+     'gvfs-gphoto2-volume-monitor', 'ibus-portal', 'ibus-engine-simple',
+     'xdg-document-portal', 'ibus-memconf', 'gsd-screensaver-proxy', 'gvfsd-fuse',
+     'switcheroo-control', 'sleep', 'bash', 'gvfs-mtp-volume-monitor',
+     'at-spi2-registryd', 'systemd-oomd', 'bluetoothd', 'gvfs-goa-volume-monitor',
+     'dbus', 'xdg-permission-store', 'zed', 'gdm-wayland-session', 'ssh-agent',
+     'sd_dummy', 'dconf-service', 'user-session-helper', 'rsyslogd', 'smartd',
+     'gnome-session-ctl', 'dnsmasq', 'avahi-daemon', 'mpris-proxy', '(sd-pam)',
+     'rpcbind', 'fsidd', 'rtkit-daemon', 'uuidd', 'cron', 'crashhelper', 'nfsdcld',
+     'make', 'rpc.idmapd', 'fusermount3', 'rpc.statd', 'sh', 'run-cupsd',
+     'run-cups-browse', 'rpc.mountd', 'kthreadd', 'pool_workqueue_release',
+     'kworker/R-rcu_gp', 'kworker/R-sync_wq', 'kworker/R-kvfree_rcu_reclaim',
+     'kworker/R-slub_flushwq', 'kworker/R-netns', 'kworker/0:0H-kblockd',
+     'kworker/u64:0-kcryptd-252:0-1', 'kworker/R-mm_percpu_wq', 'ksoftirqd/0',
+     'rcu_preempt', 'rcu_exp_par_gp_kthread_worker/0', 'rcu_exp_gp_kthread_worker',
+     'migration/0', 'kprobe-optimizer', 'idle_inject/0', 'cpuhp/0', 'cpuhp/2',
+     'idle_inject/2', 'migration/2', 'ksoftirqd/2', 'kworker/2:0H-kblockd',
+     'cpuhp/4', 'idle_inject/4', 'migration/4', 'ksoftirqd/4',
+     'kworker/4:0H-kblockd', 'cpuhp/6', 'idle_inject/6', 'migration/6',
+     'ksoftirqd/6', 'kworker/6:0H-kblockd', 'cpuhp/8', 'idle_inject/8',
+     'migration/8', 'ksoftirqd/8', 'kworker/8:0H-kblockd', 'cpuhp/10',
+     'idle_inject/10', 'migration/10', 'ksoftirqd/10', 'kworker/10:0H-kblockd',
+     'cpuhp/12', 'idle_inject/12', 'migration/12', 'ksoftirqd/12',
+     'kworker/12:0H-kblockd', 'cpuhp/13', 'idle_inject/13', 'migration/13',
+     'ksoftirqd/13', 'kworker/13:0H-kblockd', 'cpuhp/14', 'idle_inject/14',
+     'migration/14', 'ksoftirqd/14', 'kworker/14:0H-kblockd', 'cpuhp/15',
+     'idle_inject/15', 'migration/15', 'ksoftirqd/15', 'kworker/15:0H-kblockd',
+     'cpuhp/1', 'idle_inject/1', 'migration/1', 'ksoftirqd/1',
+     'kworker/1:0H-kblockd', 'cpuhp/3', 'idle_inject/3', 'migration/3',
+     'ksoftirqd/3', 'kworker/3:0H-kblockd', 'cpuhp/5', 'idle_inject/5',
+     'migration/5', 'ksoftirqd/5', 'kworker/5:0H-kblockd', 'cpuhp/7',
+     'idle_inject/7', 'migration/7', 'ksoftirqd/7', 'kworker/7:0-events',
+     'kworker/7:0H-i915_cleanup', 'cpuhp/9', 'idle_inject/9', 'migration/9',
+     'ksoftirqd/9', 'kworker/9:0H-kblockd', 'cpuhp/11', 'idle_inject/11',
+     'migration/11', 'ksoftirqd/11', 'kworker/11:0-mm_percpu_wq',
+     'kworker/11:0H-kblockd', 'kdevtmpfs', 'kworker/R-inet_frag_wq',
+     'rcu_tasks_kthread', 'rcu_tasks_rude_kthread', 'kauditd', 'khungtaskd',
+     'oom_reaper', 'kworker/u64:2-kcryptd-252:0-1', 'kworker/R-writeback',
+     'kcompactd0', 'ksmd', 'khugepaged', 'kworker/R-kblockd',
+     'kworker/R-blkcg_punt_bio', 'kworker/R-kintegrityd',
+     'kworker/12:1-i915-unordered', 'kworker/R-tpm_dev_wq', 'kworker/R-ata_sff',
+     'kworker/R-md_bitmap', 'kworker/R-md_llbitmap_io',
+     'kworker/R-md_llbitmap_unplug', 'kworker/R-edac-poller',
+     'kworker/R-devfreq_wq', 'watchdogd', 'kworker/R-quota_events_unbound',
+     'kswapd0', 'ecryptfs-kthread', 'kworker/R-kthrotld', 'irq/123-pciehp',
+     'irq/124-pciehp', 'kworker/R-acpi_thermal_pm', 'kworker/u64:3-kcryptd-252:0-1',
+     'hwrng', 'kworker/R-hfi-updates', 'kworker/15:1-mm_percpu_wq', 'kworker/R-mld',
+     'kworker/R-ipv6_addrconf', 'kworker/R-kstrp', 'kworker/9:1-mm_percpu_wq',
+     'kworker/4:1-events', 'kworker/R-charger_manager', 'irq/178-VEN_04F3:00',
+     'kworker/5:2-events', 'spi0', 'kworker/R-nvme-wq', 'kworker/R-nvme-reset-wq',
+     'kworker/R-nvme-delete-wq', 'kworker/R-nvme-auth-wq', 'kworker/10:2-events',
+     'kworker/8:10-events', 'kworker/R-USBC000:00-con1',
+     'kworker/R-USBC000:00-con2', 'kworker/R-USBC000:00-con3',
+     'kworker/0:1H-kblockd', 'kworker/4:1H-i915_cleanup',
+     'kworker/R-kdmflush/252:0', 'kworker/R-kcryptd_io-252:0-1',
+     'kworker/R-kcryptd-252:0-1', 'dmcrypt_write/252:0', 'kworker/R-kdmflush/252:1',
+     'kworker/13:1H-i915_cleanup', 'kworker/u64:5-kcryptd-252:0-1', 'jbd2/dm-1-8',
+     'kworker/R-ext4-rsv-conversion', 'kworker/u64:8-kcryptd-252:0-1', 'psimon',
+     'kworker/10:1H-i915_cleanup', 'kworker/8:1H-i915_cleanup',
+     'kworker/14:1H-i915_cleanup', 'kworker/2:1H-i915_cleanup',
+     'kworker/11:1H-kblockd', 'kworker/1:1H-kblockd', 'kworker/3:1H-kblockd',
+     'kworker/12:1H-i915_cleanup', 'kworker/15:1H-i915_cleanup',
+     'kworker/9:1H-kblockd', 'kworker/R-cfg80211', 'kworker/5:1H-kblockd',
+     'irq/197-iwlwifi:default_queue', 'irq/198-iwlwifi:queue_1',
+     'irq/199-iwlwifi:queue_2', 'irq/200-iwlwifi:queue_3',
+     'irq/201-iwlwifi:queue_4', 'irq/202-iwlwifi:queue_5',
+     'irq/203-iwlwifi:queue_6', 'irq/204-iwlwifi:queue_7',
+     'irq/205-iwlwifi:queue_8', 'kworker/6:1H-i915_cleanup',
+     'irq/206-iwlwifi:queue_9', 'irq/207-iwlwifi:queue_10',
+     'irq/208-iwlwifi:queue_11', 'irq/209-iwlwifi:queue_12',
+     'irq/210-iwlwifi:queue_13', 'irq/211-iwlwifi:queue_14',
+     'irq/212-iwlwifi:exception', 'kworker/15:2-events',
+     'irq/16-processor_thermal_device_pci', 'irq/214-mei_me', 'kworker/R-ttm',
+     'card1-crtc0', 'card1-crtc1', 'card1-crtc2', 'card1-crtc3',
+     'kworker/7:1H-kblockd', 'kworker/1:2-events', 'jbd2/nvme0n1p2-8',
+     'irq/213-cs35l41 IRQ1 Controller', 'kworker/R-rpciod', 'kworker/R-xprtiod',
+     'irq/217-mei_gsc', 'irq/218-mei_gsc', 'irq/233-AudioDSP', 'spl_system_task',
+     'spl_delay_taskq', 'spl_dynamic_tas', 'spl_kmem_cache', 'zvol_tq-0',
+     'zvol_tq-1', 'zvol_tq-2', 'arc_prune', 'arc_evict', 'arc_flush', 'arc_reap',
+     'dbu_evict', 'dbuf_evict', 'z_vdev_file', 'l2arc_feed',
+     'kworker/3:3-mm_percpu_wq', 'lockd', 'nfsd', 'krfcommd',
+     'kworker/2:3-mm_percpu_wq', 'kworker/11:8-kacpi_notify',
+     'kworker/10:0-mm_percpu_wq', 'kworker/13:6-mm_percpu_wq', 'kworker/8:0-memcg',
+     'kworker/0:0-events', 'kworker/6:2-events', 'kworker/u65:2-rb_allocator',
+     'kworker/u64:9-kcryptd-252:0-1', 'kworker/u64:14-kcryptd-252:0-1',
+     'kworker/u64:16-kcryptd-252:0-1', 'kworker/9:0-mm_percpu_wq',
+     'kworker/14:0-mm_percpu_wq', 'kworker/4:3-events', 'kworker/5:3-events',
+     'kworker/0:1', 'kworker/u64:1-kcryptd-252:0-1', 'kworker/u65:3-hci0',
+     'kworker/u64:4-kcryptd-252:0-1', 'kworker/u64:6-kcryptd-252:0-1',
+     'kworker/1:1-mm_percpu_wq', 'kworker/10:1-cgroup_release',
+     'kworker/14:1-events', 'kworker/u64:7-kcryptd-252:0-1',
+     'kworker/u64:10-kcryptd-252:0-1', 'kworker/u64:11-events_unbound',
+     'kworker/u64:12-events_unbound', 'kworker/u64:13-kcryptd-252:0-1',
+     'kworker/u64:15-kcryptd-252:0-1', 'kworker/2:0-events', 'sd_espeak-ng-mb',
+     'kworker/7:1-events', 'kworker/13:0', 'kworker/6:0-i915-unordered',
+     'kworker/3:1-events', 'kworker/5:0-events', 'kworker/12:0',
+     'kworker/10:3-events', 'kworker/9:2-mm_percpu_wq', 'kworker/2:1',
+     'kworker/4:0', 'kworker/5:1-events', 'kworker/1:0-mm_percpu_wq',
+     'kworker/u65:0', 'kworker/11:1-events']
+    >>> gl.programlist['python']
+    {'cmdline': ['python'],
+     'cpu_percent': 63.9,
+     'cpu_times': {'children_system': 0.0,
+                   'children_user': 0.0,
+                   'iowait': 0.0,
+                   'system': 0.31,
+                   'user': 0.33},
+     'io_counters': [73728, 0, 73728, 0, 1],
+     'memory_info': {'data': 175960064,
+                     'dirty': 0,
+                     'lib': 0,
+                     'rss': 88969216,
+                     'shared': 26152960,
+                     'text': 31211520,
+                     'vms': 719826944},
+     'memory_percent': 0.5602576860359363,
+     'name': 'python',
+     'nice': 0,
+     'nprocs': 1,
+     'num_threads': 7,
+     'status': 'S',
+     'time_since_update': 0.5613820552825928,
+     'username': 'nicolargo'}
+
+Programlist fields:
+
+* ``name``: Program name (shared process name aggregating its threads). (unit is *string*)
+* ``username``: Program owner (user name, '\_' when children differ). (unit is *string*)
+* ``nprocs``: Number of child processes aggregated into this program. (unit is *number*)
+* ``status``: Program status ('\_' when children differ). (unit is *string*)
+* ``nice``: Program nice value ('\_' when children differ). (unit is *number*)
+* ``num_threads``: Total number of threads across the program's children. (unit is *number*)
+* ``cpu_percent``: Program CPU consumption (sum across children — can exceed 100%). (unit is *percent*)
+* ``memory_percent``: Program resident memory consumption (sum across children). (unit is *percent*)
+* ``cmdline``: Command line (the program name, as a single-token list). (unit is *list*)
+* ``memory_info``: Aggregated memory information (dict with rss/vms keys). (unit is *byte*)
+* ``cpu_times``: Aggregated CPU times (dict with user/system keys). (unit is *second*)
+* ``io_counters``: Aggregated I/O counters (concatenated per-child blocks). (unit is *byte*)
+* ``time_since_update``: Wall-clock interval since the previous engine refresh (seconds). (unit is *second*)
+* ``cpucore``: Number of logical CPU cores (divisor of the Irix-mode CPU%). (unit is *number*)
+* ``disable_virtual_memory``: Hide the VIRT column (\`[processlist] disable\_virtual\_memory\`). (unit is *boolean*)
+
+Programlist limits:
+
+.. code-block:: python
+
+    >>> gl.programlist.limits
+    {'cpu_percent': {'careful': 50.0, 'critical': 90.0, 'warning': 70.0},
+     'memory_percent': {'careful': 50.0, 'critical': 90.0, 'warning': 70.0}}
+
+Glances psutilversion
+---------------------
+
+.. code-block:: python
+
+    >>> gl.psutilversion
+    {'time_since_update': 0.5513746479998645, 'version': '7.2.2'}
+
+Psutilversion fields:
+
+* ``version``: psutil version. (unit is *string*)
+
+Glances quicklook
+-----------------
+
+.. code-block:: python
+
+    >>> gl.quicklook
+    {'bar_char': '▪',
+     'cpu': 18.6,
+     'cpu_hz': 4475000000,
+     'cpu_hz_current': 867006312,
+     'cpu_log_core': 16,
+     'cpu_name': '13th Gen Intel(R) Core(TM) i7-13620H',
+     'cpu_phys_core': 10,
+     'gpu_proc': 0.5,
+     'load': 2.9,
+     'max_cpu_display': 4,
+     'mem': 39.8,
+     'percpu': [{'cpu_number': 0, 'level': 'ok', 'total': 9.1},
+                {'cpu_number': 1, 'level': 'ok', 'total': 0.0},
+                {'cpu_number': 2, 'level': 'ok', 'total': 0.0},
+                {'cpu_number': 3, 'level': 'ok', 'total': 0.0},
+                {'cpu_number': 4, 'level': 'warning', 'total': 70.0},
+                {'cpu_number': 5, 'level': 'ok', 'total': 0.0},
+                {'cpu_number': 6, 'level': 'ok', 'total': 0.0},
+                {'cpu_number': 7, 'level': 'ok', 'total': 0.0},
+                {'cpu_number': 8, 'level': 'critical', 'total': 100.0},
+                {'cpu_number': 9, 'level': 'ok', 'total': 0.0},
+                {'cpu_number': 10, 'level': 'ok', 'total': 9.1},
+                {'cpu_number': 11, 'level': 'ok', 'total': 0.0},
+                {'cpu_number': 12, 'level': 'ok', 'total': 9.1},
+                {'cpu_number': 13, 'level': 'critical', 'total': 100.0},
+                {'cpu_number': 14, 'level': 'ok', 'total': 10.0},
+                {'cpu_number': 15, 'level': 'ok', 'total': 0.0}],
+     'percpu_other': {'level': 'ok', 'total': 2.275},
+     'stats_list': ['cpu', 'mem', 'load'],
+     'swap': 0.0,
+     'time_since_update': 0.5512009740000394}
+
+Quicklook fields:
+
+* ``cpu``: CPU percent usage. (unit is *percent*)
+* ``mem``: MEM percent usage. (unit is *percent*)
+* ``swap``: SWAP percent usage. (unit is *percent*)
+* ``load``: LOAD percent usage (15 min, normalized by core count). (unit is *percent*)
+* ``gpu_mem``: Average GPU memory consumption. (unit is *percent*)
+* ``gpu_proc``: Average GPU processor consumption. (unit is *percent*)
+* ``percpu``: Per-core CPU usage (list of {cpu\_number, total, level}). (unit is *percent*)
+* ``percpu_other``: Mean + level of the CPU cores hidden by max\_cpu\_display ({total, level}), or None when every core is shown. (unit is *percent*)
+* ``max_cpu_display``: Number of per-core bars shown before collapsing the rest into percpu\_other ([percpu] max\_cpu\_display). (unit is *number*)
+* ``cpu_log_core``: Number of logical CPU cores. (unit is *number*)
+* ``cpu_phys_core``: Number of physical CPU cores. (unit is *number*)
+* ``cpu_name``: CPU name. (unit is *string*)
+* ``cpu_hz_current``: CPU current frequency (Hz). (unit is *hertz*)
+* ``cpu_hz``: CPU max frequency (Hz). (unit is *hertz*)
+* ``stats_list``: Stats displayed as bars, in display order ([quicklook] list). (unit is *string*)
+* ``bar_char``: Character used to fill the bars ([quicklook] bar\_char). (unit is *string*)
+
+Quicklook limits:
+
+.. code-block:: python
+
+    >>> gl.quicklook.limits
+    {'cpu': {'careful': 50.0, 'critical': 90.0, 'warning': 70.0},
+     'gpu_mem': {'careful': 50.0, 'critical': 90.0, 'warning': 70.0},
+     'gpu_proc': {'careful': 50.0, 'critical': 90.0, 'warning': 70.0},
+     'load': {'careful': 70.0, 'critical': 500.0, 'warning': 100.0},
+     'mem': {'careful': 50.0, 'critical': 90.0, 'warning': 70.0},
+     'swap': {'careful': 50.0, 'critical': 90.0, 'warning': 70.0}}
+
+Glances sensors
+---------------
+
+.. code-block:: python
+
+    >>> gl.sensors.keys()
+    ['Ambient (mean)', 'BAT BAT0', 'CPU', 'CPU Fan', 'Composite', 'Core (mean)',
+     'HDD', 'Package id 0', 'SODIMM', 'Sensor (mean)', 'Video Fan',
+     'dell_smm (mean)', 'i915 0', 'iwlwifi_1 0', 'temp']
+    >>> gl.sensors['Ambient (mean)']
+    {'critical': None,
+     'label': 'Ambient (mean)',
+     'type': 'temperature_core',
+     'unit': 'C',
+     'value': 39,
+     'warning': 0}
+
+Sensors fields:
+
+* ``label``: Sensor label. (unit is *string*)
+* ``type``: Sensor type (temperature\_core, fan\_speed, battery). (unit is *string*)
+* ``unit``: Sensor unit. (unit is *string*)
+* ``value``: Sensor value. (unit is *number*)
+* ``warning``: Hardware warning threshold. (unit is *number*)
+* ``critical``: Hardware critical threshold. (unit is *number*)
+* ``status``: Battery charge status. (unit is *string*)
+
+Glances system
+--------------
+
+.. code-block:: python
+
+    >>> gl.system
+    {'hostname': 'nicolargo-xps15',
+     'hr_name': 'Ubuntu 26.04 64bit / Linux 7.0.0-44-generic',
+     'linux_distro': 'Ubuntu 26.04',
+     'os_name': 'Linux',
+     'os_version': '7.0.0-44-generic',
+     'platform': '64bit',
+     'time_since_update': 0.24507673499988414}
+
+System fields:
+
+* ``os_name``: Operating system name. (unit is *string*)
+* ``hostname``: Hostname. (unit is *string*)
+* ``platform``: Platform (32 or 64 bits). (unit is *string*)
+* ``linux_distro``: Linux distribution. (unit is *string*)
+* ``os_version``: Operating system version. (unit is *string*)
+* ``hr_name``: Human readable operating system name. (unit is *string*)
+
+Glances uptime
+--------------
+
+.. code-block:: python
+
+    >>> gl.uptime
+    {'seconds': 1845, 'time_since_update': 0.2452627330001178}
+
+Uptime fields:
+
+* ``seconds``: Seconds elapsed since the system booted. (unit is *seconds*)
+
+Glances version
+---------------
+
+.. code-block:: python
+
+    >>> gl.version
+    {'time_since_update': 0.24540986300007717, 'version': '5.0.0b2'}
+
+Version fields:
+
+* ``version``: Glances version. (unit is *string*)
+
+Glances wifi
+------------
+
+.. code-block:: python
+
+    >>> gl.wifi.keys()
+    ['wlp0s20f3']
+    >>> gl.wifi['wlp0s20f3']
+    {'quality_level': -63.0, 'quality_link': 47.0, 'ssid': 'wlp0s20f3'}
+
+Wifi fields:
+
+* ``ssid``: Wi-Fi network name (interface name). (unit is *string*)
+* ``quality_link``: Signal quality level. (unit is *dBm*)
+* ``quality_level``: Signal strength level. (unit is *dBm*)
+
+Helpers
+-------
+
+Human-readable units, as the terminal interface shows them:
+
+.. code-block:: python
+
+    >>> gl.auto_unit(gl.mem["used"])
+    '5.88G'
+
+A percentage as a text bar:
 
 .. code-block:: python
 
     >>> gl.bar(gl.mem["percent"])
-    ■■■■■■■■■■□□□□□□□□
+    '■■■■■■■□□□□□□□□□□□'
 
-
-Args:
-
-    value (float): The percentage value to represent in the bar (typically between 0 and 100).
-
-    size (int, optional): The total length of the bar in characters. Defaults to 18.
-
-    bar_char (str, optional): The character used to represent the filled portion of the bar. Defaults to '■'.
-
-    empty_char (str, optional): The character used to represent the empty portion of the bar. Defaults to '□'.
-
-    pre_char (str, optional): A string to prepend to the bar. Defaults to ''.
-
-    post_char (str, optional): A string to append to the bar. Defaults to ''.
-
-Returns:
-
-    str: A string representing the progress bar.
-
-
-Use to display top process list
--------------------------------
-
-Use top_process() function to generate a list of top processes sorted by CPU or MEM usage:
+The top processes (the API's own process is left out):
 
 .. code-block:: python
 
     >>> gl.top_process()
-    [{'gids': {'real': 1000, 'effective': 1000, 'saved': 1000}, 'cpu_times': {'user': 602.82, 'system': 39.49, 'children_user': 0.0, 'children_system': 0.0, 'iowait': 0.0}, 'nice': 0, 'name': 'Isolated Web Co', 'num_threads': 41, 'io_counters': [23173120, 0, 23173120, 0, 1], 'cpu_percent': 36.4, 'memory_info': {'rss': 694820864, 'vms': 3881275392, 'shared': 127852544, 'text': 475136, 'lib': 0, 'data': 1123258368, 'dirty': 0}, 'status': 'R', 'pid': 13119, 'memory_percent': 4.37542945930944, 'key': 'pid', 'time_since_update': 0.4696826934814453, 'cmdline': ['/snap/firefox/8995/usr/lib/firefox/firefox', '-contentproc', '-isForBrowser', '-prefsHandle', '0:55808', '-prefMapHandle', '1:301958', '-jsInitHandle', '2:162336', '-parentBuildID', '20260925125819', '-sandboxReporter', '3', '-chrootClient', '4', '-ipcHandle', '5', '-initialChannelId', '{4d4f021e-3fc9-4276-9a37-7cae92469943}', '-parentPid', '10380', '-crashHelperPid', '10509', '-crashHelper', '6', '-crashReporter', '7', '-greomni', '/snap/firefox/8995/usr/lib/firefox/omni.ja', '-appomni', '/snap/firefox/8995/usr/lib/firefox/browser/omni.ja', '-appDir', '/snap/firefox/8995/usr/lib/firefox/browser', '11', 'tab'], 'username': 'nicolargo'}, {'gids': {'real': 0, 'effective': 0, 'saved': 0}, 'cpu_times': {'user': 33.74, 'system': 13.49, 'children_user': 103.64, 'children_system': 19.76, 'iowait': 0.0}, 'nice': 0, 'name': 'dockerd', 'num_threads': 97, 'io_counters': [0, 0, 0, 0, 0], 'cpu_percent': 31.8, 'memory_info': {'rss': 252780544, 'vms': 9093115904, 'shared': 39604224, 'text': 35528704, 'lib': 0, 'data': 1077604352, 'dirty': 0}, 'status': 'S', 'pid': 4162, 'memory_percent': 1.5918109202861617, 'key': 'pid', 'time_since_update': 0.4696826934814453, 'cmdline': ['/usr/bin/dockerd', '-H', 'fd://', '--containerd=/run/containerd/containerd.sock'], 'username': 'root'}, {'gids': {'real': 1000, 'effective': 1000, 'saved': 1000}, 'cpu_times': {'user': 562.18, 'system': 243.96, 'children_user': 4.93, 'children_system': 2.22, 'iowait': 0.0}, 'nice': 0, 'name': 'gnome-shell', 'num_threads': 25, 'io_counters': [78907392, 126976, 78907392, 126976, 1], 'cpu_percent': 4.3, 'memory_info': {'rss': 250265600, 'vms': 11546267648, 'shared': 129310720, 'text': 8192, 'lib': 0, 'data': 340897792, 'dirty': 0}, 'status': 'S', 'pid': 8167, 'memory_percent': 1.5759738022083236, 'key': 'pid', 'time_since_update': 0.4696826934814453, 'cmdline': ['/usr/bin/gnome-shell', '--mode=ubuntu'], 'username': 'nicolargo'}]
+    [{'cpu_percent': 1.8,
+      'memory_percent': 1.9262227215817729,
+      'name': 'dropbox',
+      'pid': 8964},
+     {'cpu_percent': 1.8,
+      'memory_percent': 1.265964158571419,
+      'name': 'multipassd',
+      'pid': 3443},
+     {'cpu_percent': 1.8,
+      'memory_percent': 0.22927722347835913,
+      'name': 'zed-editor',
+      'pid': 34077}]
 
+Reference
+---------
 
-Args:
+.. code-block:: python
 
-    limit (int, optional): The maximum number of top processes to return. Defaults to 3.
+    GlancesAPI(config_path: 'str | None' = None, background: 'bool' = False, plugins: 'list[str] | None' = None, refresh: 'float | None' = None, disable_config_exec: 'bool' = False) -> 'None'
 
-    sorted_by (str, optional): The primary key to sort processes by (e.g., 'cpu_percent').
-                                Defaults to 'cpu_percent'.
+.. code-block:: text
 
-    sorted_by_secondary (str, optional): The secondary key to sort processes by if primary keys are equal
-                                            (e.g., 'memory_percent'). Defaults to 'memory_percent'.
+    Glances' stats, from Python.
+    
+    Args:
+        config_path: an extra ``glances.conf``, layered over the usual search
+            path (system file, XDG file, ``GLANCES_<SECTION>__<KEY>``), as
+            ``-C`` does. ``sys.argv`` is never read.
+        background: run the v5 scheduler in a thread, so stats stay fresh and
+            the history and alerts fill up between reads. Off by default: then
+            a plugin is updated when it is read.
+        plugins: build only these plugins (and what they depend on), e.g.
+            ``["cpu", "mem"]``. Default: every plugin ``glances.conf`` enables.
+        refresh: seconds, overriding ``[global] refresh`` as ``-t`` does: how
+            long a read stays cached on demand, and the scheduler's cadence in
+            the background (per-plugin ``[<plugin>] refresh`` keys still win).
+        disable_config_exec: as ``--disable-config-exec``: the commands that
+            ``glances.conf`` gives the AMPs run without shell operators.
+    
+    Use it as a context manager, or call ``close()``: some plugins hold
+    background resources until then.
 
-Returns:
+.. code-block:: python
 
-    list: A list of dictionaries representing the top processes, excluding those with 'glances' in their
-            command line.
+    GlancesAPI.alerts() -> 'list[dict[str, Any]]'
 
-Note:
+.. code-block:: text
 
-    The 'glances' process is excluded from the returned list to avoid self-generated CPU load affecting
-    the results.
+    The alert events recorded so far, as ``/api/5/alert`` serves them.
 
+.. code-block:: python
 
+    GlancesAPI.auto_unit(number: 'Any', low_precision: 'bool' = False, min_symbol: 'str' = 'K', none_symbol: 'str' = '-') -> 'str'
+
+.. code-block:: text
+
+    A number as a human-readable string with a unit suffix (``6.07G``). Same as v4.
+
+.. code-block:: python
+
+    GlancesAPI.bar(value: 'float', size: 'int' = 18, bar_char: 'str' = '■', empty_char: 'str' = '□', pre_char: 'str' = '', post_char: 'str' = '') -> 'str'
+
+.. code-block:: text
+
+    A percentage as a text bar (``■■□□□□``). Same as v4.
+
+.. code-block:: python
+
+    GlancesAPI.close() -> 'None'
+
+.. code-block:: text
+
+    Stop the scheduler if it runs, release the plugins' resources, stop the loop.
+
+.. code-block:: python
+
+    GlancesAPI.plugins() -> 'list[str]'
+
+.. code-block:: text
+
+    The plugins this API built (enabled in glances.conf, and in `plugins=` if given).
+
+.. code-block:: python
+
+    GlancesAPI.top_process(limit: 'int' = 3, sorted_by: 'str' = 'cpu_percent', sorted_by_secondary: 'str' = 'memory_percent') -> 'list[dict[str, Any]]'
+
+.. code-block:: text
+
+    The top processes, sorted by `sorted_by` then `sorted_by_secondary`.
+    
+    Leaves out kernel threads (no command line), as v4 does, and this
+    process itself, which is the one reading its own load. v4 matched
+    "glances" as a whole argument instead, which missed `/usr/bin/glances`.
+
+.. code-block:: python
+
+    PluginView(plugin: 'GlancesPluginBase') -> 'None'
+
+.. code-block:: text
+
+    A read-only snapshot of one plugin, as it was when it was read (design §5.4).
+    
+    A mapping: ``view[key]``, ``get``, ``keys``, ``items``, ``len``, ``in``.
+    For a collection plugin the keys are the primary-key values
+    (``gl.network["eth0"]``, ``gl.processlist[1234]``, ``gl.fs["/home"]``);
+    for a scalar plugin they are the field names.
+    
+    Everything it holds is a copy: changing it changes nothing Glances, or a
+    later read, sees. Read ``gl.<plugin>`` again for fresh values.
+    
+    Attributes:
+        name: the plugin name.
+        raw: the payload, as ``/api/5/<plugin>`` serves it without its
+            ``_``-prefixed metadata (v4 ``get_raw()``).
+        fields: the schema, ``fields_description`` (``/api/5/<plugin>/info``).
+        limits: the effective thresholds (v4 ``.limits``).
+        levels: the alert level of each watched field, ``_levels``.
+
+.. code-block:: python
+
+    PluginView.history(nb: 'int' = 0, field: 'str | None' = None, item: 'str | None' = None) -> 'dict[str, Any]'
+
+.. code-block:: text
+
+    The plugin's history, as ``/api/5/<plugin>/history`` serves it.
+    
+    Read when called, not when the view was taken. Raises ``KeyError`` for
+    a field the plugin does not historise or an item it has no series for.

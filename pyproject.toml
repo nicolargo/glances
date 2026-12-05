@@ -10,20 +10,19 @@ classifiers = [
   "Intended Audience :: System Administrators",
   "Operating System :: OS Independent",
   "Programming Language :: Python :: 3",
-  "Programming Language :: Python :: 3.10",
   "Programming Language :: Python :: 3.11",
   "Programming Language :: Python :: 3.12",
   "Programming Language :: Python :: 3.13",
   "Programming Language :: Python :: 3.14",
+  "Programming Language :: Python :: 3.15",
   "Topic :: System :: Monitoring",
 ]
 dependencies = [
-  "defusedxml",
-  "packaging",
   "psutil>=5.6.7",
+  "requests>=2.32.4",
   "windows-curses; platform_system == 'Windows'",
   "shtab; platform_system != 'Windows'",
-  "jinja2",
+  "jinja2>=3.1.6",
 ]
 description = "An all-in-one system monitoring tool"
 dynamic = ["version"]
@@ -31,7 +30,7 @@ keywords = ["cli", "curses", "monitoring", "system"]
 license = "LGPL-3.0-only"
 name = "Glances"
 readme = "README-pypi.rst"
-requires-python = ">=3.10"
+requires-python = ">=3.11"
 urls.Homepage = "https://github.com/nicolargo/glances"
 
 [dependency-groups]
@@ -46,41 +45,35 @@ dev = [
   "pillow>=10.0.1",
   "pre-commit",
   "pyinstrument>=5.1.2",
-  "pyright",
+  "playwright",
   "pytest",
-  "requirements-parser",
-  "reuse",
+  "pytest-asyncio",
   "rstcheck",
   "ruff",
-  "selenium",
   "semgrep",
-  "setuptools>=65.5.1",
   "sphinx",
   "sphinx_rtd_theme",
-  "webdriver-manager",
 ]
 
 [project.optional-dependencies]
 action = ["chevron"]
 # all but not dev
-all = ["glances[action,browser,cloud,containers,export,gpu,graph,ip,mcp,raid,sensors,smart,snmp,sparklines,web,wifi]"]
+all = ["glances[action,browser,cloud,containers,export,gpu,graph,llm-anthropic,llm-litellm,llm-ollama,llm-openai,mcp,raid,sensors,smart,web,wifi]"]
+server = ["glances[browser,mcp,web]"]
 browser = ["zeroconf"]
-cloud = ["requests"]
+cloud = ["requests>=2.32.4"]
 containers = [
   "docker>=6.1.1",
-  "packaging",
   "podman",
   "pylxd>=2.3.1",
   "python-dateutil",
-  "six",
 ]
 export = [
-  #"duckdb",  # Make the Github pipeline failed when building Alpine Docker
   "bernhard",
   "clickhouse-connect",
+  # "duckdb",  # Not added: no prebuilt package for Alpine Linux, so the Docker image build fails
   "elasticsearch",
   "graphitesender",
-  "ibmcloudant",
   "influxdb-client",
   "influxdb>=1.0.0",
   "influxdb3-python",
@@ -91,25 +84,38 @@ export = [
   "potsdb",
   "prometheus_client",
   "psycopg[binary]",
+  "pycouchdb",
   "pymongo",
   "pyzmq",
   "statsd",
 ]
 gpu = ["nvidia-ml-py"]
 graph = ["pygal"]
-mcp = ["mcp>=1.0.0,<3"]
+# Optional LLM reporting providers
+llm-anthropic = ["anthropic"]
+# litellm>=1.100.4 fixes CVE-2026-114612.
+llm-litellm = [
+  "litellm>=1.100.4",
+  # Not used directly: litellm uses it for num_retries option
+  "tenacity"]
+llm-ollama = ["openai"]  # Uses Ollama's OpenAI-compatible API
+llm-openai = ["openai"]
+mcp = ["mcp>=1.23.0,<3"]
 raid = ["pymdstat"]
 sensors = ["batinfo; platform_system == 'Linux'"]
 smart = ["pySMART"]
-snmp = ["pysnmp-lextudio<6.2.0"]
-sparklines = ["sparklines"]
 web = [
   "fastapi>=0.82.0",
-  "python-jose[cryptography]>=3.3.0",
-  "requests",
+  "msgpack>=1.2.3; platform_system != 'Windows'",
+  "PyJWT>=2.10.0",
+  "requests>=2.32.4",
+  # Not used directly: a floor under what fastapi pulls in (CVE-2025-62727,
+  # FileResponse Range header, reachable through the WebUI's static files).
+  "starlette>=0.49.1",
   "uvicorn",
 ]
-wifi = ["wifi"]
+# Kept empty for backward compatibility: the wifi plugin reads nl80211 directly.
+wifi = []
 
 [project.scripts]
 glances = "glances:main"
@@ -124,6 +130,7 @@ glances = "glances:main"
   "SECURITY.md",
   "CONTRIBUTING.md",
   "conf/glances.conf",
+  "conf/sample_theme.css",
   "conf/fetch-templates/*.jinja",
 ]
 "share/man/man1" = ["docs/man/glances.1"]
@@ -132,13 +139,13 @@ glances = "glances:main"
 version = {attr = "glances.__version__"}
 
 [tool.setuptools.packages.find]
-exclude = ["*__pycache__*"]
+exclude = ["*__pycache__*", "glances.outputs.static.node_modules*"]
 include = ["glances*"]
 where = ["."]
 
 [tool.ruff]
 line-length = 120
-target-version = "py310"
+target-version = "py311"
 
 [tool.ruff.format]
 quote-style = "preserve"
@@ -260,6 +267,11 @@ log_cli = false
 log_level = "INFO"
 #log_cli_format = "%(asctime)s [%(levelname)8s] %(message)s (%(filename)s:%(lineno)s)"
 #log_cli_date_format = "%Y-%m-%d %H:%M:%S"
+# v5 tests use async functions; auto mode avoids per-test @pytest.mark.asyncio.
+asyncio_mode = "auto"
+# Some v5 tests import shared helpers as `tests.<module>`: the editable install
+# only maps `glances`, so the repo root must be on sys.path explicitly.
+pythonpath = ["."]
 
 [tool.flake8]
 max-line-length = 120

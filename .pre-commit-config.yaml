@@ -11,17 +11,11 @@ repos:
     - id: ruff-format
       name: "🐍 python · Formatter with Ruff"
       types_or: [ python, pyi ]
-      args: [ --target-version, py310, --config, './pyproject.toml' ]
+      args: [ --target-version, py311, --config, './pyproject.toml' ]
     - id: ruff-check
       name: "🐍 python · Linter with Ruff"
       types_or: [ python, pyi ]
-      args: [ --fix, --target-version, py310, --config, './pyproject.toml' ]
-
-  # - repo: https://github.com/RobertCraigie/pyright-python
-  #   rev: v1.1.391
-  #   hooks:
-  #     - id: pyright
-  #       name: "🐍 python · Check types"
+      args: [ --fix, --target-version, py311, --config, './pyproject.toml' ]
 
   # - repo: https://github.com/biomejs/pre-commit
   #   rev: "v2.3.7"
@@ -68,6 +62,8 @@ repos:
         name: "📁 filesystem/🔗 symlink · Detect broken symlinks"
       - id: check-merge-conflict
         name: "🌳 git · Detect conflict markers"
+        # RST title underlines of exactly 7 "=" look like a conflict marker
+        exclude: ^docs/.*\.rst$
       - id: forbid-new-submodules
         name: "🌳 git · Prevent submodule creation"
       # - id: no-commit-to-branch
@@ -103,3 +99,13 @@ repos:
         language: system
         types: [python]
         pass_filenames: false
+      - id: readme-pypi-render
+        name: "📄 formats/rst · Check README-pypi.rst renders on PyPI"
+        # Same renderer as twine check: PyPI rejects e.g. the "raw" directive
+        entry: >-
+          python -c "import io, sys, readme_renderer.rst as r; err = io.StringIO();
+          bad = [f for f in sys.argv[1:] if r.render(open(f).read(), stream=err) is None];
+          print(err.getvalue(), end=''); sys.exit(bool(bad))"
+        language: python
+        additional_dependencies: [readme-renderer]
+        files: ^README-pypi\.rst$

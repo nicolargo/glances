@@ -3,2159 +3,12767 @@
 Restful/JSON API documentation
 ==============================
 
-This documentation describes the Glances API version 4 (Restful/JSON) interface.
-
-An OpenAPI specification file is available at:
-``https://raw.githubusercontent.com/nicolargo/glances/refs/heads/develop/docs/api/openapi.json``
+This page describes the Glances API version 5 (Restful/JSON). Every example
+below is a real response, taken when the page was generated.
 
 Run the Glances API server
 --------------------------
 
-The Glances Restful/API server could be ran using the following command line:
+The API and the Web UI are served by:
 
 .. code-block:: bash
 
-    # glances -w --disable-webui
+    # glances -s
 
-It is also ran automatically when Glances is started in Web server mode (-w).
-
-If you want to enable the Glances Central Browser, use:
-
-.. code-block:: bash
-
-    # glances -w --browser --disable-webui
+Add ``--disable-webui`` to serve the API alone.
 
 API URL
 -------
 
-The default root API URL is ``http://localhost:61208/api/4``.
-
-The bind address and port could be changed using the ``--bind`` and ``--port`` command line options.
-
-It is also possible to define an URL prefix using the ``url_prefix`` option from the [outputs] section
-of the Glances configuration file.
-
-Note: The url_prefix should always end with a slash (``/``).
-
-For example:
-
-.. code-block:: ini
-
-    [outputs]
-    url_prefix = /glances/
-
-will change the root API URL to ``http://localhost:61208/glances/api/4`` and the Web UI URL to
-``http://localhost:61208/glances/``
+The root API URL is ``http://localhost:61208/api/5``. The bind address and the port are set with
+``--bind`` and ``--port``, or ``[outputs] bind_address`` and ``port`` in
+``glances.conf``. The server listens on ``127.0.0.1`` by default.
 
 API documentation URL
 ---------------------
 
-The API documentation is embeded in the server and available at the following URL:
-``http://localhost:61208/docs#/``.
+The server documents itself at ``http://localhost:61208/docs`` (Swagger UI) and
+``http://localhost:61208/redoc``, unless ``--no-api-doc`` or
+``[outputs] api_doc=false`` turns them off.
 
 Authentication
 --------------
 
-Glances API supports both HTTP Basic authentication and JWT (JSON Web Token) Bearer authentication.
-
-To enable authentication, start Glances with the ``--password`` option.
-
-To generate a new login/password pair, use the following command:
-
-.. code-block:: bash
-
-    glances -w --username
-    > Enter new username: foo
-    > Enter new password: ********
-    > Confirm new password: ********
-    > User 'username' created/updated successfully.
-
-To reuse an existing login/password pair, start Glances with the ``-u <user>`` option:
+The API is open by default. Set ``[outputs] password`` to a hash made with
+``glances --set-password``, and every route except ``/status``,
+``/healthz`` and ``/api/5/token`` then requires HTTP Basic credentials
+(``[outputs] username``, ``glances`` by default) or a JWT bearer token:
 
 .. code-block:: bash
 
-    glances -w -u foo
+    # curl -u glances:<password> -X POST http://localhost:61208/api/5/token
+    # curl -H "Authorization: Bearer <access_token>" http://localhost:61208/api/5/cpu
 
-JWT Token Authentication
-~~~~~~~~~~~~~~~~~~~~~~~~
-
-JWT authentication requires the ``python-jose`` library to be installed.
-
-**Step 1: Get a JWT Token**
-
-Request a token by sending your credentials to the token endpoint:
-
-.. code-block:: bash
-
-    curl -X POST http://localhost:61208/api/4/token \
-      -H "Content-Type: application/json" \
-      -d '{"username": "your_username", "password": "your_password"}'
-
-This will return a response like:
-
-.. code-block:: json
-
-    {
-      "access_token": "...",
-      "token_type": "bearer",
-      "expires_in": 3600
-    }
-
-**Step 2: Use the Token**
-
-Use the token in the Authorization header with Bearer authentication:
-
-.. code-block:: bash
-
-    # Store the token in a variable
-    TOKEN="your_access_token_here"
-
-    # Access a protected endpoint
-    curl -H "Authorization: Bearer $TOKEN" \
-      http://localhost:61208/api/4/cpu
-
-**Complete Example:**
-
-.. code-block:: bash
-
-    # Get token and extract access_token
-    TOKEN=$(curl -s -X POST http://localhost:61208/api/4/token \
-      -H "Content-Type: application/json" \
-      -d '{"username": "glances", "password": "mypassword"}' \
-      | grep -o '"access_token":"[^"]*"' \
-      | cut -d'"' -f4)
-
-    # Use the token to get CPU stats
-    curl -H "Authorization: Bearer $TOKEN" \
-      http://localhost:61208/api/4/cpu
-
-**Configuration:**
-
-You can configure JWT settings in the Glances configuration file:
-
-.. code-block:: ini
-
-    [outputs]
-    # JWT secret key (if not set, a random key will be generated)
-    jwt_secret_key = your-secret-key-here
-    # JWT token expiration in minutes (default: 60)
-    jwt_expire_minutes = 60
-
-**Note:** The token endpoint (``/api/4/token``) does not require authentication.
-Protected endpoints support both Bearer token and Basic Auth authentication methods.
-
-.. _security:
-
-Security
---------
-
-By default, Glances web server runs **without authentication** and binds to
-**all network interfaces** (``0.0.0.0``). This means any client that can reach
-the server on the network can access the full REST API, including sensitive
-system information such as process command-lines, which may contain credentials
-(passwords, API keys, tokens passed as arguments).
-
-This default is intentional for ease of use on private, trusted networks (home
-labs, local machines, internal infrastructure). However, if your Glances
-instance is reachable from untrusted networks, you should take the following
-precautions:
-
-**Enable authentication** by starting Glances with the ``--password`` option:
-
-.. code-block:: bash
-
-    glances -w --password
-
-**Bind to localhost only** if remote access is not needed:
-
-.. code-block:: bash
-
-    glances -w --bind 127.0.0.1
-
-**Enable DNS rebinding protection** by setting ``webui_allowed_hosts`` in
-``glances.conf``. This restricts the HTTP ``Host`` header values accepted by the
-web server. Without this setting, a DNS rebinding attack could allow an
-untrusted web page to read the REST API from a victim's browser on the same
-network, even without direct network access to the Glances instance.
-
-.. code-block:: ini
-
-    [outputs]
-    # Comma-separated list of allowed hostnames/IPs.
-    # Wildcards are supported (e.g. *.example.com).
-    webui_allowed_hosts=localhost,127.0.0.1,myserver.example.com
-
-When ``webui_allowed_hosts`` is set, requests with a ``Host`` header not in the
-list are rejected with ``400 Bad Request``. When absent or commented out
-(the default), no host filtering is applied.
-
-**Use a reverse proxy** (nginx, Caddy, Apache) with TLS and authentication for
-any public-facing or semi-public deployment. This is the recommended approach
-for production environments.
-
-.. code-block:: ini
-
-    # Example: restrict bind to localhost, access via reverse proxy
-    # In glances.conf:
-    [outputs]
-    # Bind to localhost, let the reverse proxy handle external access
-    # then configure your reverse proxy to forward to 127.0.0.1:61208
-    webui_allowed_hosts=localhost,127.0.0.1
-
-.. note::
-
-    The bind address (``0.0.0.0`` by default) controls which network interfaces
-    the server listens on, but it is **not a security boundary**. For
-    deployments on non-loopback interfaces, always set ``webui_allowed_hosts``
-    and consider enabling authentication.
-
-**CORS (Cross-Origin Resource Sharing)** controls which external websites can
-make requests to the Glances API from a browser. By default, Glances allows
-requests from any origin (``cors_origins=*``) but does **not** allow credentials
-(``cors_credentials=False``). This means cross-origin requests work for
-unauthenticated API access, but browsers will not send stored credentials
-(e.g. Basic Auth) to the API from a third-party page.
-
-If you need credentialed cross-origin access (e.g. a separate dashboard
-application that authenticates to Glances), you **must** configure explicit
-origins — the wildcard ``*`` combined with credentials is insecure and will be
-automatically rejected:
-
-.. code-block:: ini
-
-    [outputs]
-    cors_origins=https://my-dashboard.internal.example.com
-    cors_credentials=True
-
-.. warning::
-
-    Setting ``cors_credentials=True`` with ``cors_origins=*`` is not allowed.
-    Glances will automatically disable credentials and log a warning if this
-    combination is detected. This prevents a class of cross-site data theft
-    attacks where any website could read your monitoring data.
-
-The same ``cors_origins`` key also applies to the legacy XML-RPC server
-(``glances -s``): when multiple origins are listed, each request's ``Origin``
-header is compared against the allowlist and reflected only if it is an exact
-match (``Vary: Origin`` is set). The default ``*`` keeps the wildcard
-behaviour for backward compatibility.
-
-When Glances is started without authentication or without host filtering,
-warning messages are displayed at startup to remind you of the risks.
-
-WebUI refresh
+Rate limiting
 -------------
 
-It is possible to change the Web UI refresh rate (default is 2 seconds) using the following option in the URL:
-``http://localhost:61208/?refresh=5``
+A client address that fails authentication ``[outputs] auth_fail_per_minute``
+times (10 by default) gets ``429 Too Many Requests``, with ``Retry-After``,
+until a try comes back. ``[outputs] rate_limit_per_minute`` and
+``rate_limit_burst`` limit every request the same way; they are off by
+default. ``/status`` and ``/healthz`` are never limited.
 
+Routes
+------
 
-GET API status
---------------
+Every route the server publishes, from its OpenAPI schema:
 
-This entry point should be used to check the API status.
-It will the Glances version and a 200 return code if everything is OK.
+.. list-table::
+    :header-rows: 1
 
-Get the Rest API status::
+    * - Method
+      - Path
+      - Purpose
+    * - GET
+      - ``/status``
+      - Status Handler
+    * - GET
+      - ``/healthz``
+      - Status Handler
+    * - POST
+      - ``/api/5/token``
+      - Issue Token
+    * - GET
+      - ``/api/5/pluginslist``
+      - Plugins List
+    * - GET
+      - ``/api/5/all``
+      - All Stats
+    * - GET
+      - ``/api/5/all/msgpack``
+      - All Stats Msgpack
+    * - GET
+      - ``/api/5/all/limits``
+      - All Limits
+    * - GET
+      - ``/api/5/all/info``
+      - Every registered plugin's schema, published or not (G9-5).
+    * - GET
+      - ``/api/5/alert``
+      - Alert History
+    * - GET
+      - ``/api/5/alert/incidents``
+      - The alert history collapsed into incidents — the same synthesis
+    * - GET
+      - ``/api/5/serverslist``
+      - The browser's server list (\`-s --browser\`), for the Web UI browser page.
+    * - GET
+      - ``/api/5/config``
+      - The redacted config behind a password, else only the WebUI keys.
+    * - GET
+      - ``/api/5/theme``
+      - The WebUI theme: a built-in name, or \`\`custom\`\` with the CSS of the user's file.
+    * - GET
+      - ``/api/5/args``
+      - Return the CLI argument namespace, redacted (issue #1527 / CVE-2026-68520).
+    * - POST
+      - ``/api/5/processes/extended/disable``
+      - Stop collecting extended stats for whichever process was pinned.
+    * - POST
+      - ``/api/5/processes/extended/{pid}``
+      - Collect extended stats for \`pid\` from the next cycle on.
+    * - POST
+      - ``/api/5/processes/sort/{key}``
+      - Sort the processes (and the containers and VMs) by \`key\`, or \`auto\`.
+    * - POST
+      - ``/api/5/llm_reporter/request``
+      - Ask for a new LLM report; return the report state that follows.
+    * - GET
+      - ``/api/5/{plugin_name}/history``
+      - Plugin History
+    * - GET
+      - ``/api/5/{plugin_name}/info``
+      - Plugin Info
+    * - GET
+      - ``/api/5/{plugin_name}/limits``
+      - Plugin Limits
+    * - GET
+      - ``/api/5/{plugin_name}``
+      - Plugin Payload
+    * - GET
+      - ``/api/5/{plugin_name}/top/{n}``
+      - The first n items of a collection plugin, as a bare list (v4 \`/top/<n>\`).
+    * - GET
+      - ``/api/5/{plugin_name}/{field}``
+      - One field: \`{field: value}\`, a list of values for a collection (v4 \`/<plugin>/<item>\`).
+    * - GET
+      - ``/api/5/{plugin_name}/{field}/value/{value}``
+      - The items whose field equals value: \`{value: [items]}\` (v4 \`/<plugin>/<item>/value/<value>\`).
+    * - GET
+      - ``/api/5/{plugin_name}/{field}/{pk_value}``
+      - One field of the item whose primary key is pk\_value (v4 \`/<plugin>/<item>/<key>\`).
 
-    # curl -I http://localhost:61208/api/4/status
-    "HTTP/1.0 200 OK"
+GET status
+----------
+
+Check that the server is up (no authentication needed):
+
+.. code-block:: bash
+
+    # curl http://localhost:61208/status
+    {
+        "glances_version": "5.0.0b2",
+        "history": true,
+        "status": "ok",
+        "version": "5"
+    }
 
 GET plugins list
 ----------------
 
-Get the plugins list::
-
-    # curl http://localhost:61208/api/4/pluginslist
-    ["alert",
-     "amps",
-     "cloud",
-     "connections",
-     "containers",
-     "core",
-     "cpu",
-     "diskio",
-     "folders",
-     "fs",
-     "gpu",
-     "help",
-     "ip",
-     "irq",
-     "load",
-     "mem",
-     "memswap",
-     "mpp",
-     "network",
-     "now",
-     "npu",
-     "percpu",
-     "ports",
-     "processcount",
-     "processlist",
-     "programlist",
-     "psutilversion",
-     "quicklook",
-     "raid",
-     "sensors",
-     "smart",
-     "system",
-     "uptime",
-     "version",
-     "vms",
-     "wifi"]
-
-GET alert
----------
-
-Get plugin stats::
-
-    # curl http://localhost:61208/api/4/alert
-    []
-
-Fields descriptions:
-
-* **begin**: Begin timestamp of the event (unit is *timestamp*)
-* **end**: End timestamp of the event (or -1 if ongoing) (unit is *timestamp*)
-* **state**: State of the event (WARNING|CRITICAL) (unit is *string*)
-* **type**: Type of the event (CPU|LOAD|MEM) (unit is *string*)
-* **max**: Maximum value during the event period (unit is *float*)
-* **avg**: Average value during the event period (unit is *float*)
-* **min**: Minimum value during the event period (unit is *float*)
-* **sum**: Sum of the values during the event period (unit is *float*)
-* **count**: Number of values during the event period (unit is *int*)
-* **top**: Top 3 processes name during the event period (unit is *list*)
-* **desc**: Description of the event (unit is *string*)
-* **sort**: Sort key of the top processes (unit is *string*)
-* **global_msg**: Global alert message (unit is *string*)
-
-POST clear events
------------------
-
-Clear all alarms from the list::
-
-    # curl -H "Content-Type: application/json" -X POST http://localhost:61208/api/4/events/clear/all
-
-Clear warning alarms from the list::
-
-    # curl -H "Content-Type: application/json" -X POST http://localhost:61208/api/4/events/clear/warning
-
-GET amps
---------
-
-Get plugin stats::
-
-    # curl http://localhost:61208/api/4/amps
-    [{"count": 0,
-      "countmax": None,
-      "countmin": 1.0,
-      "key": "name",
-      "name": "Dropbox",
-      "refresh": 3.0,
-      "regex": True,
-      "result": None,
-      "timer": 0.37254762649536133},
-     {"count": 0,
-      "countmax": 20.0,
-      "countmin": None,
-      "key": "name",
-      "name": "Python",
-      "refresh": 3.0,
-      "regex": True,
-      "result": None,
-      "timer": 0.37248682975769043}]
-
-Fields descriptions:
-
-* **name**: AMP name (unit is *None*)
-* **result**: AMP result (a string) (unit is *None*)
-* **refresh**: AMP refresh interval (unit is *second*)
-* **timer**: Time until next refresh (unit is *second*)
-* **count**: Number of matching processes (unit is *number*)
-* **countmin**: Minimum number of matching processes (unit is *number*)
-* **countmax**: Maximum number of matching processes (unit is *number*)
-
-Get a specific field::
-
-    # curl http://localhost:61208/api/4/amps/name
-    {"name": ["Dropbox", "Python", "Conntrack", "Nginx", "Systemd", "SystemV"]}
-
-Get a specific item when field matches the given value::
-
-    # curl http://localhost:61208/api/4/amps/name/value/Dropbox
-    {"Dropbox": [{"count": 0,
-                  "countmax": None,
-                  "countmin": 1.0,
-                  "key": "name",
-                  "name": "Dropbox",
-                  "refresh": 3.0,
-                  "regex": True,
-                  "result": None,
-                  "timer": 0.37254762649536133}]}
-
-GET cloud
----------
-
-Get plugin stats::
-
-    # curl http://localhost:61208/api/4/cloud
-    {}
-
-GET connections
----------------
-
-Get plugin stats::
-
-    # curl http://localhost:61208/api/4/connections
-    {"net_connections_enabled": True, "nf_conntrack_enabled": True}
-
-Fields descriptions:
-
-* **LISTEN**: Number of TCP connections in LISTEN state (unit is *number*)
-* **ESTABLISHED**: Number of TCP connections in ESTABLISHED state (unit is *number*)
-* **SYN_SENT**: Number of TCP connections in SYN_SENT state (unit is *number*)
-* **SYN_RECV**: Number of TCP connections in SYN_RECV state (unit is *number*)
-* **initiated**: Number of TCP connections initiated (unit is *number*)
-* **terminated**: Number of TCP connections terminated (unit is *number*)
-* **nf_conntrack_count**: Number of tracked connections (unit is *number*)
-* **nf_conntrack_max**: Maximum number of tracked connections (unit is *number*)
-* **nf_conntrack_percent**: Percentage of tracked connections (unit is *percent*)
-
-Get a specific field::
-
-    # curl http://localhost:61208/api/4/connections/net_connections_enabled
-    {"net_connections_enabled": True}
-
-GET containers
---------------
-
-Get plugin stats::
-
-    # curl http://localhost:61208/api/4/containers
-    []
-
-Fields descriptions:
-
-* **name**: Container name (unit is *None*)
-* **id**: Container ID (unit is *None*)
-* **image**: Container image (unit is *None*)
-* **status**: Container status (unit is *None*)
-* **created**: Container creation date (unit is *None*)
-* **command**: Container command (unit is *None*)
-* **cpu_percent**: Container CPU consumption (unit is *percent*)
-* **cpu_limit**: Container CPU limit (unit is *number*)
-* **memory_inactive_file**: Container memory inactive file (unit is *byte*)
-* **memory_limit**: Container memory limit (unit is *byte*)
-* **memory_usage**: Container memory usage (unit is *byte*)
-* **io_rx**: Container IO bytes read rate (unit is *bytepersecond*)
-* **io_wx**: Container IO bytes write rate (unit is *bytepersecond*)
-* **network_rx**: Container network RX bitrate (unit is *bitpersecond*)
-* **network_tx**: Container network TX bitrate (unit is *bitpersecond*)
-* **ports**: Container ports (unit is *None*)
-* **uptime**: Container uptime (unit is *None*)
-* **engine**: Container engine (Docker, Podman, and LXD are currently supported) (unit is *None*)
-* **pod_name**: Pod name (only with Podman) (unit is *None*)
-* **pod_id**: Pod ID (only with Podman) (unit is *None*)
-
-GET core
---------
-
-Get plugin stats::
-
-    # curl http://localhost:61208/api/4/core
-    {"log": 16, "phys": 10}
-
-Fields descriptions:
-
-* **phys**: Number of physical cores (hyper thread CPUs are excluded) (unit is *number*)
-* **log**: Number of logical CPU cores. A logical CPU is the number of physical cores multiplied by the number of threads that can run on each core (unit is *number*)
-
-Get a specific field::
-
-    # curl http://localhost:61208/api/4/core/phys
-    {"phys": 10}
-
-GET cpu
--------
-
-Get plugin stats::
-
-    # curl http://localhost:61208/api/4/cpu
-    {"cpucore": 16,
-     "ctx_switches": 53128084,
-     "guest": 0.0,
-     "idle": 93.4,
-     "interrupts": 33055177,
-     "iowait": 0.4,
-     "irq": 0.0,
-     "nice": 0.0,
-     "soft_interrupts": 15884509,
-     "steal": 0.0,
-     "syscalls": 0,
-     "system": 3.1,
-     "total": 6.0,
-     "user": 3.1}
-
-Fields descriptions:
-
-* **total**: Sum of all CPU percentages (except idle) (unit is *percent*)
-* **system**: Percent time spent in kernel space. System CPU time is the time spent running code in the Operating System kernel (unit is *percent*)
-* **user**: CPU percent time spent in user space. User CPU time is the time spent on the processor running your program's code (or code in libraries) (unit is *percent*)
-* **iowait**: *(Linux)*: percent time spent by the CPU waiting for I/O operations to complete (unit is *percent*)
-* **dpc**: *(Windows)*: time spent servicing deferred procedure calls (DPCs) (unit is *percent*)
-* **idle**: percent of CPU used by any program. Every program or task that runs on a computer system occupies a certain amount of processing time on the CPU. If the CPU has completed all tasks it is idle (unit is *percent*)
-* **irq**: *(Linux and BSD)*: percent time spent servicing/handling hardware/software interrupts. Time servicing interrupts (hardware + software) (unit is *percent*)
-* **nice**: *(Unix)*: percent time occupied by user level processes with a positive nice value. The time the CPU has spent running users' processes that have been *niced* (unit is *percent*)
-* **steal**: *(Linux)*: percentage of time a virtual CPU waits for a real CPU while the hypervisor is servicing another virtual processor (unit is *percent*)
-* **guest**: *(Linux)*: time spent running a virtual CPU for guest operating systems under the control of the Linux kernel (unit is *percent*)
-* **ctx_switches**: number of context switches (voluntary + involuntary) per second. A context switch is a procedure that a computer's CPU (central processing unit) follows to change from one task (or process) to another while ensuring that the tasks do not conflict (unit is *number*)
-* **ctx_switches_rate_per_sec**: number of context switches (voluntary + involuntary) per second. A context switch is a procedure that a computer's CPU (central processing unit) follows to change from one task (or process) to another while ensuring that the tasks do not conflict per second (unit is *number* per second)
-* **ctx_switches_gauge**: number of context switches (voluntary + involuntary) per second. A context switch is a procedure that a computer's CPU (central processing unit) follows to change from one task (or process) to another while ensuring that the tasks do not conflict (cumulative) (unit is *number*)
-* **interrupts**: number of interrupts per second (unit is *number*)
-* **interrupts_rate_per_sec**: number of interrupts per second per second (unit is *number* per second)
-* **interrupts_gauge**: number of interrupts per second (cumulative) (unit is *number*)
-* **soft_interrupts**: number of software interrupts per second. Always set to 0 on Windows and SunOS (unit is *number*)
-* **soft_interrupts_rate_per_sec**: number of software interrupts per second. Always set to 0 on Windows and SunOS per second (unit is *number* per second)
-* **soft_interrupts_gauge**: number of software interrupts per second. Always set to 0 on Windows and SunOS (cumulative) (unit is *number*)
-* **syscalls**: number of system calls per second. Always 0 on Linux OS (unit is *number*)
-* **syscalls_rate_per_sec**: number of system calls per second. Always 0 on Linux OS per second (unit is *number* per second)
-* **syscalls_gauge**: number of system calls per second. Always 0 on Linux OS (cumulative) (unit is *number*)
-* **cpucore**: Total number of CPU core (unit is *number*)
-* **time_since_update**: Number of seconds since last update (unit is *seconds*)
-* **total_min**: Minimum total observed since Glances startup (unit is *percent*)
-* **total_max**: Maximum total observed since Glances startup (unit is *percent*)
-* **total_mean**: Mean (average) total computed from the history (unit is *percent*)
-* **time_since_update**: Number of seconds since last update (unit is *seconds*)
-
-Get a specific field::
-
-    # curl http://localhost:61208/api/4/cpu/total
-    {"total": 6.0}
-
-GET diskio
-----------
-
-Get plugin stats::
-
-    # curl http://localhost:61208/api/4/diskio
-    [{"disk_name": "nvme0n1",
-      "key": "disk_name",
-      "read_bytes": 9727401984,
-      "read_count": 639150,
-      "read_latency": 0,
-      "read_time": 82978,
-      "write_bytes": 12999398400,
-      "write_count": 874165,
-      "write_latency": 0,
-      "write_time": 593878},
-     {"disk_name": "nvme0n1p1",
-      "key": "disk_name",
-      "read_bytes": 7144448,
-      "read_count": 621,
-      "read_latency": 0,
-      "read_time": 209,
-      "write_bytes": 5120,
-      "write_count": 3,
-      "write_latency": 0,
-      "write_time": 0}]
-
-Fields descriptions:
-
-* **disk_name**: Disk name (unit is *None*)
-* **read_count**: Number of reads (unit is *number*)
-* **read_count_rate_per_sec**: Number of reads per second (unit is *number* per second)
-* **read_count_gauge**: Number of reads (cumulative) (unit is *number*)
-* **write_count**: Number of writes (unit is *number*)
-* **write_count_rate_per_sec**: Number of writes per second (unit is *number* per second)
-* **write_count_gauge**: Number of writes (cumulative) (unit is *number*)
-* **read_bytes**: Number of bytes read (unit is *byte*)
-* **read_bytes_rate_per_sec**: Number of bytes read per second (unit is *byte* per second)
-* **read_bytes_gauge**: Number of bytes read (cumulative) (unit is *byte*)
-* **write_bytes**: Number of bytes written (unit is *byte*)
-* **write_bytes_rate_per_sec**: Number of bytes written per second (unit is *byte* per second)
-* **write_bytes_gauge**: Number of bytes written (cumulative) (unit is *byte*)
-* **read_time**: Time spent reading (unit is *millisecond*)
-* **read_time_rate_per_sec**: Time spent reading per second (unit is *millisecond* per second)
-* **read_time_gauge**: Time spent reading (cumulative) (unit is *millisecond*)
-* **write_time**: Time spent writing (unit is *millisecond*)
-* **write_time_rate_per_sec**: Time spent writing per second (unit is *millisecond* per second)
-* **write_time_gauge**: Time spent writing (cumulative) (unit is *millisecond*)
-* **read_latency**: Mean time spent reading per operation (unit is *millisecond*)
-* **write_latency**: Mean time spent writing per operation (unit is *millisecond*)
-* **time_since_update**: Number of seconds since last update (unit is *seconds*)
-
-Get a specific field::
-
-    # curl http://localhost:61208/api/4/diskio/disk_name
-    {"disk_name": ["nvme0n1",
-                   "nvme0n1p1",
-                   "nvme0n1p2",
-                   "nvme0n1p3",
-                   "dm-0",
-                   "dm-1"]}
-
-Get a specific item when field matches the given value::
-
-    # curl http://localhost:61208/api/4/diskio/disk_name/value/nvme0n1
-    {"nvme0n1": [{"disk_name": "nvme0n1",
-                  "key": "disk_name",
-                  "read_bytes": 9727401984,
-                  "read_count": 639150,
-                  "read_latency": 0,
-                  "read_time": 82978,
-                  "write_bytes": 12999398400,
-                  "write_count": 874165,
-                  "write_latency": 0,
-                  "write_time": 593878}]}
-
-GET folders
------------
-
-Get plugin stats::
-
-    # curl http://localhost:61208/api/4/folders
-    []
-
-Fields descriptions:
-
-* **path**: Absolute path (unit is *None*)
-* **size**: Folder size in bytes (unit is *byte*)
-* **refresh**: Refresh interval in seconds (unit is *second*)
-* **errno**: Return code when retrieving folder size (0 is no error) (unit is *number*)
-* **careful**: Careful threshold in MB (unit is *megabyte*)
-* **warning**: Warning threshold in MB (unit is *megabyte*)
-* **critical**: Critical threshold in MB (unit is *megabyte*)
-
-GET fs
-------
-
-Get plugin stats::
-
-    # curl http://localhost:61208/api/4/fs
-    [{"device_name": "/dev/mapper/ubuntu--vg-ubuntu--lv",
-      "free": 449871757312,
-      "fs_type": "ext4",
-      "key": "mnt_point",
-      "mnt_point": "/",
-      "options": "rw,relatime",
-      "percent": 52.8,
-      "size": 1003736440832,
-      "used": 502802178048},
-     {"device_name": "zsfpool",
-      "free": 41680896,
-      "fs_type": "zfs",
-      "key": "mnt_point",
-      "mnt_point": "/zsfpool",
-      "options": "rw,relatime,xattr,noacl,casesensitive",
-      "percent": 0.3,
-      "size": 41811968,
-      "used": 131072}]
-
-Fields descriptions:
-
-* **device_name**: Device name (unit is *None*)
-* **fs_type**: File system type (unit is *None*)
-* **mnt_point**: Mount point (unit is *None*)
-* **options**: Mount options (unit is *None*)
-* **size**: Total size (unit is *byte*)
-* **used**: Used size (unit is *byte*)
-* **free**: Free size (unit is *byte*)
-* **percent**: File system usage in percent (unit is *percent*)
-
-Get a specific field::
-
-    # curl http://localhost:61208/api/4/fs/mnt_point
-    {"mnt_point": ["/", "/zsfpool"]}
-
-Get a specific item when field matches the given value::
-
-    # curl http://localhost:61208/api/4/fs/mnt_point/value//
-    {"/": [{"device_name": "/dev/mapper/ubuntu--vg-ubuntu--lv",
-            "free": 449871757312,
-            "fs_type": "ext4",
-            "key": "mnt_point",
-            "mnt_point": "/",
-            "options": "rw,relatime",
-            "percent": 52.8,
-            "size": 1003736440832,
-            "used": 502802178048}]}
-
-GET gpu
--------
-
-Get plugin stats::
-
-    # curl http://localhost:61208/api/4/gpu
-    [{"fan_speed": None,
-      "gpu_id": "intel0",
-      "key": "gpu_id",
-      "mem": None,
-      "name": "UHD Graphics",
-      "proc": 0,
-      "temperature": None},
-     {"fan_speed": None,
-      "gpu_id": "intel1",
-      "key": "gpu_id",
-      "mem": None,
-      "name": "Arc A370M",
-      "proc": 0,
-      "temperature": None}]
-
-Fields descriptions:
-
-* **gpu_id**: GPU identification (unit is *None*)
-* **name**: GPU name (unit is *None*)
-* **mem**: Memory consumption (unit is *percent*)
-* **proc**: GPU processor consumption (unit is *percent*)
-* **temperature**: GPU temperature (unit is *celsius*)
-* **fan_speed**: GPU fan speed (unit is *roundperminute*)
-
-Get a specific field::
-
-    # curl http://localhost:61208/api/4/gpu/gpu_id
-    {"gpu_id": ["intel0", "intel1"]}
-
-Get a specific item when field matches the given value::
-
-    # curl http://localhost:61208/api/4/gpu/gpu_id/value/intel0
-    {"intel0": [{"fan_speed": None,
-                 "gpu_id": "intel0",
-                 "key": "gpu_id",
-                 "mem": None,
-                 "name": "UHD Graphics",
-                 "proc": 0,
-                 "temperature": None}]}
-
-GET help
---------
-
-Get plugin stats::
-
-    # curl http://localhost:61208/api/4/help
-    None
-
-GET ip
-------
-
-Get plugin stats::
-
-    # curl http://localhost:61208/api/4/ip
-    {"address": "192.168.1.44", "mask": "255.255.255.0", "mask_cidr": 24}
-
-Fields descriptions:
-
-* **address**: Private IP address (unit is *None*)
-* **mask**: Private IP mask (unit is *None*)
-* **mask_cidr**: Private IP mask in CIDR format (unit is *number*)
-* **gateway**: Private IP gateway (unit is *None*)
-* **public_address**: Public IP address (unit is *None*)
-* **public_info_human**: Public IP information (unit is *None*)
-
-Get a specific field::
-
-    # curl http://localhost:61208/api/4/ip/address
-    {"address": "192.168.1.44"}
-
-GET irq
--------
-
-Get plugin stats::
-
-    # curl http://localhost:61208/api/4/irq
-    []
-
-Fields descriptions:
-
-* **irq_line**: IRQ line name (unit is *None*)
-* **irq_rate**: IRQ rate per second (unit is *numberpersecond*)
-
-GET load
---------
-
-Get plugin stats::
-
-    # curl http://localhost:61208/api/4/load
-    {"cpucore": 16,
-     "min1": 0.83251953125,
-     "min15": 0.94580078125,
-     "min5": 1.11474609375}
-
-Fields descriptions:
-
-* **min1**: Average sum of the number of processes waiting in the run-queue plus the number currently executing over 1 minute (unit is *float*)
-* **min5**: Average sum of the number of processes waiting in the run-queue plus the number currently executing over 5 minutes (unit is *float*)
-* **min15**: Average sum of the number of processes waiting in the run-queue plus the number currently executing over 15 minutes (unit is *float*)
-* **cpucore**: Total number of CPU core (unit is *number*)
-* **min1_min**: Minimum min1 observed since Glances startup (unit is *float*)
-* **min1_max**: Maximum min1 observed since Glances startup (unit is *float*)
-* **min1_mean**: Mean (average) min1 computed from the history (unit is *float*)
-
-Get a specific field::
-
-    # curl http://localhost:61208/api/4/load/min1
-    {"min1": 0.83251953125}
-
-GET mem
--------
-
-Get plugin stats::
-
-    # curl http://localhost:61208/api/4/mem
-    {"active": 4684271616,
-     "available": 7234739384,
-     "buffers": 312647680,
-     "cached": 6762098872,
-     "free": 1730240512,
-     "inactive": 6692741120,
-     "percent": 54.4,
-     "percent_max": 54.4,
-     "percent_mean": 54.4,
-     "percent_min": 54.4,
-     "shared": 1177747456,
-     "total": 15880060928,
-     "used": 8645321544}
-
-Fields descriptions:
-
-* **total**: Total physical memory available (unit is *bytes*)
-* **available**: The actual amount of available memory that can be given instantly to processes that request more memory in bytes; this is calculated by summing different memory values depending on the platform (e.g. free + buffers + cached on Linux) and it is supposed to be used to monitor actual memory usage in a cross platform fashion (unit is *bytes*)
-* **percent**: The percentage usage calculated as (total - available) / total * 100 (unit is *percent*)
-* **used**: Memory used, calculated differently depending on the platform and designed for informational purposes only (unit is *bytes*)
-* **free**: Memory not being used at all (zeroed) that is readily available; note that this doesn't reflect the actual memory available (use 'available' instead) (unit is *bytes*)
-* **active**: *(UNIX)*: memory currently in use or very recently used, and so it is in RAM (unit is *bytes*)
-* **inactive**: *(UNIX)*: memory that is marked as not used (unit is *bytes*)
-* **buffers**: *(Linux, BSD)*: cache for things like file system metadata (unit is *bytes*)
-* **cached**: *(Linux, BSD)*: cache for various things (including ZFS cache) (unit is *bytes*)
-* **wired**: *(BSD, macOS)*: memory that is marked to always stay in RAM. It is never moved to disk (unit is *bytes*)
-* **shared**: *(BSD)*: memory that may be simultaneously accessed by multiple processes (unit is *bytes*)
-* **percent_min**: Minimum percent observed since Glances startup (unit is *percent*)
-* **percent_max**: Maximum percent observed since Glances startup (unit is *percent*)
-* **percent_mean**: Mean (average) percent computed from the history (unit is *percent*)
-
-Get a specific field::
-
-    # curl http://localhost:61208/api/4/mem/total
-    {"total": 15880060928}
-
-GET memswap
------------
-
-Get plugin stats::
-
-    # curl http://localhost:61208/api/4/memswap
-    {"free": 2688270336,
-     "percent": 37.4,
-     "sin": 300142592,
-     "sout": 1597149184,
-     "time_since_update": 1,
-     "total": 4294963200,
-     "used": 1606692864}
-
-Fields descriptions:
-
-* **total**: Total swap memory (unit is *bytes*)
-* **used**: Used swap memory (unit is *bytes*)
-* **free**: Free swap memory (unit is *bytes*)
-* **percent**: Used swap memory in percentage (unit is *percent*)
-* **sin**: The number of bytes the system has swapped in from disk (cumulative) (unit is *bytes*)
-* **sout**: The number of bytes the system has swapped out from disk (cumulative) (unit is *bytes*)
-* **time_since_update**: Number of seconds since last update (unit is *seconds*)
-
-Get a specific field::
-
-    # curl http://localhost:61208/api/4/memswap/total
-    {"total": 4294963200}
-
-GET mpp
--------
-
-Get plugin stats::
-
-    # curl http://localhost:61208/api/4/mpp
-    []
-
-Fields descriptions:
-
-* **engine_id**: Engine identification (unit is *None*)
-* **name**: Engine name (unit is *None*)
-* **type**: Engine type (encoder/decoder/jpeg) (unit is *None*)
-* **load**: Engine load (unit is *percent*)
-* **utilization**: Engine utilization (unit is *percent*)
-* **sessions**: Number of active sessions (unit is *None*)
-
-GET network
------------
-
-Get plugin stats::
-
-    # curl http://localhost:61208/api/4/network
-    [{"alias": None,
-      "bytes_all": 0,
-      "bytes_all_gauge": 1379595189,
-      "bytes_all_rate_per_sec": 0,
-      "bytes_recv": 0,
-      "bytes_recv_gauge": 1325174313,
-      "bytes_recv_rate_per_sec": 0,
-      "bytes_sent": 0,
-      "bytes_sent_gauge": 54420876,
-      "bytes_sent_rate_per_sec": 0,
-      "interface_name": "wlp0s20f3",
-      "key": "interface_name",
-      "speed": 0,
-      "time_since_update": 0.3794257640838623}]
-
-Fields descriptions:
-
-* **interface_name**: Interface name (unit is *None*)
-* **alias**: Interface alias name (optional) (unit is *None*)
-* **bytes_recv**: Number of bytes received (unit is *byte*)
-* **bytes_recv_rate_per_sec**: Number of bytes received per second (unit is *byte* per second)
-* **bytes_recv_gauge**: Number of bytes received (cumulative) (unit is *byte*)
-* **bytes_sent**: Number of bytes sent (unit is *byte*)
-* **bytes_sent_rate_per_sec**: Number of bytes sent per second (unit is *byte* per second)
-* **bytes_sent_gauge**: Number of bytes sent (cumulative) (unit is *byte*)
-* **bytes_all**: Number of bytes received and sent (unit is *byte*)
-* **bytes_all_rate_per_sec**: Number of bytes received and sent per second (unit is *byte* per second)
-* **bytes_all_gauge**: Number of bytes received and sent (cumulative) (unit is *byte*)
-* **speed**: Maximum interface speed (in bit per second). Can return 0 on some operating-system (unit is *bitpersecond*)
-* **is_up**: Is the interface up ? (unit is *bool*)
-* **time_since_update**: Number of seconds since last update (unit is *seconds*)
-
-Get a specific field::
-
-    # curl http://localhost:61208/api/4/network/interface_name
-    {"interface_name": ["wlp0s20f3"]}
-
-Get a specific item when field matches the given value::
-
-    # curl http://localhost:61208/api/4/network/interface_name/value/wlp0s20f3
-    {"wlp0s20f3": [{"alias": None,
-                    "bytes_all": 0,
-                    "bytes_all_gauge": 1379595189,
-                    "bytes_all_rate_per_sec": 0,
-                    "bytes_recv": 0,
-                    "bytes_recv_gauge": 1325174313,
-                    "bytes_recv_rate_per_sec": 0,
-                    "bytes_sent": 0,
-                    "bytes_sent_gauge": 54420876,
-                    "bytes_sent_rate_per_sec": 0,
-                    "interface_name": "wlp0s20f3",
-                    "key": "interface_name",
-                    "speed": 0,
-                    "time_since_update": 0.3794257640838623}]}
-
-GET now
--------
-
-Get plugin stats::
-
-    # curl http://localhost:61208/api/4/now
-    {"custom": "2026-10-11 16:43:54 CEST", "iso": "2026-10-11T16:43:54+02:00"}
-
-Fields descriptions:
-
-* **custom**: Current date in custom format (unit is *None*)
-* **iso**: Current date in ISO 8601 format (unit is *None*)
-
-Get a specific field::
-
-    # curl http://localhost:61208/api/4/now/iso
-    {"iso": "2026-10-11T16:43:54+02:00"}
-
-GET npu
--------
-
-Get plugin stats::
-
-    # curl http://localhost:61208/api/4/npu
-    []
-
-Fields descriptions:
-
-* **npu_id**: NPU identification (unit is *None*)
-* **name**: NPU name (unit is *None*)
-* **load**: NPU load (unit is *percent*)
-* **freq**: NPU frequency (unit is *percent*)
-* **freq_current**: NPU current frequency (unit is *hertz*)
-* **freq_max**: NPU maximum frequency (unit is *hertz*)
-* **mem**: Memory consumption (unit is *percent*)
-* **memory_used**: Memory used (unit is *byte*)
-* **memory_total**: Memory total (unit is *byte*)
-* **temperature**: NPU temperature (unit is *celsius*)
-* **power**: NPU power consumption (unit is *watt*)
-
-GET percpu
-----------
-
-Get plugin stats::
-
-    # curl http://localhost:61208/api/4/percpu
-    [{"cpu_number": 0,
-      "dpc": None,
-      "guest": 0.0,
-      "guest_nice": 0.0,
-      "idle": 26.0,
-      "interrupt": None,
-      "iowait": 0.0,
-      "irq": 0.0,
-      "key": "cpu_number",
-      "nice": 0.0,
-      "softirq": 0.0,
-      "steal": 0.0,
-      "system": 9.0,
-      "total": 74.0,
-      "user": 0.0},
-     {"cpu_number": 1,
-      "dpc": None,
-      "guest": 0.0,
-      "guest_nice": 0.0,
-      "idle": 37.0,
-      "interrupt": None,
-      "iowait": 0.0,
-      "irq": 0.0,
-      "key": "cpu_number",
-      "nice": 0.0,
-      "softirq": 0.0,
-      "steal": 0.0,
-      "system": 0.0,
-      "total": 63.0,
-      "user": 0.0}]
-
-Fields descriptions:
-
-* **cpu_number**: CPU number (unit is *None*)
-* **total**: Sum of CPU percentages (except idle) for current CPU number (unit is *percent*)
-* **system**: Percent time spent in kernel space. System CPU time is the time spent running code in the Operating System kernel (unit is *percent*)
-* **user**: CPU percent time spent in user space. User CPU time is the time spent on the processor running your program's code (or code in libraries) (unit is *percent*)
-* **iowait**: *(Linux)*: percent time spent by the CPU waiting for I/O operations to complete (unit is *percent*)
-* **idle**: percent of CPU used by any program. Every program or task that runs on a computer system occupies a certain amount of processing time on the CPU. If the CPU has completed all tasks it is idle (unit is *percent*)
-* **irq**: *(Linux and BSD)*: percent time spent servicing/handling hardware/software interrupts. Time servicing interrupts (hardware + software) (unit is *percent*)
-* **nice**: *(Unix)*: percent time occupied by user level processes with a positive nice value. The time the CPU has spent running users' processes that have been *niced* (unit is *percent*)
-* **steal**: *(Linux)*: percentage of time a virtual CPU waits for a real CPU while the hypervisor is servicing another virtual processor (unit is *percent*)
-* **guest**: *(Linux)*: percent of time spent running a virtual CPU for guest operating systems under the control of the Linux kernel (unit is *percent*)
-* **guest_nice**: *(Linux)*: percent of time spent running a niced guest (virtual CPU) (unit is *percent*)
-* **softirq**: *(Linux)*: percent of time spent handling software interrupts (unit is *percent*)
-* **dpc**: *(Windows)*: percent of time spent handling deferred procedure calls (unit is *percent*)
-* **interrupt**: *(Windows)*: percent of time spent handling software interrupts (unit is *percent*)
-
-Get a specific field::
-
-    # curl http://localhost:61208/api/4/percpu/cpu_number
-    {"cpu_number": [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15]}
-
-GET ports
----------
-
-Get plugin stats::
-
-    # curl http://localhost:61208/api/4/ports
-    [{"description": "DefaultGateway",
-      "host": "192.168.1.254",
-      "indice": "port_0",
-      "port": 0,
-      "refresh": 30,
-      "rtt_warning": None,
-      "status": 0.004263,
-      "timeout": 3}]
-
-Fields descriptions:
-
-* **host**: Measurement is be done on this host (or IP address) (unit is *None*)
-* **port**: Measurement is be done on this port (0 for ICMP) (unit is *None*)
-* **url**: Measurement is be done on this URL (credentials are redacted) (unit is *None*)
-* **description**: Human readable description for the host/port (unit is *None*)
-* **refresh**: Refresh time (in seconds) for this host/port (unit is *None*)
-* **timeout**: Timeout (in seconds) for the measurement (unit is *None*)
-* **status**: Measurement result (in seconds) (unit is *second*)
-* **rtt_warning**: Warning threshold (in seconds) for the measurement (unit is *second*)
-* **indice**: Unique indice for the host/port (unit is *None*)
-
-Get a specific field::
-
-    # curl http://localhost:61208/api/4/ports/host
-    {"host": ["192.168.1.254"]}
-
-Get a specific item when field matches the given value::
-
-    # curl http://localhost:61208/api/4/ports/host/value/192.168.1.254
-    {"192.168.1.254": [{"description": "DefaultGateway",
-                        "host": "192.168.1.254",
-                        "indice": "port_0",
-                        "port": 0,
-                        "refresh": 30,
-                        "rtt_warning": None,
-                        "status": 0.004263,
-                        "timeout": 3}]}
-
-GET processcount
-----------------
-
-Get plugin stats::
-
-    # curl http://localhost:61208/api/4/processcount
-    {"pid_max": 4194304,
-     "running": 1,
-     "sleeping": 457,
-     "thread": 2084,
-     "total": 641}
-
-Fields descriptions:
-
-* **total**: Total number of processes (unit is *number*)
-* **running**: Total number of running processes (unit is *number*)
-* **sleeping**: Total number of sleeping processes (unit is *number*)
-* **thread**: Total number of threads (unit is *number*)
-* **pid_max**: Maximum number of processes (unit is *number*)
-
-Get a specific field::
-
-    # curl http://localhost:61208/api/4/processcount/total
-    {"total": 641}
-
-GET processlist
----------------
-
-Get plugin stats::
-
-    # curl http://localhost:61208/api/4/processlist
-    [{"cmdline": ["/snap/firefox/8995/usr/lib/firefox/firefox",
-                  "-contentproc",
-                  "-isForBrowser",
-                  "-prefsHandle",
-                  "0:55808",
-                  "-prefMapHandle",
-                  "1:301958",
-                  "-jsInitHandle",
-                  "2:162336",
-                  "-parentBuildID",
-                  "20260925125819",
-                  "-sandboxReporter",
-                  "3",
-                  "-chrootClient",
-                  "4",
-                  "-ipcHandle",
-                  "5",
-                  "-initialChannelId",
-                  "{32075de3-d51e-4965-ae87-9cad33d26367}",
-                  "-parentPid",
-                  "10380",
-                  "-crashHelperPid",
-                  "10509",
-                  "-crashHelper",
-                  "6",
-                  "-crashReporter",
-                  "7",
-                  "-greomni",
-                  "/snap/firefox/8995/usr/lib/firefox/omni.ja",
-                  "-appomni",
-                  "/snap/firefox/8995/usr/lib/firefox/browser/omni.ja",
-                  "-appDir",
-                  "/snap/firefox/8995/usr/lib/firefox/browser",
-                  "12",
-                  "tab"],
-      "cpu_percent": 0.0,
-      "cpu_times": {"children_system": 0.0,
-                    "children_user": 0.0,
-                    "iowait": 0.0,
-                    "system": 27.38,
-                    "user": 375.01},
-      "gids": {"effective": 1000, "real": 1000, "saved": 1000},
-      "io_counters": [561152, 0, 0, 0, 0],
-      "key": "pid",
-      "memory_info": {"data": 1371136000,
-                      "dirty": 0,
-                      "lib": 0,
-                      "rss": 1048629248,
-                      "shared": 149655552,
-                      "text": 475136,
-                      "vms": 4227690496},
-      "memory_percent": 6.603433404660549,
-      "name": "Isolated Web Co",
-      "nice": 0,
-      "num_threads": 30,
-      "pid": 13177,
-      "status": "S",
-      "time_since_update": 1,
-      "username": "nicolargo"},
-     {"cmdline": ["/snap/firefox/8995/usr/lib/firefox/firefox",
-                  "-contentproc",
-                  "-isForBrowser",
-                  "-prefsHandle",
-                  "0:55808",
-                  "-prefMapHandle",
-                  "1:301958",
-                  "-jsInitHandle",
-                  "2:162336",
-                  "-parentBuildID",
-                  "20260925125819",
-                  "-sandboxReporter",
-                  "3",
-                  "-chrootClient",
-                  "4",
-                  "-ipcHandle",
-                  "5",
-                  "-initialChannelId",
-                  "{4d4f021e-3fc9-4276-9a37-7cae92469943}",
-                  "-parentPid",
-                  "10380",
-                  "-crashHelperPid",
-                  "10509",
-                  "-crashHelper",
-                  "6",
-                  "-crashReporter",
-                  "7",
-                  "-greomni",
-                  "/snap/firefox/8995/usr/lib/firefox/omni.ja",
-                  "-appomni",
-                  "/snap/firefox/8995/usr/lib/firefox/browser/omni.ja",
-                  "-appDir",
-                  "/snap/firefox/8995/usr/lib/firefox/browser",
-                  "11",
-                  "tab"],
-      "cpu_percent": 0.0,
-      "cpu_times": {"children_system": 0.0,
-                    "children_user": 0.0,
-                    "iowait": 0.0,
-                    "system": 39.5,
-                    "user": 603.03},
-      "gids": {"effective": 1000, "real": 1000, "saved": 1000},
-      "io_counters": [23173120, 0, 0, 0, 0],
-      "key": "pid",
-      "memory_info": {"data": 1112186880,
-                      "dirty": 0,
-                      "lib": 0,
-                      "rss": 689807360,
-                      "shared": 127852544,
-                      "text": 475136,
-                      "vms": 3871838208},
-      "memory_percent": 4.343858396561437,
-      "name": "Isolated Web Co",
-      "nice": 0,
-      "num_threads": 41,
-      "pid": 13119,
-      "status": "S",
-      "time_since_update": 1,
-      "username": "nicolargo"}]
-
-Fields descriptions:
-
-* **pid**: Process identifier (ID) (unit is *number*)
-* **name**: Process name (unit is *string*)
-* **cmdline**: Command line with arguments (unit is *list*)
-* **username**: Process owner (unit is *string*)
-* **num_threads**: Number of threads (unit is *number*)
-* **cpu_percent**: Process CPU consumption (returned value can be > 100.0 in case of a process running multiple threads on different CPU cores) (unit is *percent*)
-* **memory_percent**: Process memory consumption (unit is *percent*)
-* **memory_info**: Process memory information (dict with rss, vms, shared, text, lib, data, dirty keys) (unit is *byte*)
-* **status**: Process status (unit is *string*)
-* **nice**: Process nice value (unit is *number*)
-* **cpu_times**: Process CPU times (dict with user, system, iowait keys) (unit is *second*)
-* **gids**: Process group IDs (dict with real, effective, saved keys) (unit is *number*)
-* **io_counters**: Process IO counters (list with read_count, write_count, read_bytes, write_bytes, io_tag keys) (unit is *byte*)
-* **cpu_num**: CPU core number where the process is currently executing (0-based indexing) (unit is *number*)
-
-GET programlist
----------------
-
-Get plugin stats::
-
-    # curl http://localhost:61208/api/4/programlist
-    [{"childrens": [13177, 13119, 12141, 12413],
-      "cmdline": ["Isolated Web Co"],
-      "cpu_percent": 0,
-      "cpu_times": {"children_system": 0.0,
-                    "children_user": 0.0,
-                    "iowait": 0.0,
-                    "system": 88.13,
-                    "user": 1182.86},
-      "io_counters": [90230784, 0, 0, 0, 0],
-      "memory_info": {"data": 3661275136,
-                      "dirty": 0,
-                      "lib": 0,
-                      "rss": 2604699648,
-                      "shared": 546000896,
-                      "text": 1900544,
-                      "vms": 14860369920},
-      "memory_percent": 16.402327798423926,
-      "name": "Isolated Web Co",
-      "nice": 0,
-      "nprocs": 4,
-      "num_threads": 131,
-      "pid": "_",
-      "status": "S",
-      "time_since_update": 1,
-      "username": "nicolargo"},
-     {"childrens": [48157,
-                    48904,
-                    47999,
-                    47873,
-                    49020,
-                    48176,
-                    48134,
-                    48175,
-                    48959,
-                    48714,
-                    48074,
-                    47906,
-                    47876,
-                    47875],
-      "cmdline": ["code"],
-      "cpu_percent": 0,
-      "cpu_times": {"children_system": 37.47,
-                    "children_user": 61.550000000000004,
-                    "iowait": 0.0,
-                    "system": 124.98000000000002,
-                    "user": 367.18},
-      "io_counters": [741472256, 1069817856, 0, 0, 0],
-      "memory_info": {"data": 9895763968,
-                      "dirty": 0,
-                      "lib": 0,
-                      "rss": 2716934144,
-                      "shared": 1317224448,
-                      "text": 2282520576,
-                      "vms": 15782235684864},
-      "memory_percent": 17.109091434337344,
-      "name": "code",
-      "nice": 0,
-      "nprocs": 14,
-      "num_threads": 254,
-      "pid": "_",
-      "status": "S",
-      "time_since_update": 1,
-      "username": "nicolargo"}]
-
-Fields descriptions:
-
-* **pid**: Process identifier (ID) (unit is *number*)
-* **name**: Process name (unit is *string*)
-* **cmdline**: Command line with arguments (unit is *list*)
-* **username**: Process owner (unit is *string*)
-* **num_threads**: Number of threads (unit is *number*)
-* **cpu_percent**: Process CPU consumption (returned value can be > 100.0 in case of a process running multiple threads on different CPU cores) (unit is *percent*)
-* **memory_percent**: Process memory consumption (unit is *percent*)
-* **memory_info**: Process memory information (dict with rss, vms, shared, text, lib, data, dirty keys) (unit is *byte*)
-* **status**: Process status (unit is *string*)
-* **nice**: Process nice value (unit is *number*)
-* **cpu_times**: Process CPU times (dict with user, system, iowait keys) (unit is *second*)
-* **gids**: Process group IDs (dict with real, effective, saved keys) (unit is *number*)
-* **io_counters**: Process IO counters (list with read_count, write_count, read_bytes, write_bytes, io_tag keys) (unit is *byte*)
-* **cpu_num**: CPU core number where the process is currently executing (0-based indexing) (unit is *number*)
-
-GET psutilversion
------------------
-
-Get plugin stats::
-
-    # curl http://localhost:61208/api/4/psutilversion
-    "7.2.2"
-
-GET quicklook
--------------
-
-Get plugin stats::
-
-    # curl http://localhost:61208/api/4/quicklook
-    {"cpu": 6.0,
-     "cpu_hz": 4475000000.0,
-     "cpu_hz_current": 762672812.5000001,
-     "cpu_log_core": 16,
-     "cpu_name": "13th Gen Intel(R) Core(TM) i7-13620H",
-     "cpu_phys_core": 10,
-     "gpu_mem": 0,
-     "gpu_proc": 0,
-     "load": 5.9,
-     "mem": 54.4,
-     "percpu": [{"cpu_number": 0,
-                 "dpc": None,
-                 "guest": 0.0,
-                 "guest_nice": 0.0,
-                 "idle": 26.0,
-                 "interrupt": None,
-                 "iowait": 0.0,
-                 "irq": 0.0,
-                 "key": "cpu_number",
-                 "nice": 0.0,
-                 "softirq": 0.0,
-                 "steal": 0.0,
-                 "system": 9.0,
-                 "total": 74.0,
-                 "user": 0.0},
-                {"cpu_number": 1,
-                 "dpc": None,
-                 "guest": 0.0,
-                 "guest_nice": 0.0,
-                 "idle": 37.0,
-                 "interrupt": None,
-                 "iowait": 0.0,
-                 "irq": 0.0,
-                 "key": "cpu_number",
-                 "nice": 0.0,
-                 "softirq": 0.0,
-                 "steal": 0.0,
-                 "system": 0.0,
-                 "total": 63.0,
-                 "user": 0.0},
-                {"cpu_number": 2,
-                 "dpc": None,
-                 "guest": 0.0,
-                 "guest_nice": 0.0,
-                 "idle": 37.0,
-                 "interrupt": None,
-                 "iowait": 0.0,
-                 "irq": 0.0,
-                 "key": "cpu_number",
-                 "nice": 0.0,
-                 "softirq": 0.0,
-                 "steal": 0.0,
-                 "system": 0.0,
-                 "total": 63.0,
-                 "user": 0.0},
-                {"cpu_number": 3,
-                 "dpc": None,
-                 "guest": 0.0,
-                 "guest_nice": 0.0,
-                 "idle": 37.0,
-                 "interrupt": None,
-                 "iowait": 0.0,
-                 "irq": 0.0,
-                 "key": "cpu_number",
-                 "nice": 0.0,
-                 "softirq": 0.0,
-                 "steal": 0.0,
-                 "system": 0.0,
-                 "total": 63.0,
-                 "user": 0.0},
-                {"cpu_number": 4,
-                 "dpc": None,
-                 "guest": 0.0,
-                 "guest_nice": 0.0,
-                 "idle": 33.0,
-                 "interrupt": None,
-                 "iowait": 2.0,
-                 "irq": 0.0,
-                 "key": "cpu_number",
-                 "nice": 0.0,
-                 "softirq": 0.0,
-                 "steal": 0.0,
-                 "system": 1.0,
-                 "total": 67.0,
-                 "user": 2.0},
-                {"cpu_number": 5,
-                 "dpc": None,
-                 "guest": 0.0,
-                 "guest_nice": 0.0,
-                 "idle": 37.0,
-                 "interrupt": None,
-                 "iowait": 0.0,
-                 "irq": 0.0,
-                 "key": "cpu_number",
-                 "nice": 0.0,
-                 "softirq": 0.0,
-                 "steal": 0.0,
-                 "system": 0.0,
-                 "total": 63.0,
-                 "user": 0.0},
-                {"cpu_number": 6,
-                 "dpc": None,
-                 "guest": 0.0,
-                 "guest_nice": 0.0,
-                 "idle": 36.0,
-                 "interrupt": None,
-                 "iowait": 0.0,
-                 "irq": 0.0,
-                 "key": "cpu_number",
-                 "nice": 0.0,
-                 "softirq": 0.0,
-                 "steal": 0.0,
-                 "system": 0.0,
-                 "total": 64.0,
-                 "user": 1.0},
-                {"cpu_number": 7,
-                 "dpc": None,
-                 "guest": 0.0,
-                 "guest_nice": 0.0,
-                 "idle": 16.0,
-                 "interrupt": None,
-                 "iowait": 0.0,
-                 "irq": 0.0,
-                 "key": "cpu_number",
-                 "nice": 0.0,
-                 "softirq": 0.0,
-                 "steal": 0.0,
-                 "system": 13.0,
-                 "total": 84.0,
-                 "user": 6.0},
-                {"cpu_number": 8,
-                 "dpc": None,
-                 "guest": 0.0,
-                 "guest_nice": 0.0,
-                 "idle": 37.0,
-                 "interrupt": None,
-                 "iowait": 0.0,
-                 "irq": 0.0,
-                 "key": "cpu_number",
-                 "nice": 0.0,
-                 "softirq": 0.0,
-                 "steal": 0.0,
-                 "system": 0.0,
-                 "total": 63.0,
-                 "user": 0.0},
-                {"cpu_number": 9,
-                 "dpc": None,
-                 "guest": 0.0,
-                 "guest_nice": 0.0,
-                 "idle": 37.0,
-                 "interrupt": None,
-                 "iowait": 0.0,
-                 "irq": 0.0,
-                 "key": "cpu_number",
-                 "nice": 0.0,
-                 "softirq": 0.0,
-                 "steal": 0.0,
-                 "system": 0.0,
-                 "total": 63.0,
-                 "user": 0.0},
-                {"cpu_number": 10,
-                 "dpc": None,
-                 "guest": 0.0,
-                 "guest_nice": 0.0,
-                 "idle": 37.0,
-                 "interrupt": None,
-                 "iowait": 0.0,
-                 "irq": 0.0,
-                 "key": "cpu_number",
-                 "nice": 0.0,
-                 "softirq": 0.0,
-                 "steal": 0.0,
-                 "system": 0.0,
-                 "total": 63.0,
-                 "user": 0.0},
-                {"cpu_number": 11,
-                 "dpc": None,
-                 "guest": 0.0,
-                 "guest_nice": 0.0,
-                 "idle": 37.0,
-                 "interrupt": None,
-                 "iowait": 0.0,
-                 "irq": 0.0,
-                 "key": "cpu_number",
-                 "nice": 0.0,
-                 "softirq": 0.0,
-                 "steal": 0.0,
-                 "system": 0.0,
-                 "total": 63.0,
-                 "user": 0.0},
-                {"cpu_number": 12,
-                 "dpc": None,
-                 "guest": 0.0,
-                 "guest_nice": 0.0,
-                 "idle": 37.0,
-                 "interrupt": None,
-                 "iowait": 0.0,
-                 "irq": 0.0,
-                 "key": "cpu_number",
-                 "nice": 0.0,
-                 "softirq": 0.0,
-                 "steal": 0.0,
-                 "system": 0.0,
-                 "total": 63.0,
-                 "user": 0.0},
-                {"cpu_number": 13,
-                 "dpc": None,
-                 "guest": 0.0,
-                 "guest_nice": 0.0,
-                 "idle": 36.0,
-                 "interrupt": None,
-                 "iowait": 0.0,
-                 "irq": 0.0,
-                 "key": "cpu_number",
-                 "nice": 0.0,
-                 "softirq": 0.0,
-                 "steal": 0.0,
-                 "system": 0.0,
-                 "total": 64.0,
-                 "user": 1.0},
-                {"cpu_number": 14,
-                 "dpc": None,
-                 "guest": 0.0,
-                 "guest_nice": 0.0,
-                 "idle": 37.0,
-                 "interrupt": None,
-                 "iowait": 0.0,
-                 "irq": 0.0,
-                 "key": "cpu_number",
-                 "nice": 0.0,
-                 "softirq": 0.0,
-                 "steal": 0.0,
-                 "system": 0.0,
-                 "total": 63.0,
-                 "user": 0.0},
-                {"cpu_number": 15,
-                 "dpc": None,
-                 "guest": 0.0,
-                 "guest_nice": 0.0,
-                 "idle": 36.0,
-                 "interrupt": None,
-                 "iowait": 0.0,
-                 "irq": 0.0,
-                 "key": "cpu_number",
-                 "nice": 0.0,
-                 "softirq": 0.0,
-                 "steal": 0.0,
-                 "system": 1.0,
-                 "total": 64.0,
-                 "user": 0.0}],
-     "swap": 37.4}
-
-Fields descriptions:
-
-* **cpu**: CPU percent usage (unit is *percent*)
-* **mem**: MEM percent usage (unit is *percent*)
-* **swap**: SWAP percent usage (unit is *percent*)
-* **load**: LOAD percent usage (unit is *percent*)
-* **cpu_log_core**: Number of logical CPU core (unit is *number*)
-* **cpu_phys_core**: Number of physical CPU core (unit is *number*)
-* **cpu_name**: CPU name (unit is *None*)
-* **cpu_hz_current**: CPU current frequency (unit is *hertz*)
-* **cpu_hz**: CPU max frequency (unit is *hertz*)
-* **gpu_mem**: Average GPU Memory consumption (unit is *percent*)
-* **gpu_proc**: Average GPU Processor consumption (unit is *percent*)
-
-Get a specific field::
-
-    # curl http://localhost:61208/api/4/quicklook/cpu_name
-    {"cpu_name": "13th Gen Intel(R) Core(TM) i7-13620H"}
-
-GET raid
---------
-
-Get plugin stats::
-
-    # curl http://localhost:61208/api/4/raid
-    {}
-
-GET sensors
------------
-
-Get plugin stats::
-
-    # curl http://localhost:61208/api/4/sensors
-    [{"critical": None,
-      "key": "label",
-      "label": "Ambient",
-      "type": "temperature_core",
-      "unit": "C",
-      "value": 40,
-      "warning": 0},
-     {"critical": None,
-      "key": "label",
-      "label": "Ambient 3",
-      "type": "temperature_core",
-      "unit": "C",
-      "value": 31,
-      "warning": 0}]
-
-Fields descriptions:
-
-* **label**: Sensor label (unit is *None*)
-* **unit**: Sensor unit (unit is *None*)
-* **value**: Sensor value (unit is *number*)
-* **warning**: System warning threshold (regardless of the user configuration in the glances.conf file) (unit is *number*)
-* **critical**: System critical threshold (regardless of the user configuration in the glances.conf file) (unit is *number*)
-* **type**: Sensor type (one of battery, temperature_core, fan_speed) (unit is *None*)
-
-Get a specific field::
-
-    # curl http://localhost:61208/api/4/sensors/label
-    {"label": ["Ambient",
-               "Ambient 3",
-               "Ambient 5",
-               "Ambient 6",
-               "CPU",
-               "Composite",
-               "Core 0",
-               "Core 4",
-               "Core 8",
-               "Core 12",
-               "Core 16",
-               "Core 20",
-               "Core 28",
-               "Core 29",
-               "Core 30",
-               "Core 31",
-               "HDD",
-               "Package id 0",
-               "SODIMM",
-               "Sensor 1",
-               "Sensor 2",
-               "dell_smm 0",
-               "dell_smm 1",
-               "dell_smm 2",
-               "dell_smm 3",
-               "dell_smm 4",
-               "dell_smm 5",
-               "dell_smm 6",
-               "dell_smm 7",
-               "dell_smm 8",
-               "dell_smm 9",
-               "i915 0",
-               "iwlwifi_1_14 0",
-               "temp",
-               "CPU Fan",
-               "Video Fan",
-               "dell_smm 0",
-               "dell_smm 1",
-               "i915 0",
-               "BAT BAT0"]}
-
-Get a specific item when field matches the given value::
-
-    # curl http://localhost:61208/api/4/sensors/label/value/Ambient
-    {"Ambient": [{"critical": None,
-                  "key": "label",
-                  "label": "Ambient",
-                  "type": "temperature_core",
-                  "unit": "C",
-                  "value": 40,
-                  "warning": 0}]}
-
-GET smart
----------
-
-Get plugin stats::
-
-    # curl http://localhost:61208/api/4/smart
-    []
-
-GET system
-----------
-
-Get plugin stats::
-
-    # curl http://localhost:61208/api/4/system
-    {"hostname": "nicolargo-xps15",
-     "hr_name": "Ubuntu 26.04 64bit / Linux 7.0.0-38-generic",
-     "linux_distro": "Ubuntu 26.04",
-     "os_name": "Linux",
-     "os_version": "7.0.0-38-generic",
-     "platform": "64bit"}
-
-Fields descriptions:
-
-* **os_name**: Operating system name (unit is *None*)
-* **hostname**: Hostname (unit is *None*)
-* **platform**: Platform (32 or 64 bits) (unit is *None*)
-* **linux_distro**: Linux distribution (unit is *None*)
-* **os_version**: Operating system version (unit is *None*)
-* **hr_name**: Human readable operating system name (unit is *None*)
-
-Get a specific field::
-
-    # curl http://localhost:61208/api/4/system/os_name
-    {"os_name": "Linux"}
-
-GET uptime
-----------
-
-Get plugin stats::
-
-    # curl http://localhost:61208/api/4/uptime
-    "1 day, 7:49:45"
-
-GET version
------------
-
-Get plugin stats::
-
-    # curl http://localhost:61208/api/4/version
-    "4.5.8"
-
-GET vms
--------
-
-Get plugin stats::
-
-    # curl http://localhost:61208/api/4/vms
-    []
-
-Fields descriptions:
-
-* **name**: Vm name (unit is *None*)
-* **id**: Vm ID (unit is *None*)
-* **release**: Vm release (unit is *None*)
-* **status**: Vm status (unit is *None*)
-* **cpu_count**: Vm CPU count (unit is *None*)
-* **cpu_time**: Vm CPU time (unit is *percent*)
-* **cpu_time_rate_per_sec**: Vm CPU time per second (unit is *percent* per second)
-* **cpu_time_gauge**: Vm CPU time (cumulative) (unit is *percent*)
-* **memory_usage**: Vm memory usage (unit is *byte*)
-* **memory_total**: Vm memory total (unit is *byte*)
-* **load_1min**: Vm Load last 1 min (None if not supported by the engine) (unit is *None*)
-* **load_5min**: Vm Load last 5 mins (None if not supported by the engine) (unit is *None*)
-* **load_15min**: Vm Load last 15 mins (None if not supported by the engine) (unit is *None*)
-* **ipv4**: Vm IP v4 address (unit is *None*)
-* **engine**: VM engine name (unit is *None*)
-* **engine_version**: VM engine version (unit is *None*)
-* **time_since_update**: Number of seconds since last update (unit is *seconds*)
-
-GET wifi
---------
-
-Get plugin stats::
-
-    # curl http://localhost:61208/api/4/wifi
-    [{"key": "ssid",
-      "quality_level": -70.0,
-      "quality_link": 40.0,
-      "ssid": "wlp0s20f3"}]
-
-Get a specific field::
-
-    # curl http://localhost:61208/api/4/wifi/ssid
-    {"ssid": ["wlp0s20f3"]}
-
-Get a specific item when field matches the given value::
-
-    # curl http://localhost:61208/api/4/wifi/ssid/value/wlp0s20f3
-    {"wlp0s20f3": [{"key": "ssid",
-                    "quality_level": -70.0,
-                    "quality_link": 40.0,
-                    "ssid": "wlp0s20f3"}]}
+.. code-block:: bash
+
+    # curl http://localhost:61208/api/5/pluginslist
+    [
+        "amps",
+        "containers",
+        "core",
+        "cpu",
+        "diskio",
+        "folders",
+        "fs",
+        "gpu",
+        "ip",
+        "load",
+        "mem",
+        "memswap",
+        "network",
+        "now",
+        "percpu",
+        "ports",
+        "processcount",
+        "processlist",
+        "programlist",
+        "psutilversion",
+        "quicklook",
+        "sensors",
+        "system",
+        "uptime",
+        "version",
+        "wifi"
+    ]
 
 GET all stats
 -------------
 
-Get all Glances stats::
+Every plugin's payload in one call, a large dictionary:
 
-    # curl http://localhost:61208/api/4/all
-    Return a very big dictionary with all stats
+.. code-block:: bash
 
-Note: Update is done automatically every time /all or /<plugin> is called.
+    # curl http://localhost:61208/api/5/all
 
-GET stats of a specific process
--------------------------------
+GET one field, one item, the first items
+----------------------------------------
 
-Get stats for process with PID == 777::
+``/api/5/<plugin>/<field>`` serves ``{field: value}``, a list of values for a plugin
+with items. An item is named by its primary key (``_key`` in the payload):
 
-    # curl http://localhost:61208/api/4/processes/777
-    Return stats for process (dict)
+.. code-block:: bash
 
-Enable extended stats for process with PID == 777 (only one process at a time can be enabled)::
+    # curl http://localhost:61208/api/5/amps/name
+    {
+        "name": [
+            "Dropbox",
+            "Python",
+            "Conntrack",
+            "Nginx",
+            "Systemd",
+            "SystemV"
+        ]
+    }
 
-    # curl -X POST http://localhost:61208/api/4/processes/extended/777
-    # curl http://localhost:61208/api/4/all
-    # curl http://localhost:61208/api/4/processes/777
-    Return stats for process (dict)
+.. code-block:: bash
 
-Note: Update *is not* done automatically when you call /processes/<pid>.
+    # curl http://localhost:61208/api/5/amps/result/Dropbox
+    {
+        "result": null
+    }
 
-GET top n items of a specific plugin
-------------------------------------
+.. code-block:: bash
 
-Get top 2 processes of the processlist plugin::
+    # curl http://localhost:61208/api/5/amps/name/value/Dropbox
+    {
+        "Dropbox": [
+            {
+                "count": 0,
+                "countmax": null,
+                "countmin": 1.0,
+                "name": "Dropbox",
+                "refresh": 3.0,
+                "regex": true,
+                "result": null,
+                "result_float": null,
+                "timer": 1.591451644897461
+            }
+        ]
+    }
 
-    # curl http://localhost:61208/api/4/processlist/top/2
+.. code-block:: bash
+
+    # curl http://localhost:61208/api/5/amps/top/1
+    [
+        {
+            "count": 0,
+            "countmax": null,
+            "countmin": 1.0,
+            "name": "Dropbox",
+            "refresh": 3.0,
+            "regex": true,
+            "result": null,
+            "result_float": null,
+            "timer": 1.591451644897461
+        }
+    ]
+
+GET alerts
+----------
+
+The alert events, most recent last, then the same history grouped into incidents:
+
+.. code-block:: bash
+
+    # curl http://localhost:61208/api/5/alert
     []
 
-Note: Only work for plugin with a list of items
+.. code-block:: bash
 
-GET item description
---------------------
-Get item description (human readable) for a specific plugin/item::
+    # curl http://localhost:61208/api/5/alert/incidents
+    {
+        "incidents": [],
+        "is_initializing": true
+    }
 
-    # curl http://localhost:61208/api/4/diskio/read_bytes/description
-    "Number of bytes read."
-
-Note: the description is defined in the fields_description variable of the plugin.
-
-GET item unit
--------------
-Get item unit for a specific plugin/item::
-
-    # curl http://localhost:61208/api/4/diskio/read_bytes/unit
-    "byte"
-
-Note: the description is defined in the fields_description variable of the plugin.
-
-GET stats history
------------------
-
-History of a plugin::
-
-    # curl http://localhost:61208/api/4/cpu/history
-    {"system": [["2026-10-11T14:43:55.662119+00:00", 3.1],
-                ["2026-10-11T14:43:56.720961+00:00", 0.9],
-                ["2026-10-11T14:43:57.729047+00:00", 0.9]],
-     "user": [["2026-10-11T14:43:55.662118+00:00", 3.1],
-              ["2026-10-11T14:43:56.720959+00:00", 2.3],
-              ["2026-10-11T14:43:57.729043+00:00", 2.3]]}
-
-Limit history to last 2 values::
-
-    # curl http://localhost:61208/api/4/cpu/history/2
-    {"system": [["2026-10-11T14:43:56.720961+00:00", 0.9],
-                ["2026-10-11T14:43:57.729047+00:00", 0.9]],
-     "user": [["2026-10-11T14:43:56.720959+00:00", 2.3],
-              ["2026-10-11T14:43:57.729043+00:00", 2.3]]}
-
-History for a specific field::
-
-    # curl http://localhost:61208/api/4/cpu/system/history
-    {"system": [["2026-10-11T14:43:54.462476+00:00", 3.1],
-                ["2026-10-11T14:43:55.662119+00:00", 3.1],
-                ["2026-10-11T14:43:56.720961+00:00", 0.9],
-                ["2026-10-11T14:43:57.729047+00:00", 0.9]]}
-
-Limit history for a specific field to last 2 values::
-
-    # curl http://localhost:61208/api/4/cpu/system/history
-    {"system": [["2026-10-11T14:43:56.720961+00:00", 0.9],
-                ["2026-10-11T14:43:57.729047+00:00", 0.9]]}
-
-GET limits (used for thresholds)
+Pin a process for extended stats
 --------------------------------
 
-All limits/thresholds::
+Collect extended stats (affinity, I/O nice, open files, connections) for one process,
+then stop. They appear in the ``extended`` metadata of ``/api/5/processlist``:
 
-    # curl http://localhost:61208/api/4/all/limits
-    {"alert": {"alert_disable": ["False"], "history_size": 1200.0},
-     "amps": {"amps_disable": ["False"], "history_size": 1200.0},
-     "containers": {"containers_all": ["False"],
-                    "containers_disable": ["False"],
-                    "containers_disable_stats": ["command"],
-                    "containers_max_name_size": 20.0,
-                    "history_size": 1200.0},
-     "core": {"history_size": 1200.0},
-     "cpu": {"cpu_ctx_switches_careful": 640000.0,
-             "cpu_ctx_switches_critical": 800000.0,
-             "cpu_ctx_switches_warning": 720000.0,
-             "cpu_disable": ["False"],
-             "cpu_iowait_careful": 50.0,
-             "cpu_iowait_critical": 90.0,
-             "cpu_iowait_warning": 70.0,
-             "cpu_steal_careful": 50.0,
-             "cpu_steal_critical": 90.0,
-             "cpu_steal_warning": 70.0,
-             "cpu_system_careful": 50.0,
-             "cpu_system_critical": 90.0,
-             "cpu_system_log": ["False"],
-             "cpu_system_warning": 70.0,
-             "cpu_total_careful": 65.0,
-             "cpu_total_critical": 85.0,
-             "cpu_total_log": ["True"],
-             "cpu_total_warning": 75.0,
-             "cpu_user_careful": 50.0,
-             "cpu_user_critical": 90.0,
-             "cpu_user_log": ["False"],
-             "cpu_user_warning": 70.0,
-             "history_size": 1200.0},
-     "diskio": {"diskio_disable": ["False"],
-                "diskio_hide": ["loop.*", "/dev/loop.*"],
-                "diskio_hide_zero": ["False"],
-                "diskio_rx_latency_careful": 10.0,
-                "diskio_rx_latency_critical": 50.0,
-                "diskio_rx_latency_warning": 20.0,
-                "diskio_tx_latency_careful": 10.0,
-                "diskio_tx_latency_critical": 50.0,
-                "diskio_tx_latency_warning": 20.0,
-                "history_size": 1200.0},
-     "folders": {"folders_disable": ["False"],
-                 "folders_refresh": 60.0,
-                 "history_size": 1200.0},
-     "fs": {"fs_careful": 50.0,
-            "fs_critical": 90.0,
-            "fs_disable": ["False"],
-            "fs_hide": ["/boot.*", ".*/snap.*"],
-            "fs_refresh": 60.0,
-            "fs_warning": 70.0,
-            "history_size": 1200.0},
-     "gpu": {"gpu_disable": ["False"],
-             "gpu_mem_careful": 50.0,
-             "gpu_mem_critical": 90.0,
-             "gpu_mem_warning": 70.0,
-             "gpu_proc_careful": 50.0,
-             "gpu_proc_critical": 90.0,
-             "gpu_proc_warning": 70.0,
-             "gpu_temperature_careful": 60.0,
-             "gpu_temperature_critical": 80.0,
-             "gpu_temperature_warning": 70.0,
-             "history_size": 1200.0},
-     "help": {"history_size": 1200.0},
-     "ip": {"history_size": 1200.0,
-            "ip_disable": ["False"],
-            "ip_public_api": ["https://ipv4.ipleak.net/json/"],
-            "ip_public_disabled": ["True"],
-            "ip_public_field": ["ip"],
-            "ip_public_refresh_interval": 300.0,
-            "ip_public_template": ["{continent_name}/{country_name}/{city_name}"],
-            "ip_refresh": 60.0},
-     "load": {"history_size": 1200.0,
-              "load_careful": 0.7,
-              "load_critical": 5.0,
-              "load_disable": ["False"],
-              "load_warning": 1.0},
-     "mem": {"history_size": 1200.0,
-             "mem_careful": 50.0,
-             "mem_critical": 90.0,
-             "mem_disable": ["False"],
-             "mem_warning": 70.0},
-     "memswap": {"history_size": 1200.0,
-                 "memswap_careful": 50.0,
-                 "memswap_critical": 90.0,
-                 "memswap_disable": ["False"],
-                 "memswap_warning": 70.0},
-     "network": {"history_size": 1200.0,
-                 "network_disable": ["False"],
-                 "network_hide": ["docker.*", "lo"],
-                 "network_hide_no_ip": ["True"],
-                 "network_hide_no_up": ["True"],
-                 "network_hide_zero": ["False"],
-                 "network_rx_careful": 70.0,
-                 "network_rx_critical": 90.0,
-                 "network_rx_warning": 80.0,
-                 "network_tx_careful": 70.0,
-                 "network_tx_critical": 90.0,
-                 "network_tx_warning": 80.0},
-     "now": {"history_size": 1200.0},
-     "percpu": {"history_size": 1200.0,
-                "percpu_disable": ["False"],
-                "percpu_iowait_careful": 50.0,
-                "percpu_iowait_critical": 90.0,
-                "percpu_iowait_warning": 70.0,
-                "percpu_max_cpu_display": 4.0,
-                "percpu_system_careful": 50.0,
-                "percpu_system_critical": 90.0,
-                "percpu_system_warning": 70.0,
-                "percpu_user_careful": 50.0,
-                "percpu_user_critical": 90.0,
-                "percpu_user_warning": 70.0},
-     "ports": {"history_size": 1200.0,
-               "ports_disable": ["False"],
-               "ports_port_default_gateway": ["True"],
-               "ports_refresh": 30.0,
-               "ports_timeout": 3.0},
-     "processcount": {"history_size": 1200.0, "processcount_disable": ["False"]},
-     "processlist": {"history_size": 1200.0,
-                     "processlist_cpu_careful": 50.0,
-                     "processlist_cpu_critical": 90.0,
-                     "processlist_cpu_warning": 70.0,
-                     "processlist_disable": ["False"],
-                     "processlist_disable_stats": ["cpu_num"],
-                     "processlist_mem_careful": 50.0,
-                     "processlist_mem_critical": 90.0,
-                     "processlist_mem_warning": 70.0,
-                     "processlist_nice_warning": ["-20",
-                                                  "-19",
-                                                  "-18",
-                                                  "-17",
-                                                  "-16",
-                                                  "-15",
-                                                  "-14",
-                                                  "-13",
-                                                  "-12",
-                                                  "-11",
-                                                  "-10",
-                                                  "-9",
-                                                  "-8",
-                                                  "-7",
-                                                  "-6",
-                                                  "-5",
-                                                  "-4",
-                                                  "-3",
-                                                  "-2",
-                                                  "-1",
-                                                  "1",
-                                                  "2",
-                                                  "3",
-                                                  "4",
-                                                  "5",
-                                                  "6",
-                                                  "7",
-                                                  "8",
-                                                  "9",
-                                                  "10",
-                                                  "11",
-                                                  "12",
-                                                  "13",
-                                                  "14",
-                                                  "15",
-                                                  "16",
-                                                  "17",
-                                                  "18",
-                                                  "19"],
-                     "processlist_status_critical": ["Z", "D"],
-                     "processlist_status_ok": ["R", "W", "P", "I"]},
-     "programlist": {"history_size": 1200.0},
-     "psutilversion": {"history_size": 1200.0},
-     "quicklook": {"history_size": 1200.0,
-                   "quicklook_bar_char": ["▪"],
-                   "quicklook_cpu_careful": 50.0,
-                   "quicklook_cpu_critical": 90.0,
-                   "quicklook_cpu_warning": 70.0,
-                   "quicklook_disable": ["False"],
-                   "quicklook_gpu_mem_careful": 50.0,
-                   "quicklook_gpu_mem_critical": 90.0,
-                   "quicklook_gpu_mem_warning": 70.0,
-                   "quicklook_gpu_proc_careful": 50.0,
-                   "quicklook_gpu_proc_critical": 90.0,
-                   "quicklook_gpu_proc_warning": 70.0,
-                   "quicklook_list": ["cpu", "mem", "load"],
-                   "quicklook_load_careful": 70.0,
-                   "quicklook_load_critical": 500.0,
-                   "quicklook_load_warning": 100.0,
-                   "quicklook_mem_careful": 50.0,
-                   "quicklook_mem_critical": 90.0,
-                   "quicklook_mem_warning": 70.0,
-                   "quicklook_swap_careful": 50.0,
-                   "quicklook_swap_critical": 90.0,
-                   "quicklook_swap_warning": 70.0},
-     "sensors": {"history_size": 1200.0,
-                 "sensors_battery_careful": 70.0,
-                 "sensors_battery_critical": 90.0,
-                 "sensors_battery_warning": 80.0,
-                 "sensors_disable": ["False"],
-                 "sensors_hide": ["unknown.*"],
-                 "sensors_refresh": 10.0,
-                 "sensors_temperature_core_careful": 45.0,
-                 "sensors_temperature_core_critical": 80.0,
-                 "sensors_temperature_core_warning": 65.0,
-                 "sensors_temperature_hdd_careful": 45.0,
-                 "sensors_temperature_hdd_critical": 60.0,
-                 "sensors_temperature_hdd_warning": 52.0},
-     "system": {"history_size": 1200.0,
-                "system_disable": ["False"],
-                "system_refresh": 60},
-     "uptime": {"history_size": 1200.0},
-     "version": {"history_size": 1200.0},
-     "wifi": {"history_size": 1200.0,
-              "wifi_careful": -65.0,
-              "wifi_critical": -85.0,
-              "wifi_disable": ["False"],
-              "wifi_warning": -75.0}}
+.. code-block:: bash
 
-Limits/thresholds for the cpu plugin::
+    # curl -X POST http://localhost:61208/api/5/processes/extended/<pid>
+    # curl -X POST http://localhost:61208/api/5/processes/extended/disable
 
-    # curl http://localhost:61208/api/4/cpu/limits
-    {"cpu_ctx_switches_careful": 640000.0,
-     "cpu_ctx_switches_critical": 800000.0,
-     "cpu_ctx_switches_warning": 720000.0,
-     "cpu_disable": ["False"],
-     "cpu_iowait_careful": 50.0,
-     "cpu_iowait_critical": 90.0,
-     "cpu_iowait_warning": 70.0,
-     "cpu_steal_careful": 50.0,
-     "cpu_steal_critical": 90.0,
-     "cpu_steal_warning": 70.0,
-     "cpu_system_careful": 50.0,
-     "cpu_system_critical": 90.0,
-     "cpu_system_log": ["False"],
-     "cpu_system_warning": 70.0,
-     "cpu_total_careful": 65.0,
-     "cpu_total_critical": 85.0,
-     "cpu_total_log": ["True"],
-     "cpu_total_warning": 75.0,
-     "cpu_user_careful": 50.0,
-     "cpu_user_critical": 90.0,
-     "cpu_user_log": ["False"],
-     "cpu_user_warning": 70.0,
-     "history_size": 1200.0}
+Sort the processes
+------------------
 
+Sort the processes, the containers and the VMs by one key, or ``auto`` to let the
+alerts choose it. The sort is the server's: every Web UI and client TUI attached to it
+follows. The key in effect is published as ``sort_key`` / ``auto_sort`` in
+``/api/5/processcount``:
+
+.. code-block:: bash
+
+    # curl -X POST http://localhost:61208/api/5/processes/sort/memory_percent
+    # curl -X POST http://localhost:61208/api/5/processes/sort/auto
+
+Keys: ``auto``, ``cpu_percent``, ``memory_percent``, ``username``, ``cpu_times``, ``io_counters``, ``name``, ``cpu_num``.
+
+Request an LLM report
+---------------------
+
+Ask the ``llm_reporter`` plugin, when it is enabled, for a new health report. The answer
+is the plugin's state: the report itself arrives in ``/api/5/llm_reporter`` once the LLM
+has written it. One call at a time, at most one every ``min_interval`` seconds:
+
+.. code-block:: bash
+
+    # curl -X POST http://localhost:61208/api/5/llm_reporter/request
+
+GET amps
+--------
+
+Get the plugin stats:
+
+.. code-block:: bash
+
+    # curl http://localhost:61208/api/5/amps
+    {
+        "_key": "name",
+        "_levels": {
+            "Conntrack": {
+                "count": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "Dropbox": {
+                "count": {
+                    "level": "critical",
+                    "prominent": false
+                }
+            },
+            "Nginx": {
+                "count": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "Python": {
+                "count": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "SystemV": {
+                "count": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "Systemd": {
+                "count": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            }
+        },
+        "data": [
+            {
+                "count": 0,
+                "countmax": null,
+                "countmin": 1.0,
+                "name": "Dropbox",
+                "refresh": 3.0,
+                "regex": true,
+                "result": null,
+                "result_float": null,
+                "timer": 1.591451644897461
+            },
+            {
+                "count": 0,
+                "countmax": 20.0,
+                "countmin": null,
+                "name": "Python",
+                "refresh": 3.0,
+                "regex": true,
+                "result": null,
+                "result_float": null,
+                "timer": 1.591350793838501
+            },
+            "... 4 more"
+        ],
+        "time_since_update": 1.5514112299999852
+    }
+
+Fields (``/info`` serves them as JSON):
+
+* ``name``: AMP name. (unit is *string*)
+* ``result``: AMP result (a string, possibly multi-line). (unit is *string*)
+* ``result_float``: Numeric value of \`result\` when it parses as a number, else None. (unit is *number*)
+* ``refresh``: AMP refresh interval. (unit is *second*)
+* ``timer``: Time until next refresh. (unit is *second*)
+* ``count``: Number of matching processes. (unit is *number*)
+* ``countmin``: Minimum number of matching processes. (unit is *number*)
+* ``countmax``: Maximum number of matching processes. (unit is *number*)
+* ``regex``: True when a regex is configured for this AMP. (unit is *bool*)
+
+GET containers
+--------------
+
+Get the plugin stats:
+
+.. code-block:: bash
+
+    # curl http://localhost:61208/api/5/containers
+    {
+        "_key": "name",
+        "_levels": {},
+        "data": [],
+        "disable_stats": [
+            "command"
+        ],
+        "max_name_size": 20,
+        "time_since_update": 1.5542603060000602
+    }
+
+Fields (``/info`` serves them as JSON):
+
+* ``name``: Container name. (unit is *string*)
+* ``id``: Container ID. (unit is *string*)
+* ``image``: Container image. (unit is *string*)
+* ``status``: Container status. (unit is *string*)
+* ``created``: Container creation date. (unit is *string*)
+* ``command``: Container command. (unit is *string*)
+* ``cpu_percent``: Container CPU consumption. (unit is *percent*)
+* ``cpu_limit``: Container CPU limit. (unit is *number*)
+* ``memory_usage``: Container memory usage (v4 export value: usage − cache when present). Feeds export/REST. (unit is *byte*)
+* ``memory_usage_no_cache``: Container memory usage minus inactive\_file. TUI display value. (unit is *byte*)
+* ``memory_inactive_file``: Container memory inactive file. (unit is *byte*)
+* ``memory_limit``: Container memory limit. (unit is *byte*)
+* ``memory_percent``: Container memory usage as a percentage of its limit. (unit is *percent*)
+* ``io_rx``: Container IO bytes read rate. (unit is *bytepersecond*)
+* ``io_wx``: Container IO bytes write rate. (unit is *bytepersecond*)
+* ``network_rx``: Container network RX bitrate. (unit is *bitpersecond*)
+* ``network_tx``: Container network TX bitrate. (unit is *bitpersecond*)
+* ``ports``: Container ports. (unit is *string*)
+* ``started_at``: Container start time (Unix timestamp, seconds). None when the container is not active. (unit is *number*)
+* ``engine``: Container engine (Docker, Podman, LXD). (unit is *string*)
+* ``engine_url``: Container engine base URL / endpoint (creds are hidden). (unit is *string*)
+* ``pod_name``: Pod name (Podman only). (unit is *string*)
+* ``pod_id``: Pod ID (Podman only). (unit is *string*)
+
+GET core
+--------
+
+Get the plugin stats:
+
+.. code-block:: bash
+
+    # curl http://localhost:61208/api/5/core
+    {
+        "_levels": {},
+        "log": 16,
+        "phys": 10,
+        "time_since_update": 1.5544709839998632
+    }
+
+Fields (``/info`` serves them as JSON):
+
+* ``phys``: Number of physical cores (hyper-thread CPUs excluded). (unit is *number*)
+* ``log``: Number of logical CPU cores (physical cores × threads per core). (unit is *number*)
+
+GET cpu
+-------
+
+Get the plugin stats:
+
+.. code-block:: bash
+
+    # curl http://localhost:61208/api/5/cpu
+    {
+        "_levels": {
+            "ctx_switches": {
+                "level": "ok",
+                "prominent": false
+            },
+            "iowait": {
+                "level": "ok",
+                "prominent": false
+            },
+            "steal": {
+                "level": "ok",
+                "prominent": false
+            },
+            "system": {
+                "level": "ok",
+                "prominent": false
+            },
+            "total": {
+                "level": "ok",
+                "prominent": true
+            },
+            "user": {
+                "level": "ok",
+                "prominent": false
+            }
+        },
+        "cpucore": 16,
+        "ctx_switches": 2672.78846011416,
+        "guest": 0.0,
+        "idle": 85.5,
+        "interrupts": 1883.6856110862307,
+        "iowait": 12.5,
+        "irq": 0.0,
+        "nice": 0.0,
+        "soft_interrupts": 1234.138848642703,
+        "steal": 0.0,
+        "syscalls": 0.0,
+        "system": 1.6,
+        "time_since_update": 1.554930388999992,
+        "total": 14.5,
+        "user": 0.5
+    }
+
+Fields (``/info`` serves them as JSON):
+
+* ``total``: Sum of all CPU percentages (except idle). (unit is *percent*)
+* ``system``: Percent time spent in kernel space. System CPU time is the time spent running code in the operating system kernel. (unit is *percent*)
+* ``user``: Percent time spent in user space. User CPU time is the time spent on the processor running the program's code (or code in libraries). (unit is *percent*)
+* ``iowait``: (Linux) Percent time spent by the CPU waiting for I/O operations to complete. (unit is *percent*)
+* ``dpc``: (Windows) Percent time spent servicing deferred procedure calls (DPCs). (unit is *percent*)
+* ``idle``: Percent of CPU not used by any program. Every program or task that runs occupies a certain amount of processing time on the CPU; when the CPU has completed all tasks it is idle. (unit is *percent*)
+* ``irq``: (Linux and BSD) Percent time spent servicing hardware and software interrupts. (unit is *percent*)
+* ``nice``: (UNIX) Percent time occupied by user-level processes with a positive nice value (processes that have been niced down). (unit is *percent*)
+* ``steal``: (Linux) Percentage of time a virtual CPU waits for a real CPU while the hypervisor is servicing another virtual processor. (unit is *percent*)
+* ``guest``: (Linux) Time spent running a virtual CPU for guest operating systems under the control of the Linux kernel. (unit is *percent*)
+* ``ctx_switches``: Number of context switches (voluntary + involuntary) per second. A context switch is the procedure a CPU follows to change from one task to another while ensuring the tasks do not conflict. (unit is *number*)
+* ``interrupts``: Number of interrupts per second. (unit is *number*)
+* ``soft_interrupts``: Number of software interrupts per second. Always 0 on Windows and SunOS. (unit is *number*)
+* ``syscalls``: Number of system calls per second. Always 0 on Linux. (unit is *number*)
+* ``cpucore``: Total number of logical CPU cores. (unit is *number*)
+
+Get the thresholds in effect:
+
+.. code-block:: bash
+
+    # curl http://localhost:61208/api/5/cpu/limits
+    {
+        "ctx_switches": {
+            "careful": 25000.0,
+            "critical": 50000.0,
+            "warning": 37500.0
+        },
+        "dpc": {
+            "careful": 50.0,
+            "critical": 90.0,
+            "warning": 70.0
+        },
+        "iowait": {
+            "careful": 50.0,
+            "critical": 90.0,
+            "warning": 70.0
+        },
+        "steal": {
+            "careful": 50.0,
+            "critical": 90.0,
+            "warning": 70.0
+        },
+        "system": {
+            "careful": 50.0,
+            "critical": 90.0,
+            "warning": 70.0
+        },
+        "total": {
+            "careful": 65.0,
+            "critical": 85.0,
+            "warning": 75.0
+        },
+        "user": {
+            "careful": 50.0,
+            "critical": 90.0,
+            "warning": 70.0
+        }
+    }
+
+Get the last two points of its history (``nb=0`` for all of them):
+
+.. code-block:: bash
+
+    # curl http://localhost:61208/api/5/cpu/history?nb=2
+    {
+        "series": {
+            "iowait": [
+                12.4,
+                12.5
+            ],
+            "system": [
+                2.1,
+                1.6
+            ],
+            "total": [
+                18.6,
+                14.5
+            ],
+            "user": [
+                4.1,
+                0.5
+            ]
+        },
+        "timestamps": [
+            1795862659.6179392,
+            1795862661.1729062
+        ]
+    }
+
+GET diskio
+----------
+
+Get the plugin stats:
+
+.. code-block:: bash
+
+    # curl http://localhost:61208/api/5/diskio
+    {
+        "_key": "disk_name",
+        "_levels": {},
+        "data": [
+            {
+                "disk_name": "nvme0n1",
+                "hidden": false,
+                "read_bytes": 0.0,
+                "read_bytes_cumul": 4566142976,
+                "read_count": 0.0,
+                "read_count_cumul": 153817,
+                "read_latency": 0,
+                "read_time": 0.0,
+                "write_bytes": 86883.243737766,
+                "write_bytes_cumul": 1247433728,
+                "write_count": 4.499457757489657,
+                "write_count_cumul": 56878,
+                "write_latency": 7,
+                "write_time": 34.7101027006345
+            },
+            {
+                "disk_name": "nvme0n1p1",
+                "hidden": false,
+                "read_bytes": 0.0,
+                "read_bytes_cumul": 6550528,
+                "read_count": 0.0,
+                "read_count_cumul": 566,
+                "read_latency": 0,
+                "read_time": 0.0,
+                "write_bytes": 0.0,
+                "write_bytes_cumul": 1024,
+                "write_count": 0.0,
+                "write_count_cumul": 2,
+                "write_latency": 0,
+                "write_time": 0.0
+            },
+            "... 4 more"
+        ],
+        "time_since_update": 1.5557430200001363
+    }
+
+Fields (``/info`` serves them as JSON):
+
+* ``disk_name``: Disk name (e.g. sda, nvme0n1). (unit is *string*)
+* ``read_count``: Read operations per second (rate of psutil read\_count counter). (unit is *number*)
+* ``write_count``: Write operations per second (rate of psutil write\_count counter). (unit is *number*)
+* ``read_time``: Time spent reading, in milliseconds per second (rate of psutil read\_time counter). (unit is *number*)
+* ``write_time``: Time spent writing, in milliseconds per second (rate of psutil write\_time counter). (unit is *number*)
+* ``read_latency``: Mean time spent reading per operation, in milliseconds. (unit is *number*)
+* ``write_latency``: Mean time spent writing per operation, in milliseconds. (unit is *number*)
+* ``read_bytes_cumul``: Bytes read since boot (cumulative counter). (unit is *bytes*)
+* ``write_bytes_cumul``: Bytes written since boot (cumulative counter). (unit is *bytes*)
+* ``read_count_cumul``: Read operations since boot (cumulative counter). (unit is *number*)
+* ``write_count_cumul``: Write operations since boot (cumulative counter). (unit is *number*)
+* ``read_bytes``: Bytes read per second (rate of psutil read\_bytes counter). (unit is *bytespers*)
+* ``write_bytes``: Bytes written per second (rate of psutil write\_bytes counter). (unit is *bytespers*)
+
+Get the last two points of its history (``nb=0`` for all of them):
+
+.. code-block:: bash
+
+    # curl http://localhost:61208/api/5/diskio/history?nb=2
+    {
+        "series": {
+            "read_bytes": {
+                "dm-0": [
+                    null,
+                    0.0
+                ],
+                "dm-1": [
+                    null,
+                    0.0
+                ],
+                "nvme0n1": [
+                    null,
+                    0.0
+                ],
+                "nvme0n1p1": [
+                    null,
+                    0.0
+                ],
+                "nvme0n1p2": [
+                    null,
+                    0.0
+                ],
+                "nvme0n1p3": [
+                    null,
+                    0.0
+                ]
+            },
+            "write_bytes": {
+                "dm-0": [
+                    null,
+                    86883.243737766
+                ],
+                "dm-1": [
+                    null,
+                    86883.243737766
+                ],
+                "nvme0n1": [
+                    null,
+                    86883.243737766
+                ],
+                "nvme0n1p1": [
+                    null,
+                    0.0
+                ],
+                "nvme0n1p2": [
+                    null,
+                    0.0
+                ],
+                "nvme0n1p3": [
+                    null,
+                    86883.243737766
+                ]
+            }
+        },
+        "timestamps": [
+            1795862659.618777,
+            1795862661.1745746
+        ]
+    }
+
+GET folders
+-----------
+
+Get the plugin stats:
+
+.. code-block:: bash
+
+    # curl http://localhost:61208/api/5/folders
+    {
+        "_key": "path",
+        "_levels": {},
+        "data": [],
+        "time_since_update": 1.5561001630001101
+    }
+
+Fields (``/info`` serves them as JSON):
+
+* ``path``: Absolute path. (unit is *string*)
+* ``size``: Folder size in bytes. (unit is *bytes*)
+* ``refresh``: Refresh interval in seconds. (unit is *seconds*)
+* ``errno``: Return code when retrieving folder size (0 is no error). (unit is *number*)
+* ``careful``: Careful threshold in MB. (unit is *megabyte*)
+* ``warning``: Warning threshold in MB. (unit is *megabyte*)
+* ``critical``: Critical threshold in MB. (unit is *megabyte*)
+
+GET fs
+------
+
+Get the plugin stats:
+
+.. code-block:: bash
+
+    # curl http://localhost:61208/api/5/fs
+    {
+        "_key": "mnt_point",
+        "_levels": {
+            "/": {
+                "percent": {
+                    "level": "careful",
+                    "prominent": false
+                }
+            }
+        },
+        "data": [
+            {
+                "device_name": "/dev/mapper/ubuntu--vg-ubuntu--lv",
+                "free": 433629626368,
+                "fs_type": "ext4",
+                "mnt_point": "/",
+                "options": "rw,relatime",
+                "percent": 54.5,
+                "size": 1003736440832,
+                "used": 519044308992
+            }
+        ],
+        "free_space": false,
+        "time_since_update": 1.5564960589999828
+    }
+
+Fields (``/info`` serves them as JSON):
+
+* ``mnt_point``: Mount point. (unit is *string*)
+* ``device_name``: Device name backing the filesystem (e.g. /dev/sda1). (unit is *string*)
+* ``fs_type``: File system type (e.g. ext4, xfs, btrfs). (unit is *string*)
+* ``options``: Mount options string (comma-separated). (unit is *string*)
+* ``size``: Total size of the filesystem in bytes. (unit is *bytes*)
+* ``used``: Used size in bytes. (unit is *bytes*)
+* ``free``: Free size in bytes. (unit is *bytes*)
+* ``percent``: Filesystem usage as a percentage of total size. (unit is *percent*)
+
+Get the thresholds in effect:
+
+.. code-block:: bash
+
+    # curl http://localhost:61208/api/5/fs/limits
+    {
+        "percent": {
+            "careful": 50.0,
+            "critical": 90.0,
+            "warning": 70.0
+        }
+    }
+
+Get the last two points of its history (``nb=0`` for all of them):
+
+.. code-block:: bash
+
+    # curl http://localhost:61208/api/5/fs/history?nb=2
+    {
+        "series": {
+            "percent": {
+                "/": [
+                    54.5,
+                    54.5
+                ]
+            }
+        },
+        "timestamps": [
+            1795862659.6198897,
+            1795862661.1764092
+        ]
+    }
+
+GET gpu
+-------
+
+Get the plugin stats:
+
+.. code-block:: bash
+
+    # curl http://localhost:61208/api/5/gpu
+    {
+        "_key": "gpu_id",
+        "_levels": {
+            "intel0": {
+                "proc": {
+                    "level": "ok",
+                    "prominent": true
+                }
+            },
+            "intel1": {
+                "proc": {
+                    "level": "ok",
+                    "prominent": true
+                },
+                "temperature": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            }
+        },
+        "data": [
+            {
+                "fan_speed": null,
+                "gpu_id": "intel0",
+                "hide_temperature": true,
+                "mem": null,
+                "name": "UHD Graphics",
+                "proc": 2,
+                "temperature": null
+            },
+            {
+                "fan_speed": null,
+                "gpu_id": "intel1",
+                "hide_temperature": true,
+                "mem": null,
+                "name": "Arc A370M",
+                "proc": 0,
+                "temperature": 50
+            }
+        ],
+        "time_since_update": 1.5458345060001193
+    }
+
+Fields (``/info`` serves them as JSON):
+
+* ``gpu_id``: GPU identifier (e.g. nvidia0). (unit is *string*)
+* ``name``: GPU product name. (unit is *string*)
+* ``proc``: GPU processor consumption. (unit is *percent*)
+* ``mem``: GPU memory consumption. (unit is *percent*)
+* ``temperature``: GPU temperature. (unit is *celsius*)
+* ``hide_temperature``: Display hint: the temperature is not shown for this card (already in sensors, or [gpu] hide\_temperature). (unit is *bool*)
+* ``fan_speed``: GPU fan speed. (unit is *percent*)
+
+Get the thresholds in effect:
+
+.. code-block:: bash
+
+    # curl http://localhost:61208/api/5/gpu/limits
+    {
+        "mem": {
+            "careful": 50.0,
+            "critical": 90.0,
+            "warning": 70.0
+        },
+        "proc": {
+            "careful": 50.0,
+            "critical": 90.0,
+            "warning": 70.0
+        },
+        "temperature": {
+            "careful": 60.0,
+            "critical": 80.0,
+            "warning": 70.0
+        }
+    }
+
+Get the last two points of its history (``nb=0`` for all of them):
+
+.. code-block:: bash
+
+    # curl http://localhost:61208/api/5/gpu/history?nb=2
+    {
+        "series": {
+            "proc": {
+                "intel0": [
+                    0,
+                    2
+                ],
+                "intel1": [
+                    0,
+                    0
+                ]
+            }
+        },
+        "timestamps": [
+            1795862659.6465166,
+            1795862661.1923993
+        ]
+    }
+
+GET ip
+------
+
+Get the plugin stats:
+
+.. code-block:: bash
+
+    # curl http://localhost:61208/api/5/ip
+    {
+        "_levels": {},
+        "address": "192.168.1.31",
+        "mask": "255.255.255.0",
+        "mask_cidr": 24,
+        "time_since_update": 1.5460692389999622
+    }
+
+Fields (``/info`` serves them as JSON):
+
+* ``address``: Private IP address. (unit is *string*)
+* ``mask``: Private IP mask. (unit is *string*)
+* ``mask_cidr``: Private IP mask in CIDR format. (unit is *number*)
+* ``gateway``: Private IP gateway. (unit is *string*)
+* ``public_address``: Public IP address. (unit is *string*)
+* ``public_info_human``: Public IP information (human readable). (unit is *string*)
+
+GET load
+--------
+
+Get the plugin stats:
+
+.. code-block:: bash
+
+    # curl http://localhost:61208/api/5/load
+    {
+        "_levels": {
+            "min15": {
+                "level": "ok",
+                "prominent": true
+            },
+            "min5": {
+                "level": "ok",
+                "prominent": false
+            }
+        },
+        "cpucore": 16,
+        "min1": 0.6572265625,
+        "min15": 0.47119140625,
+        "min5": 0.572265625,
+        "time_since_update": 1.5463084699999854
+    }
+
+Fields (``/info`` serves them as JSON):
+
+* ``min1``: Average number of processes waiting in the run-queue plus those currently executing, over 1 minute. (unit is *float*)
+* ``min5``: Average number of processes waiting in the run-queue plus those currently executing, over 5 minutes. (unit is *float*)
+* ``min15``: Average number of processes waiting in the run-queue plus those currently executing, over 15 minutes. (unit is *float*)
+* ``cpucore``: Total number of logical CPU cores. (unit is *number*)
+
+Get the thresholds in effect:
+
+.. code-block:: bash
+
+    # curl http://localhost:61208/api/5/load/limits
+    {
+        "min15": {
+            "careful": 0.7,
+            "critical": 5.0,
+            "warning": 1.0
+        },
+        "min5": {
+            "careful": 0.7,
+            "critical": 5.0,
+            "warning": 1.0
+        }
+    }
+
+Get the last two points of its history (``nb=0`` for all of them):
+
+.. code-block:: bash
+
+    # curl http://localhost:61208/api/5/load/history?nb=2
+    {
+        "series": {
+            "min1": [
+                0.6572265625,
+                0.6572265625
+            ],
+            "min15": [
+                0.47119140625,
+                0.47119140625
+            ]
+        },
+        "timestamps": [
+            1795862659.6469164,
+            1795862661.1932526
+        ]
+    }
+
+GET mem
+-------
+
+Get the plugin stats:
+
+.. code-block:: bash
+
+    # curl http://localhost:61208/api/5/mem
+    {
+        "_levels": {
+            "percent": {
+                "level": "ok",
+                "prominent": true
+            }
+        },
+        "_show_available": false,
+        "active": 7434399744,
+        "available": 9544093696,
+        "buffers": 511774720,
+        "cached": 6728195840,
+        "free": 2644443136,
+        "inactive": 3798925312,
+        "percent": 39.9,
+        "shared": 885678080,
+        "slab": 815353856,
+        "time_since_update": 1.5468667069999356,
+        "total": 15880052736,
+        "used": 6335959040
+    }
+
+Fields (``/info`` serves them as JSON):
+
+* ``total``: Total physical memory available. (unit is *bytes*)
+* ``available``: Actual amount of available memory that can be given instantly to processes that request more memory; calculated by summing different memory values depending on the platform (e.g. free + buffers + cached on Linux). Suitable for monitoring actual memory usage in a cross-platform fashion. (unit is *bytes*)
+* ``percent``: Percentage usage calculated as (total - available) / total \* 100. (unit is *percent*)
+* ``used``: Memory used, calculated differently depending on the platform and designed for informational purposes only. (unit is *bytes*)
+* ``free``: Memory not being used at all (zeroed) that is readily available; note that this does not reflect the actual memory available — use \`available\` instead. (unit is *bytes*)
+* ``active``: (UNIX) Memory currently in use or very recently used, resident in RAM. (unit is *bytes*)
+* ``inactive``: (UNIX) Memory that is marked as not used. (unit is *bytes*)
+* ``buffers``: (Linux, BSD) Cache for items like filesystem metadata. (unit is *bytes*)
+* ``cached``: (Linux, BSD) Cache for various things (including ZFS cache). (unit is *bytes*)
+* ``shared``: (BSD) Memory that may be simultaneously accessed by multiple processes. (unit is *bytes*)
+* ``wired``: (BSD, macOS) Memory marked to always stay in RAM — never paged to disk. (unit is *bytes*)
+* ``slab``: (Linux) In-kernel data structures cache. (unit is *bytes*)
+
+Get the thresholds in effect:
+
+.. code-block:: bash
+
+    # curl http://localhost:61208/api/5/mem/limits
+    {
+        "percent": {
+            "careful": 50.0,
+            "critical": 90.0,
+            "warning": 70.0
+        }
+    }
+
+Get the last two points of its history (``nb=0`` for all of them):
+
+.. code-block:: bash
+
+    # curl http://localhost:61208/api/5/mem/history?nb=2
+    {
+        "series": {
+            "percent": [
+                39.9,
+                39.9
+            ]
+        },
+        "timestamps": [
+            1795862659.6471949,
+            1795862661.1940892
+        ]
+    }
+
+GET memswap
+-----------
+
+Get the plugin stats:
+
+.. code-block:: bash
+
+    # curl http://localhost:61208/api/5/memswap
+    {
+        "_levels": {
+            "percent": {
+                "level": "ok",
+                "prominent": true
+            }
+        },
+        "free": 4294963200,
+        "percent": 0.0,
+        "sin": 0.0,
+        "sout": 0.0,
+        "time_since_update": 1.5470678589999807,
+        "total": 4294963200,
+        "used": 0
+    }
+
+Fields (``/info`` serves them as JSON):
+
+* ``total``: Total swap memory. (unit is *bytes*)
+* ``used``: Used swap memory. (unit is *bytes*)
+* ``free``: Free swap memory. (unit is *bytes*)
+* ``percent``: Used swap memory as a percentage of total. (unit is *percent*)
+* ``sin``: Bytes the system has swapped in from disk (per second — v4 reports the cumulative counter; v5 converts it to a rate). (unit is *bytespers*)
+* ``sout``: Bytes the system has swapped out to disk (per second — v4 reports the cumulative counter; v5 converts it to a rate). (unit is *bytespers*)
+
+Get the thresholds in effect:
+
+.. code-block:: bash
+
+    # curl http://localhost:61208/api/5/memswap/limits
+    {
+        "percent": {
+            "careful": 60.0,
+            "critical": 95.0,
+            "warning": 80.0
+        }
+    }
+
+Get the last two points of its history (``nb=0`` for all of them):
+
+.. code-block:: bash
+
+    # curl http://localhost:61208/api/5/memswap/history?nb=2
+    {
+        "series": {
+            "percent": [
+                0.0,
+                0.0
+            ]
+        },
+        "timestamps": [
+            1795862659.6473184,
+            1795862661.1944215
+        ]
+    }
+
+GET network
+-----------
+
+Get the plugin stats:
+
+.. code-block:: bash
+
+    # curl http://localhost:61208/api/5/network
+    {
+        "_key": "interface_name",
+        "_levels": {
+            "tailscale0": {
+                "errors_in": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "errors_out": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "wlp0s20f3": {
+                "errors_in": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "errors_out": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            }
+        },
+        "data": [
+            {
+                "bytes_recv": 261.0040949636944,
+                "bytes_recv_cumul": 145481796,
+                "bytes_sent": 454.81901696643774,
+                "bytes_sent_cumul": 10219707,
+                "bytes_speed_rate_per_sec": 0.0,
+                "dropped_in": 0.0,
+                "dropped_out": 0.0,
+                "errors_in": 0.0,
+                "errors_out": 0.0,
+                "hidden": false,
+                "interface_name": "wlp0s20f3",
+                "is_up": true
+            },
+            {
+                "bytes_recv": 0.0,
+                "bytes_recv_cumul": 4272,
+                "bytes_sent": 0.0,
+                "bytes_sent_cumul": 9828,
+                "bytes_speed_rate_per_sec": 0.0,
+                "dropped_in": 0.0,
+                "dropped_out": 0.0,
+                "errors_in": 0.0,
+                "errors_out": 0.0,
+                "hidden": false,
+                "interface_name": "tailscale0",
+                "is_up": true
+            }
+        ],
+        "time_since_update": 1.5478684349998275
+    }
+
+Fields (``/info`` serves them as JSON):
+
+* ``interface_name``: Network interface name. (unit is *string*)
+* ``bytes_recv``: Bytes received per second. (unit is *bytespers*)
+* ``bytes_sent``: Bytes sent per second. (unit is *bytespers*)
+* ``bytes_recv_cumul``: Bytes received since the interface came up (cumulative counter). (unit is *bytes*)
+* ``bytes_sent_cumul``: Bytes sent since the interface came up (cumulative counter). (unit is *bytes*)
+* ``errors_in``: Receive errors per second. (unit is *number*)
+* ``errors_out``: Send errors per second. (unit is *number*)
+* ``dropped_in``: Receive packets dropped per second. (unit is *number*)
+* ``dropped_out``: Send packets dropped per second. (unit is *number*)
+* ``bytes_speed_rate_per_sec``: Per-direction bandwidth capacity in bytes/s. Computed from net\_if\_stats().speed (Mbit/s), each direction getting the full link speed: speed\_mbits \* 1e6 / 8. Returns 0 when the OS does not report a link speed (loopback, virtual interfaces) — in which case threshold normalisation is skipped for bytes\_recv / bytes\_sent. (unit is *bytespers*)
+* ``is_up``: Whether the interface is up. (unit is *bool*)
+
+Get the thresholds in effect:
+
+.. code-block:: bash
+
+    # curl http://localhost:61208/api/5/network/limits
+    {
+        "bytes_recv": {
+            "careful": 0.7,
+            "critical": 0.9,
+            "warning": 0.8
+        },
+        "bytes_sent": {
+            "careful": 0.7,
+            "critical": 0.9,
+            "warning": 0.8
+        },
+        "errors_in": {
+            "careful": 1.0,
+            "critical": 20.0,
+            "warning": 5.0
+        },
+        "errors_out": {
+            "careful": 1.0,
+            "critical": 20.0,
+            "warning": 5.0
+        }
+    }
+
+Get the last two points of its history (``nb=0`` for all of them):
+
+.. code-block:: bash
+
+    # curl http://localhost:61208/api/5/network/history?nb=2
+    {
+        "series": {
+            "bytes_recv": {
+                "tailscale0": [
+                    null,
+                    0.0
+                ],
+                "wlp0s20f3": [
+                    null,
+                    261.0040949636944
+                ]
+            },
+            "bytes_sent": {
+                "tailscale0": [
+                    null,
+                    0.0
+                ],
+                "wlp0s20f3": [
+                    null,
+                    454.81901696643774
+                ]
+            }
+        },
+        "timestamps": [
+            1795862659.6479995,
+            1795862661.1959283
+        ]
+    }
+
+GET now
+-------
+
+Get the plugin stats:
+
+.. code-block:: bash
+
+    # curl http://localhost:61208/api/5/now
+    {
+        "_levels": {},
+        "custom": "2026-11-28 11:44:21 CET",
+        "iso": "2026-11-28T11:44:21+01:00",
+        "time_since_update": 1.5478695740000603
+    }
+
+Fields (``/info`` serves them as JSON):
+
+* ``custom``: Current date in custom format. (unit is *string*)
+* ``iso``: Current date in ISO 8601 format. (unit is *string*)
+
+GET percpu
+----------
+
+Get the plugin stats:
+
+.. code-block:: bash
+
+    # curl http://localhost:61208/api/5/percpu
+    {
+        "_key": "cpu_number",
+        "_levels": {
+            "0": {
+                "system": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "user": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "1": {
+                "system": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "user": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "10": {
+                "system": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "user": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "11": {
+                "system": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "user": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "12": {
+                "system": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "user": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "13": {
+                "system": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "user": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "14": {
+                "system": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "user": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "15": {
+                "system": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "user": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "2": {
+                "system": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "user": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "3": {
+                "system": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "user": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "4": {
+                "system": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "user": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "5": {
+                "system": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "user": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "6": {
+                "system": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "user": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "7": {
+                "system": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "user": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "8": {
+                "system": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "user": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "9": {
+                "system": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "user": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            }
+        },
+        "data": [
+            {
+                "cpu_number": 0,
+                "guest": 0.0,
+                "guest_nice": 0.0,
+                "idle": 90.9,
+                "iowait": 0.0,
+                "irq": 0.0,
+                "nice": 0.0,
+                "softirq": 0.0,
+                "steal": 0.0,
+                "system": 9.1,
+                "total": 9.1,
+                "user": 0.0
+            },
+            {
+                "cpu_number": 1,
+                "guest": 0.0,
+                "guest_nice": 0.0,
+                "idle": 100.0,
+                "iowait": 0.0,
+                "irq": 0.0,
+                "nice": 0.0,
+                "softirq": 0.0,
+                "steal": 0.0,
+                "system": 0.0,
+                "total": 0.0,
+                "user": 0.0
+            },
+            "... 14 more"
+        ],
+        "max_cpu_display": 4,
+        "stat_fields": [
+            "user",
+            "system",
+            "iowait",
+            "idle",
+            "irq",
+            "nice",
+            "steal",
+            "guest"
+        ],
+        "thresholds": {
+            "system": {
+                "careful": 50.0,
+                "critical": 90.0,
+                "warning": 70.0
+            },
+            "user": {
+                "careful": 50.0,
+                "critical": 90.0,
+                "warning": 70.0
+            }
+        },
+        "time_since_update": 1.5481022120000034
+    }
+
+Fields (``/info`` serves them as JSON):
+
+* ``cpu_number``: CPU core number (zero-based logical core index). (unit is *number*)
+* ``total``: Sum of CPU percentages (except idle) for this core. (unit is *percent*)
+* ``system``: Percent time spent in kernel space on this core. System CPU time is the time spent running code in the operating system kernel. (unit is *percent*)
+* ``user``: Percent time spent in user space on this core. User CPU time is the time spent on the processor running the program's code. (unit is *percent*)
+* ``idle``: Percent time this core was idle. (unit is *percent*)
+* ``iowait``: (Linux) Percent time this core spent waiting for I/O operations to complete. (unit is *percent*)
+* ``irq``: (Linux and BSD) Percent time this core spent servicing hardware/software interrupts. (unit is *percent*)
+* ``softirq``: (Linux) Percent time this core spent handling software interrupts. (unit is *percent*)
+* ``nice``: (UNIX) Percent time this core spent on niced user-level processes. (unit is *percent*)
+* ``steal``: (Linux) Percentage of time this virtual CPU waited for a real CPU while the hypervisor was servicing another virtual processor. (unit is *percent*)
+* ``guest``: (Linux) Percent of time this core spent running a virtual CPU for guest OSes. (unit is *percent*)
+* ``guest_nice``: (Linux) Percent of time this core spent running a niced guest virtual CPU. (unit is *percent*)
+* ``dpc``: (Windows) Percent of time this core spent handling deferred procedure calls. (unit is *percent*)
+* ``interrupt``: (Windows) Percent of time this core spent handling software interrupts. (unit is *percent*)
+* ``max_cpu_display``: Maximum number of CPU cores displayed before the mean row ([percpu] max\_cpu\_display). (unit is *number*)
+* ``thresholds``: Effective [percpu] thresholds per column, used to colour the CPU\* mean row. (unit is *string*)
+* ``stat_fields``: OS-specific stat columns, in the order the TUI renders them (define\_headers\_from\_os). (unit is *string*)
+
+Get the thresholds in effect:
+
+.. code-block:: bash
+
+    # curl http://localhost:61208/api/5/percpu/limits
+    {
+        "system": {
+            "careful": 50.0,
+            "critical": 90.0,
+            "warning": 70.0
+        },
+        "user": {
+            "careful": 50.0,
+            "critical": 90.0,
+            "warning": 70.0
+        }
+    }
+
+Get the last two points of its history (``nb=0`` for all of them):
+
+.. code-block:: bash
+
+    # curl http://localhost:61208/api/5/percpu/history?nb=2
+    {
+        "series": {
+            "system": {
+                "0": [
+                    0.0,
+                    9.1
+                ],
+                "1": [
+                    0.0,
+                    0.0
+                ],
+                "10": [
+                    0.0,
+                    0.6
+                ],
+                "11": [
+                    0.0,
+                    0.0
+                ],
+                "12": [
+                    0.0,
+                    0.0
+                ],
+                "13": [
+                    0.0,
+                    0.6
+                ],
+                "14": [
+                    0.0,
+                    0.0
+                ],
+                "15": [
+                    20.0,
+                    0.0
+                ],
+                "2": [
+                    0.0,
+                    0.6
+                ],
+                "3": [
+                    0.0,
+                    0.0
+                ],
+                "4": [
+                    22.2,
+                    4.7
+                ],
+                "5": [
+                    0.0,
+                    2.6
+                ],
+                "6": [
+                    0.0,
+                    3.2
+                ],
+                "7": [
+                    0.0,
+                    3.3
+                ],
+                "8": [
+                    10.0,
+                    0.0
+                ],
+                "9": [
+                    0.0,
+                    0.0
+                ]
+            },
+            "user": {
+                "0": [
+                    0.0,
+                    0.0
+                ],
+                "1": [
+                    0.0,
+                    0.0
+                ],
+                "10": [
+                    0.0,
+                    0.0
+                ],
+                "11": [
+                    0.0,
+                    0.0
+                ],
+                "12": [
+                    0.0,
+                    0.0
+                ],
+                "13": [
+                    0.0,
+                    0.0
+                ],
+                "14": [
+                    0.0,
+                    0.0
+                ],
+                "15": [
+                    0.0,
+                    0.7
+                ],
+                "2": [
+                    0.0,
+                    0.6
+                ],
+                "3": [
+                    0.0,
+                    0.0
+                ],
+                "4": [
+                    55.6,
+                    0.7
+                ],
+                "5": [
+                    0.0,
+                    0.0
+                ],
+                "6": [
+                    10.0,
+                    2.6
+                ],
+                "7": [
+                    0.0,
+                    0.7
+                ],
+                "8": [
+                    0.0,
+                    0.6
+                ],
+                "9": [
+                    0.0,
+                    0.0
+                ]
+            }
+        },
+        "timestamps": [
+            1795862659.648709,
+            1795862661.196927
+        ]
+    }
+
+GET ports
+---------
+
+Get the plugin stats:
+
+.. code-block:: bash
+
+    # curl http://localhost:61208/api/5/ports
+    {
+        "_key": "indice",
+        "_levels": {
+            "port_0": {
+                "status": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            }
+        },
+        "data": [
+            {
+                "description": "DefaultGateway",
+                "host": "192.168.1.1",
+                "indice": "port_0",
+                "port": 0,
+                "refresh": 30,
+                "rtt_warning": null,
+                "status": 0.005268,
+                "timeout": 3
+            }
+        ],
+        "time_since_update": 1.5479689720000351
+    }
+
+Fields (``/info`` serves them as JSON):
+
+* ``indice``: Unique indice for the host/port. (unit is *string*)
+* ``description``: Human readable description for the host/port/URL. (unit is *string*)
+* ``host``: Measurement is done on this host (or IP address). (unit is *string*)
+* ``port``: Measurement is done on this port (0 for ICMP). (unit is *number*)
+* ``url``: Measurement is done on this URL (HEAD request). (unit is *string*)
+* ``status``: Measurement result: None while scanning, 0/False on timeout, the RTT in seconds for a port, or the HTTP status code for a URL. (unit is *second*)
+* ``elapsed``: HTTP response time (URL items only). (unit is *second*)
+* ``rtt_warning``: Warning threshold (in seconds) for the measurement. (unit is *second*)
+* ``timeout``: Timeout (in seconds) for the measurement. (unit is *second*)
+* ``refresh``: Refresh time (in seconds) for this host/port. (unit is *second*)
+
+GET processcount
+----------------
+
+Get the plugin stats:
+
+.. code-block:: bash
+
+    # curl http://localhost:61208/api/5/processcount
+    {
+        "_levels": {},
+        "auto_sort": true,
+        "pid_max": 4194304,
+        "running": 0,
+        "sleeping": 320,
+        "sort_key": "cpu_percent",
+        "thread": 1734,
+        "time_since_update": 1.539396742000008,
+        "total": 478
+    }
+
+Fields (``/info`` serves them as JSON):
+
+* ``total``: Total number of processes. (unit is *number*)
+* ``running``: Number of running processes. (unit is *number*)
+* ``sleeping``: Number of sleeping processes. (unit is *number*)
+* ``thread``: Total number of threads across all processes. (unit is *number*)
+* ``pid_max``: Maximum PID value supported by the kernel (Linux) or None. (unit is *number*)
+* ``sort_key``: Key the processes, containers and VMs are sorted by. (unit is *string*)
+* ``auto_sort``: True when the sort key is chosen automatically (from the alerts). (unit is *bool*)
+
+Get the last two points of its history (``nb=0`` for all of them):
+
+.. code-block:: bash
+
+    # curl http://localhost:61208/api/5/processcount/history?nb=2
+    {
+        "series": {
+            "running": [
+                0,
+                0
+            ],
+            "sleeping": [
+                320,
+                320
+            ],
+            "thread": [
+                1741,
+                1734
+            ],
+            "total": [
+                478,
+                478
+            ]
+        },
+        "timestamps": [
+            1795862659.7092395,
+            1795862661.248647
+        ]
+    }
+
+GET processlist
+---------------
+
+Get the plugin stats:
+
+.. code-block:: bash
+
+    # curl http://localhost:61208/api/5/processlist
+    {
+        "_key": "pid",
+        "_levels": {
+            "1": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "10": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "nice": {
+                    "level": "warning",
+                    "prominent": false
+                },
+                "status": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "100": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "10043": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "101": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "102": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "10266": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "103": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "10341": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "105": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "nice": {
+                    "level": "warning",
+                    "prominent": false
+                },
+                "status": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "106": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "107": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "10748": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "108": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "109": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "10930": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "110": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "status": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "111": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "nice": {
+                    "level": "warning",
+                    "prominent": false
+                },
+                "status": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "112": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "1129": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "nice": {
+                    "level": "warning",
+                    "prominent": false
+                },
+                "status": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "113": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "nice": {
+                    "level": "warning",
+                    "prominent": false
+                },
+                "status": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "114": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "status": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "115": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "status": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "1151": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "nice": {
+                    "level": "warning",
+                    "prominent": false
+                },
+                "status": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "116": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "117": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "1173": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "status": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "11791": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "11792": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "118": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "11804": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "11815": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "12": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "status": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "120": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "status": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "121": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "nice": {
+                    "level": "warning",
+                    "prominent": false
+                },
+                "status": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "122": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "12236": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "123": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "nice": {
+                    "level": "warning",
+                    "prominent": false
+                }
+            },
+            "12337": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "status": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "1239": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "124": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "nice": {
+                    "level": "warning",
+                    "prominent": false
+                }
+            },
+            "1240": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "nice": {
+                    "level": "warning",
+                    "prominent": false
+                },
+                "status": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "125": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "nice": {
+                    "level": "warning",
+                    "prominent": false
+                },
+                "status": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "126": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "nice": {
+                    "level": "warning",
+                    "prominent": false
+                },
+                "status": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "127": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "nice": {
+                    "level": "warning",
+                    "prominent": false
+                },
+                "status": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "128": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "1280": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "13": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "nice": {
+                    "level": "warning",
+                    "prominent": false
+                },
+                "status": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "1305": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "nice": {
+                    "level": "warning",
+                    "prominent": false
+                },
+                "status": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "1306": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "nice": {
+                    "level": "warning",
+                    "prominent": false
+                },
+                "status": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "1308": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "131": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "status": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "132": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "nice": {
+                    "level": "warning",
+                    "prominent": false
+                },
+                "status": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "134": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "nice": {
+                    "level": "warning",
+                    "prominent": false
+                },
+                "status": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "135": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "nice": {
+                    "level": "warning",
+                    "prominent": false
+                },
+                "status": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "136": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "nice": {
+                    "level": "warning",
+                    "prominent": false
+                },
+                "status": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "137": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "nice": {
+                    "level": "warning",
+                    "prominent": false
+                },
+                "status": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "138": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "nice": {
+                    "level": "warning",
+                    "prominent": false
+                },
+                "status": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "139": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "nice": {
+                    "level": "warning",
+                    "prominent": false
+                },
+                "status": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "14": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "142": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "143": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "nice": {
+                    "level": "warning",
+                    "prominent": false
+                },
+                "status": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "144": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "145": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "146": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "nice": {
+                    "level": "warning",
+                    "prominent": false
+                },
+                "status": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "147": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "14739": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "148": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "149": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "nice": {
+                    "level": "warning",
+                    "prominent": false
+                },
+                "status": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "14901": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "14904": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "15": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "status": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "150": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "status": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "1510": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "152": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "1528": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "154": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "nice": {
+                    "level": "warning",
+                    "prominent": false
+                },
+                "status": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "155": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "status": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "156": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "nice": {
+                    "level": "warning",
+                    "prominent": false
+                },
+                "status": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "158": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "nice": {
+                    "level": "warning",
+                    "prominent": false
+                },
+                "status": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "159": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "nice": {
+                    "level": "warning",
+                    "prominent": false
+                },
+                "status": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "16": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "162": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "status": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "163": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "status": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "17": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "176": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "nice": {
+                    "level": "warning",
+                    "prominent": false
+                },
+                "status": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "18": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "18626": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "status": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "19": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "19252": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "status": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "2": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "20": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "21": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "2135": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "2164": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "nice": {
+                    "level": "warning",
+                    "prominent": false
+                }
+            },
+            "2165": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "nice": {
+                    "level": "warning",
+                    "prominent": false
+                }
+            },
+            "2166": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "nice": {
+                    "level": "warning",
+                    "prominent": false
+                }
+            },
+            "2167": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "nice": {
+                    "level": "warning",
+                    "prominent": false
+                }
+            },
+            "2169": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "nice": {
+                    "level": "warning",
+                    "prominent": false
+                }
+            },
+            "2170": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "nice": {
+                    "level": "warning",
+                    "prominent": false
+                }
+            },
+            "2171": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "nice": {
+                    "level": "warning",
+                    "prominent": false
+                }
+            },
+            "2172": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "2173": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "2174": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "2175": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "2176": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "2177": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "2178": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "2179": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "nice": {
+                    "level": "warning",
+                    "prominent": false
+                }
+            },
+            "2180": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "2181": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "nice": {
+                    "level": "warning",
+                    "prominent": false
+                }
+            },
+            "2182": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "nice": {
+                    "level": "warning",
+                    "prominent": false
+                }
+            },
+            "2183": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "22": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "23": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "24": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "24626": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "status": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "25": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "262": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "263": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "status": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "265": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "267": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "nice": {
+                    "level": "warning",
+                    "prominent": false
+                },
+                "status": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "268": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "nice": {
+                    "level": "warning",
+                    "prominent": false
+                },
+                "status": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "269": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "nice": {
+                    "level": "warning",
+                    "prominent": false
+                },
+                "status": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "27": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "nice": {
+                    "level": "warning",
+                    "prominent": false
+                },
+                "status": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "270": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "nice": {
+                    "level": "warning",
+                    "prominent": false
+                },
+                "status": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "273": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "status": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "28": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "2879": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "2894": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "29": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "298": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "status": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "3": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "30": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "3065": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "3066": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "3067": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "3071": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "3077": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "3087": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "3098": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "31": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "3105": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "3108": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "3111": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "3121": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "3129": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "3134": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "3140": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "3142": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "3152": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "31759": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "status": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "31762": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "status": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "3199": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "3224": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "325": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "nice": {
+                    "level": "warning",
+                    "prominent": false
+                },
+                "status": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "3251": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "3252": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "326": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "nice": {
+                    "level": "warning",
+                    "prominent": false
+                },
+                "status": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "327": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "nice": {
+                    "level": "warning",
+                    "prominent": false
+                },
+                "status": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "328": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "nice": {
+                    "level": "warning",
+                    "prominent": false
+                },
+                "status": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "329": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "nice": {
+                    "level": "warning",
+                    "prominent": false
+                },
+                "status": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "3293": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "status": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "33": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "nice": {
+                    "level": "warning",
+                    "prominent": false
+                },
+                "status": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "3361": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "3369": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "34": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "3402": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "34042": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "34077": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "3427": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "3430": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "3434": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "3439": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "34405": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "34429": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "3443": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "3447": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "3448": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "34540": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "nice": {
+                    "level": "warning",
+                    "prominent": false
+                },
+                "status": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "34545": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "3463": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "34646": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "status": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "34650": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "status": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "34652": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "status": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "3473": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "34889": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "status": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "35": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "36": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "36427": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "status": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "37": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "37512": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "status": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "37711": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "38337": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "status": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "3872": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "3873": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "39": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "nice": {
+                    "level": "warning",
+                    "prominent": false
+                },
+                "status": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "3994": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "3997": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "3998": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "4": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "nice": {
+                    "level": "warning",
+                    "prominent": false
+                },
+                "status": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "40": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "4077": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "4078": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "4081": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "40867": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "status": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "4088": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "4090": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "4091": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "4093": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "4095": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "4098": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "4099": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "41": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "4157": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "status": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "42": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "4221": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "42448": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "42537": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "42643": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "42646": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "42666": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "42675": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "42717": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "status": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "42723": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "42731": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "42764": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "42812": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "43": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "43056": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "4307": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "4308": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "43423": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "43861": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "44031": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "nice": {
+                    "level": "warning",
+                    "prominent": false
+                },
+                "status": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "44036": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "status": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "4405": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "status": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "4406": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "status": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "4407": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "status": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "4408": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "status": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "4409": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "status": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "4410": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "status": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "4411": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "status": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "4412": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "status": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "4414": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "status": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "4415": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "status": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "44156": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "status": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "4416": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "status": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "4417": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "status": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "4419": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "status": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "4420": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "status": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "4421": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "status": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "4422": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "status": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "44269": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "status": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "44311": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "status": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "44328": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "status": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "44340": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "status": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "44341": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "status": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "44343": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "status": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "44344": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "status": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "44345": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "status": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "44346": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "status": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "44352": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "status": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "44569": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "44583": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "status": {
+                    "level": "critical",
+                    "prominent": false
+                }
+            },
+            "44584": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "44596": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "44599": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "44696": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "status": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "44702": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "status": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "44740": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "status": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "44920": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "45": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "nice": {
+                    "level": "warning",
+                    "prominent": false
+                },
+                "status": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "46": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "4653": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "nice": {
+                    "level": "warning",
+                    "prominent": false
+                }
+            },
+            "47": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "48": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "48951": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "status": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "49": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "490": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "nice": {
+                    "level": "warning",
+                    "prominent": false
+                },
+                "status": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "491": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "nice": {
+                    "level": "warning",
+                    "prominent": false
+                },
+                "status": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "492": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "nice": {
+                    "level": "warning",
+                    "prominent": false
+                },
+                "status": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "49264": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "status": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "493": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "49465": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "status": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "49578": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "status": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "49635": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "49675": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "status": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "49708": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "49757": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "status": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "49758": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "status": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "49787": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "49839": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "status": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "49844": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "status": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "49868": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "49908": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "nice": {
+                    "level": "warning",
+                    "prominent": false
+                },
+                "status": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "49924": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "status": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "5": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "nice": {
+                    "level": "warning",
+                    "prominent": false
+                },
+                "status": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "50008": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "50064": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "50065": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "50073": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "502": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "nice": {
+                    "level": "warning",
+                    "prominent": false
+                },
+                "status": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "5071": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "nice": {
+                    "level": "warning",
+                    "prominent": false
+                }
+            },
+            "51": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "nice": {
+                    "level": "warning",
+                    "prominent": false
+                },
+                "status": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "52": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "528": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "nice": {
+                    "level": "warning",
+                    "prominent": false
+                },
+                "status": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "53": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "531": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "status": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "532": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "533": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "nice": {
+                    "level": "warning",
+                    "prominent": false
+                },
+                "status": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "54": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "55": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "560": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "status": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "57": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "nice": {
+                    "level": "warning",
+                    "prominent": false
+                },
+                "status": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "58": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "59": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "6": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "nice": {
+                    "level": "warning",
+                    "prominent": false
+                },
+                "status": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "60": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "603": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "61": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "612": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "nice": {
+                    "level": "warning",
+                    "prominent": false
+                }
+            },
+            "63": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "nice": {
+                    "level": "warning",
+                    "prominent": false
+                },
+                "status": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "64": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "65": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "650": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "nice": {
+                    "level": "warning",
+                    "prominent": false
+                },
+                "status": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "651": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "653": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "nice": {
+                    "level": "warning",
+                    "prominent": false
+                },
+                "status": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "654": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "6553": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "6554": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "657": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "66": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "67": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "676": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "nice": {
+                    "level": "warning",
+                    "prominent": false
+                },
+                "status": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "681": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "684": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "nice": {
+                    "level": "warning",
+                    "prominent": false
+                },
+                "status": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "688": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "nice": {
+                    "level": "warning",
+                    "prominent": false
+                },
+                "status": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "689": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "nice": {
+                    "level": "warning",
+                    "prominent": false
+                },
+                "status": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "69": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "nice": {
+                    "level": "warning",
+                    "prominent": false
+                },
+                "status": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "690": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "691": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "nice": {
+                    "level": "warning",
+                    "prominent": false
+                },
+                "status": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "7": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "nice": {
+                    "level": "warning",
+                    "prominent": false
+                },
+                "status": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "70": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "7030": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "71": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "718": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "nice": {
+                    "level": "warning",
+                    "prominent": false
+                },
+                "status": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "72": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "7239": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "7253": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "status": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "7263": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "7296": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "7298": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "nice": {
+                    "level": "warning",
+                    "prominent": false
+                }
+            },
+            "73": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "7302": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "7304": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "7309": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "nice": {
+                    "level": "warning",
+                    "prominent": false
+                }
+            },
+            "731": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "nice": {
+                    "level": "warning",
+                    "prominent": false
+                },
+                "status": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "7319": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "7321": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "nice": {
+                    "level": "warning",
+                    "prominent": false
+                }
+            },
+            "7323": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "7473": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "75": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "nice": {
+                    "level": "warning",
+                    "prominent": false
+                },
+                "status": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "7501": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "7514": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "76": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "769": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "nice": {
+                    "level": "warning",
+                    "prominent": false
+                },
+                "status": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "77": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "7742": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "7761": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "78": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "79": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "794": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "nice": {
+                    "level": "warning",
+                    "prominent": false
+                },
+                "status": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "8": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "nice": {
+                    "level": "warning",
+                    "prominent": false
+                },
+                "status": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "81": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "nice": {
+                    "level": "warning",
+                    "prominent": false
+                },
+                "status": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "82": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "8216": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "8217": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "8219": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "8254": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "827": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "nice": {
+                    "level": "warning",
+                    "prominent": false
+                },
+                "status": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "8273": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "8281": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "829": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "83": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "830": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "831": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "832": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "833": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "8339": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "834": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "835": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "836": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "837": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "838": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "nice": {
+                    "level": "warning",
+                    "prominent": false
+                },
+                "status": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "839": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "84": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "840": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "841": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "842": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "843": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "844": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "845": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "849": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "status": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "85": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "853": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "8624": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "8631": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "8633": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "8652": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "8660": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "8661": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "8674": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "8692": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "8695": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "8696": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "8698": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "87": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "nice": {
+                    "level": "warning",
+                    "prominent": false
+                },
+                "status": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "8708": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "8709": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "8711": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "8715": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "8717": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "8719": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "8720": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "8724": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "8739": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "8741": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "8746": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "8752": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "8764": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "8767": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "8770": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "8790": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "88": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "8871": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "8881": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "89": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "8923": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "8925": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "8947": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "895": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "8954": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "8963": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "8964": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "90": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "9015": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "9016": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "9063": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "9065": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "9066": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "9068": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "9074": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "nice": {
+                    "level": "warning",
+                    "prominent": false
+                }
+            },
+            "9099": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "91": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "9107": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "9118": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "9143": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "93": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "nice": {
+                    "level": "warning",
+                    "prominent": false
+                },
+                "status": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "94": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "944": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "nice": {
+                    "level": "warning",
+                    "prominent": false
+                },
+                "status": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "95": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "96": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "9615": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "9626": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "9655": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "9656": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "9659": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "9670": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "97": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "98": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "status": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "984": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "986": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "987": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "9872": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "988": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "99": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "nice": {
+                    "level": "warning",
+                    "prominent": false
+                },
+                "status": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "9948": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            }
+        },
+        "cpucore": 16,
+        "data": [
+            {
+                "cmdline": [
+                    "/home/nicolargo/dev/glances/.venv/bin/python",
+                    "-m",
+                    "glances",
+                    "-C",
+                    "conf/glances.conf",
+                    "--api-restful-doc"
+                ],
+                "cpu_num": 6,
+                "cpu_percent": 22.1,
+                "cpu_times": {
+                    "children_system": 0.01,
+                    "children_user": 0.0,
+                    "iowait": 0.0,
+                    "system": 0.3,
+                    "user": 0.46
+                },
+                "gids": {
+                    "effective": 1000,
+                    "real": 1000,
+                    "saved": 1000
+                },
+                "io_counters": [
+                    262144,
+                    0,
+                    262144,
+                    0,
+                    1
+                ],
+                "key": "pid",
+                "memory_info": {
+                    "data": 175304704,
+                    "dirty": 0,
+                    "lib": 0,
+                    "rss": 109252608,
+                    "shared": 29569024,
+                    "text": 31211520,
+                    "vms": 590331904
+                },
+                "memory_percent": 0.6879864306264228,
+                "name": "python",
+                "nice": 0,
+                "num_threads": 5,
+                "pid": 50073,
+                "status": "S",
+                "time_since_update": 1.5480759143829346,
+                "username": "nicolargo"
+            },
+            {
+                "cmdline": [],
+                "cpu_num": 0,
+                "cpu_percent": 8.4,
+                "cpu_times": {
+                    "children_system": 0.0,
+                    "children_user": 0.0,
+                    "iowait": 0.0,
+                    "system": 7.46,
+                    "user": 0.0
+                },
+                "gids": {
+                    "effective": 0,
+                    "real": 0,
+                    "saved": 0
+                },
+                "io_counters": [
+                    0,
+                    0,
+                    0,
+                    0,
+                    0
+                ],
+                "key": "pid",
+                "memory_info": {
+                    "data": 0,
+                    "dirty": 0,
+                    "lib": 0,
+                    "rss": 0,
+                    "shared": 0,
+                    "text": 0,
+                    "vms": 0
+                },
+                "memory_percent": 0.0,
+                "name": "irq/9-acpi",
+                "nice": 0,
+                "num_threads": 1,
+                "pid": 128,
+                "status": "S",
+                "time_since_update": 1.5480759143829346,
+                "username": "root"
+            },
+            "... 476 more"
+        ],
+        "disable_virtual_memory": false,
+        "time_since_update": 1.539404999999988
+    }
+
+Fields (``/info`` serves them as JSON):
+
+* ``pid``: Process identifier (PID). (unit is *number*)
+* ``name``: Process name. (unit is *string*)
+* ``username``: Process owner (user name). (unit is *string*)
+* ``status``: Process status (single letter — S sleeping, R running, etc.). (unit is *string*)
+* ``nice``: Process nice value. (unit is *number*)
+* ``num_threads``: Number of threads spawned by the process. (unit is *number*)
+* ``cpu_percent``: Process CPU consumption (can exceed 100% on multi-threaded workloads spread across cores). (unit is *percent*)
+* ``memory_percent``: Process resident memory consumption as a percentage of total RAM. (unit is *percent*)
+* ``cmdline``: Command line of the process (list of argv tokens). (unit is *list*)
+* ``cpu_num``: CPU core number where the process is currently running. (unit is *number*)
+* ``memory_info``: Process memory information (psutil pmem namedtuple). (unit is *byte*)
+* ``cpu_times``: Process CPU times (psutil pcputimes namedtuple). (unit is *second*)
+* ``io_counters``: Process I/O counters (list [read\_bytes, write\_bytes, ..., io\_tag]). (unit is *byte*)
+* ``gids``: Process group IDs (psutil pgids namedtuple). (unit is *number*)
+* ``time_since_update``: Wall-clock interval since the previous engine refresh (seconds). (unit is *second*)
+* ``key``: Name of the primary key field (always \`\`pid\`\`). (unit is *string*)
+* ``cpucore``: Number of logical CPU cores (divisor of the Irix-mode CPU%). (unit is *number*)
+* ``disable_virtual_memory``: Hide the VIRT column (\`[processlist] disable\_virtual\_memory\`). (unit is *boolean*)
+
+Get the thresholds in effect:
+
+.. code-block:: bash
+
+    # curl http://localhost:61208/api/5/processlist/limits
+    {
+        "_categorical": {
+            "nice": {
+                "warning": [
+                    "-1",
+                    "-10",
+                    "-11",
+                    "-12",
+                    "-13",
+                    "-14",
+                    "-15",
+                    "-16",
+                    "-17",
+                    "-18",
+                    "-19",
+                    "-2",
+                    "-20",
+                    "-3",
+                    "-4",
+                    "-5",
+                    "-6",
+                    "-7",
+                    "-8",
+                    "-9",
+                    "1",
+                    "10",
+                    "11",
+                    "12",
+                    "13",
+                    "14",
+                    "15",
+                    "16",
+                    "17",
+                    "18",
+                    "19",
+                    "2",
+                    "3",
+                    "4",
+                    "5",
+                    "6",
+                    "7",
+                    "8",
+                    "9"
+                ]
+            },
+            "status": {
+                "critical": [
+                    "D",
+                    "Z"
+                ],
+                "ok": [
+                    "I",
+                    "P",
+                    "R",
+                    "W"
+                ]
+            }
+        },
+        "cpu_percent": {
+            "careful": 50.0,
+            "critical": 90.0,
+            "warning": 70.0
+        },
+        "memory_percent": {
+            "careful": 50.0,
+            "critical": 90.0,
+            "warning": 70.0
+        }
+    }
+
+GET programlist
+---------------
+
+Get the plugin stats:
+
+.. code-block:: bash
+
+    # curl http://localhost:61208/api/5/programlist
+    {
+        "_key": "name",
+        "_levels": {
+            "(sd-pam)": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "Isolated Servic": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "Isolated Web Co": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "ModemManager": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "NetworkManager": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "Privileged Cont": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "RDD Process": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "Socket Process": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "Utility Process": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "Web Content": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "WebExtensions": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "Xwayland": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "accounts-daemon": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "arc_evict": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "arc_flush": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "arc_prune": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "arc_reap": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "at-spi-bus-launcher": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "at-spi2-registryd": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "avahi-daemon": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "bash": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "bluetoothd": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "boltd": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "card1-crtc0": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "card1-crtc1": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "card1-crtc2": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "card1-crtc3": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "claude": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "claude-agent-acp": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "colord": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "containerd": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "cpuhp/0": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "cpuhp/1": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "cpuhp/10": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "cpuhp/11": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "cpuhp/12": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "cpuhp/13": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "cpuhp/14": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "cpuhp/15": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "cpuhp/2": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "cpuhp/3": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "cpuhp/4": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "cpuhp/5": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "cpuhp/6": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "cpuhp/7": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "cpuhp/8": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "cpuhp/9": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "crashhelper": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "cron": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "cups-browsed": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "cups-proxyd": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "cupsd": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "dbu_evict": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "dbuf_evict": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "dbus": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "dbus-daemon": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "dconf-service": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "dmcrypt_write/252:0": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "dnsmasq": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "dockerd": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "dropbox": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "ecryptfs-kthread": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "evolution-addressbook-factory": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "evolution-alarm-notify": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "evolution-calendar-factory": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "evolution-source-registry": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "firefox": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "forkserver": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "fsidd": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "fusermount3": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "fwupd": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "gcr-ssh-agent": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "gdm-session-worker": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "gdm-wayland-session": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "gdm3": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "ghostty": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "gjs": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "gnome-keyring-daemon": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "gnome-session-ctl": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "gnome-session-init-worker": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "gnome-session-service": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "gnome-shell": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "gnome-shell-calendar-server": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "goa-daemon": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "goa-identity-service": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "gsd-a11y-settings": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "gsd-color": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "gsd-datetime": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "gsd-disk-utility-notify": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "gsd-housekeeping": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "gsd-keyboard": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "gsd-media-keys": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "gsd-power": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "gsd-print-notifications": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "gsd-printer": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "gsd-rfkill": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "gsd-screensaver-proxy": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "gsd-sharing": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "gsd-smartcard": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "gsd-sound": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "gsd-usb-protection": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "gsd-wwan": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "gsd-xsettings": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "gvfs-afc-volume-monitor": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "gvfs-goa-volume-monitor": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "gvfs-gphoto2-volume-monitor": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "gvfs-mtp-volume-monitor": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "gvfs-udisks2-volume-monitor": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "gvfsd": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "gvfsd-dnssd": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "gvfsd-fuse": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "gvfsd-metadata": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "gvfsd-network": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "gvfsd-recent": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "gvfsd-trash": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "hwrng": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "ibus-daemon": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "ibus-engine-simple": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "ibus-extension-gtk3": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "ibus-memconf": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "ibus-portal": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "ibus-x11": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "idle_inject/0": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "idle_inject/1": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "idle_inject/10": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "idle_inject/11": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "idle_inject/12": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "idle_inject/13": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "idle_inject/14": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "idle_inject/15": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "idle_inject/2": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "idle_inject/3": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "idle_inject/4": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "idle_inject/5": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "idle_inject/6": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "idle_inject/7": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "idle_inject/8": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "idle_inject/9": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "iio-sensor-proxy": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "irq/123-pciehp": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "irq/124-pciehp": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "irq/16-processor_thermal_device_pci": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "irq/178-VEN_04F3:00": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "irq/197-iwlwifi:default_queue": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "irq/198-iwlwifi:queue_1": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "irq/199-iwlwifi:queue_2": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "irq/200-iwlwifi:queue_3": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "irq/201-iwlwifi:queue_4": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "irq/202-iwlwifi:queue_5": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "irq/203-iwlwifi:queue_6": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "irq/204-iwlwifi:queue_7": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "irq/205-iwlwifi:queue_8": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "irq/206-iwlwifi:queue_9": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "irq/207-iwlwifi:queue_10": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "irq/208-iwlwifi:queue_11": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "irq/209-iwlwifi:queue_12": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "irq/210-iwlwifi:queue_13": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "irq/211-iwlwifi:queue_14": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "irq/212-iwlwifi:exception": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "irq/213-cs35l41 IRQ1 Controller": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "irq/214-mei_me": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "irq/217-mei_gsc": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "irq/218-mei_gsc": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "irq/233-AudioDSP": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "irq/9-acpi": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "jbd2/dm-1-8": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "jbd2/nvme0n1p2-8": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "kauditd": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "kcompactd0": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "kdevtmpfs": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "khugepaged": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "khungtaskd": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "kprobe-optimizer": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "krfcommd": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "ksmd": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "ksoftirqd/0": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "ksoftirqd/1": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "ksoftirqd/10": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "ksoftirqd/11": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "ksoftirqd/12": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "ksoftirqd/13": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "ksoftirqd/14": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "ksoftirqd/15": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "ksoftirqd/2": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "ksoftirqd/3": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "ksoftirqd/4": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "ksoftirqd/5": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "ksoftirqd/6": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "ksoftirqd/7": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "ksoftirqd/8": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "ksoftirqd/9": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "kswapd0": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "kthreadd": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "kworker/0:0-mm_percpu_wq": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "kworker/0:0H-kblockd": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "kworker/0:1": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "kworker/0:1H-kblockd": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "kworker/10:0-mm_percpu_wq": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "kworker/10:0H-kblockd": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "kworker/10:1-cgroup_release": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "kworker/10:1H-i915_cleanup": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "kworker/10:2-events": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "kworker/10:3-events": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "kworker/11:0-mm_percpu_wq": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "kworker/11:0H-kblockd": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "kworker/11:1-mm_percpu_wq": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "kworker/11:1H-kblockd": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "kworker/11:8-kacpi_notify": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "kworker/12:0": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "kworker/12:0H-kblockd": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "kworker/12:1-mm_percpu_wq": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "kworker/12:1H-i915_cleanup": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "kworker/13:0": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "kworker/13:0H-kblockd": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "kworker/13:1H-i915_cleanup": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "kworker/13:6-mm_percpu_wq": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "kworker/14:0-mm_percpu_wq": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "kworker/14:0H-kblockd": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "kworker/14:1-events": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "kworker/14:1H-i915_cleanup": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "kworker/15:0H-kblockd": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "kworker/15:1-events": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "kworker/15:1H-i915_cleanup": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "kworker/15:2-events": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "kworker/1:0-mm_percpu_wq": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "kworker/1:0H-kblockd": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "kworker/1:1-mm_percpu_wq": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "kworker/1:1H-kblockd": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "kworker/1:2-events": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "kworker/2:0-events": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "kworker/2:0H-kblockd": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "kworker/2:1": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "kworker/2:1H-i915_cleanup": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "kworker/2:3-mm_percpu_wq": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "kworker/3:0H-kblockd": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "kworker/3:1-events": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "kworker/3:1H-kblockd": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "kworker/3:3-mm_percpu_wq": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "kworker/4:0": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "kworker/4:0H-kblockd": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "kworker/4:1-mm_percpu_wq": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "kworker/4:1H-i915_cleanup": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "kworker/4:3-events": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "kworker/5:0-events": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "kworker/5:0H-kblockd": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "kworker/5:1-events": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "kworker/5:1H-kblockd": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "kworker/5:2-events": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "kworker/5:3-events": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "kworker/6:0-i915-unordered": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "kworker/6:0H-kblockd": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "kworker/6:1H-i915_cleanup": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "kworker/6:2-i915-unordered": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "kworker/7:0-events": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "kworker/7:0H-i915_cleanup": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "kworker/7:1-mm_percpu_wq": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "kworker/7:1H-kblockd": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "kworker/8:0-memcg": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "kworker/8:0H-kblockd": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "kworker/8:10-mm_percpu_wq": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "kworker/8:1H-i915_cleanup": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "kworker/9:0-mm_percpu_wq": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "kworker/9:0H-kblockd": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "kworker/9:1-mm_percpu_wq": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "kworker/9:1H-kblockd": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "kworker/9:2-mm_percpu_wq": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "kworker/R-USBC000:00-con1": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "kworker/R-USBC000:00-con2": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "kworker/R-USBC000:00-con3": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "kworker/R-acpi_thermal_pm": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "kworker/R-ata_sff": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "kworker/R-blkcg_punt_bio": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "kworker/R-cfg80211": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "kworker/R-charger_manager": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "kworker/R-devfreq_wq": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "kworker/R-edac-poller": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "kworker/R-ext4-rsv-conversion": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "kworker/R-hfi-updates": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "kworker/R-inet_frag_wq": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "kworker/R-ipv6_addrconf": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "kworker/R-kblockd": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "kworker/R-kcryptd-252:0-1": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "kworker/R-kcryptd_io-252:0-1": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "kworker/R-kdmflush/252:0": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "kworker/R-kdmflush/252:1": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "kworker/R-kintegrityd": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "kworker/R-kstrp": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "kworker/R-kthrotld": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "kworker/R-kvfree_rcu_reclaim": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "kworker/R-md_bitmap": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "kworker/R-md_llbitmap_io": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "kworker/R-md_llbitmap_unplug": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "kworker/R-mld": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "kworker/R-mm_percpu_wq": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "kworker/R-netns": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "kworker/R-nvme-auth-wq": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "kworker/R-nvme-delete-wq": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "kworker/R-nvme-reset-wq": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "kworker/R-nvme-wq": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "kworker/R-quota_events_unbound": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "kworker/R-rcu_gp": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "kworker/R-rpciod": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "kworker/R-slub_flushwq": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "kworker/R-sync_wq": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "kworker/R-tpm_dev_wq": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "kworker/R-ttm": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "kworker/R-writeback": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "kworker/R-xprtiod": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "kworker/u64:0-kcryptd-252:0-1": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "kworker/u64:1-kcryptd-252:0-1": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "kworker/u64:10-kcryptd-252:0-1": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "kworker/u64:11-kcryptd-252:0-1": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "kworker/u64:12-kcryptd-252:0-1": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "kworker/u64:13-kcryptd-252:0-1": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "kworker/u64:14-kcryptd-252:0-1": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "kworker/u64:15-kcryptd-252:0-1": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "kworker/u64:16-kcryptd-252:0-1": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "kworker/u64:2-kcryptd-252:0-1": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "kworker/u64:3-kcryptd-252:0-1": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "kworker/u64:4-kcryptd-252:0-1": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "kworker/u64:5-kcryptd-252:0-1": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "kworker/u64:6-kcryptd-252:0-1": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "kworker/u64:7-kcryptd-252:0-1": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "kworker/u64:8-kcryptd-252:0-1": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "kworker/u64:9-kcryptd-252:0-1": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "kworker/u65:0": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "kworker/u65:2-i915_flip": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "kworker/u65:3-hci0": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "l2arc_feed": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "libvirtd": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "localsearch-3": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "lockd": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "make": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "migration/0": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "migration/1": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "migration/10": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "migration/11": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "migration/12": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "migration/13": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "migration/14": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "migration/15": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "migration/2": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "migration/3": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "migration/4": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "migration/5": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "migration/6": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "migration/7": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "migration/8": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "migration/9": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "mpris-proxy": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "multipassd": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "mutter-x11-frames": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "nfsd": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "nfsdcld": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "ollama": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "oom_reaper": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "pipewire": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "pipewire-pulse": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "polkitd": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "pool_workqueue_release": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "psimon": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "python": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "python3": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "rcu_exp_gp_kthread_worker": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "rcu_exp_par_gp_kthread_worker/0": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "rcu_preempt": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "rcu_tasks_kthread": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "rcu_tasks_rude_kthread": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "rpc.idmapd": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "rpc.mountd": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "rpc.statd": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "rpcbind": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "rsyslogd": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "rtkit-daemon": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "run-cups-browse": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "run-cupsd": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "sd_dummy": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "sd_espeak-ng": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "sd_espeak-ng-mb": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "sh": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "sleep": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "smartd": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "snap": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "snap-store": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "snapd": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "snapd-desktop-integration": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "snmpd": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "speech-dispatcher": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "spi0": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "spl_delay_taskq": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "spl_dynamic_tas": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "spl_kmem_cache": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "spl_system_task": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "ssh-agent": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "switcheroo-control": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "systemd": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "systemd-journald": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "systemd-logind": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "systemd-machined": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "systemd-oomd": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "systemd-resolved": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "systemd-timesyncd": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "systemd-udevd": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "tailscaled": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "terminator": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "thermald": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "udisksd": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "unattended-upgr": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "update-notifier": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "upowerd": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "user-session-helper": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "uuidd": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "uv": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "virtlockd": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "virtlogd": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "watchdogd": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "wireplumber": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "wpa_supplicant": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "xdg-desktop-portal": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "xdg-desktop-portal-gnome": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "xdg-desktop-portal-gtk": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "xdg-document-portal": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "xdg-permission-store": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "z_vdev_file": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "zed": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "zed-editor": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "zvol_tq-0": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "zvol_tq-1": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "zvol_tq-2": {
+                "cpu_percent": {
+                    "level": "ok",
+                    "prominent": false
+                },
+                "memory_percent": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            }
+        },
+        "cpucore": 16,
+        "data": [
+            {
+                "cmdline": [
+                    "python"
+                ],
+                "cpu_percent": 22.1,
+                "cpu_times": {
+                    "children_system": 0.01,
+                    "children_user": 0.0,
+                    "iowait": 0.0,
+                    "system": 0.3,
+                    "user": 0.46
+                },
+                "io_counters": [
+                    262144,
+                    0,
+                    262144,
+                    0,
+                    1
+                ],
+                "memory_info": {
+                    "data": 175304704,
+                    "dirty": 0,
+                    "lib": 0,
+                    "rss": 109252608,
+                    "shared": 29569024,
+                    "text": 31211520,
+                    "vms": 590331904
+                },
+                "memory_percent": 0.6879864306264228,
+                "name": "python",
+                "nice": 0,
+                "nprocs": 1,
+                "num_threads": 5,
+                "status": "S",
+                "time_since_update": 1.5480759143829346,
+                "username": "nicolargo"
+            },
+            {
+                "cmdline": [
+                    "irq/9-acpi"
+                ],
+                "cpu_percent": 8.4,
+                "cpu_times": {
+                    "children_system": 0.0,
+                    "children_user": 0.0,
+                    "iowait": 0.0,
+                    "system": 7.46,
+                    "user": 0.0
+                },
+                "io_counters": [
+                    0,
+                    0,
+                    0,
+                    0,
+                    0
+                ],
+                "memory_info": {
+                    "data": 0,
+                    "dirty": 0,
+                    "lib": 0,
+                    "rss": 0,
+                    "shared": 0,
+                    "text": 0,
+                    "vms": 0
+                },
+                "memory_percent": 0,
+                "name": "irq/9-acpi",
+                "nice": 0,
+                "nprocs": 1,
+                "num_threads": 1,
+                "status": "S",
+                "time_since_update": 1.5480759143829346,
+                "username": "root"
+            },
+            "... 427 more"
+        ],
+        "disable_virtual_memory": false,
+        "time_since_update": 1.5394073209999988
+    }
+
+Fields (``/info`` serves them as JSON):
+
+* ``name``: Program name (shared process name aggregating its threads). (unit is *string*)
+* ``username``: Program owner (user name, '\_' when children differ). (unit is *string*)
+* ``nprocs``: Number of child processes aggregated into this program. (unit is *number*)
+* ``status``: Program status ('\_' when children differ). (unit is *string*)
+* ``nice``: Program nice value ('\_' when children differ). (unit is *number*)
+* ``num_threads``: Total number of threads across the program's children. (unit is *number*)
+* ``cpu_percent``: Program CPU consumption (sum across children — can exceed 100%). (unit is *percent*)
+* ``memory_percent``: Program resident memory consumption (sum across children). (unit is *percent*)
+* ``cmdline``: Command line (the program name, as a single-token list). (unit is *list*)
+* ``memory_info``: Aggregated memory information (dict with rss/vms keys). (unit is *byte*)
+* ``cpu_times``: Aggregated CPU times (dict with user/system keys). (unit is *second*)
+* ``io_counters``: Aggregated I/O counters (concatenated per-child blocks). (unit is *byte*)
+* ``time_since_update``: Wall-clock interval since the previous engine refresh (seconds). (unit is *second*)
+* ``cpucore``: Number of logical CPU cores (divisor of the Irix-mode CPU%). (unit is *number*)
+* ``disable_virtual_memory``: Hide the VIRT column (\`[processlist] disable\_virtual\_memory\`). (unit is *boolean*)
+
+Get the thresholds in effect:
+
+.. code-block:: bash
+
+    # curl http://localhost:61208/api/5/programlist/limits
+    {
+        "cpu_percent": {
+            "careful": 50.0,
+            "critical": 90.0,
+            "warning": 70.0
+        },
+        "memory_percent": {
+            "careful": 50.0,
+            "critical": 90.0,
+            "warning": 70.0
+        }
+    }
+
+GET psutilversion
+-----------------
+
+Get the plugin stats:
+
+.. code-block:: bash
+
+    # curl http://localhost:61208/api/5/psutilversion
+    {
+        "_levels": {},
+        "time_since_update": 1.5394132690000788,
+        "version": "7.2.2"
+    }
+
+Fields (``/info`` serves them as JSON):
+
+* ``version``: psutil version. (unit is *string*)
+
+GET quicklook
+-------------
+
+Get the plugin stats:
+
+.. code-block:: bash
+
+    # curl http://localhost:61208/api/5/quicklook
+    {
+        "_levels": {
+            "cpu": {
+                "level": "ok",
+                "prominent": false
+            },
+            "gpu_proc": {
+                "level": "ok",
+                "prominent": false
+            },
+            "load": {
+                "level": "ok",
+                "prominent": false
+            },
+            "mem": {
+                "level": "ok",
+                "prominent": false
+            },
+            "swap": {
+                "level": "ok",
+                "prominent": false
+            }
+        },
+        "bar_char": "\u25aa",
+        "cpu": 14.5,
+        "cpu_hz": 4475000000,
+        "cpu_hz_current": 837776125,
+        "cpu_log_core": 16,
+        "cpu_name": "13th Gen Intel(R) Core(TM) i7-13620H",
+        "cpu_phys_core": 10,
+        "gpu_proc": 1.0,
+        "load": 2.9,
+        "max_cpu_display": 4,
+        "mem": 39.9,
+        "percpu": [
+            {
+                "cpu_number": 0,
+                "level": "ok",
+                "total": 9.1
+            },
+            {
+                "cpu_number": 1,
+                "level": "ok",
+                "total": 0.0
+            },
+            {
+                "cpu_number": 2,
+                "level": "ok",
+                "total": 1.3
+            },
+            {
+                "cpu_number": 3,
+                "level": "ok",
+                "total": 0.0
+            },
+            {
+                "cpu_number": 4,
+                "level": "careful",
+                "total": 54.7
+            },
+            {
+                "cpu_number": 5,
+                "level": "ok",
+                "total": 2.6
+            },
+            {
+                "cpu_number": 6,
+                "level": "ok",
+                "total": 7.1
+            },
+            {
+                "cpu_number": 7,
+                "level": "ok",
+                "total": 3.9
+            },
+            {
+                "cpu_number": 8,
+                "level": "ok",
+                "total": 48.7
+            },
+            {
+                "cpu_number": 9,
+                "level": "ok",
+                "total": 0.7
+            },
+            {
+                "cpu_number": 10,
+                "level": "ok",
+                "total": 0.6
+            },
+            {
+                "cpu_number": 11,
+                "level": "ok",
+                "total": 0.0
+            },
+            {
+                "cpu_number": 12,
+                "level": "ok",
+                "total": 0.0
+            },
+            {
+                "cpu_number": 13,
+                "level": "critical",
+                "total": 100.0
+            },
+            {
+                "cpu_number": 14,
+                "level": "ok",
+                "total": 0.0
+            },
+            {
+                "cpu_number": 15,
+                "level": "ok",
+                "total": 0.7
+            }
+        ],
+        "percpu_other": {
+            "level": "ok",
+            "total": 1.4083333333333332
+        },
+        "stats_list": [
+            "cpu",
+            "mem",
+            "load"
+        ],
+        "swap": 0.0,
+        "time_since_update": 1.5389812779999374
+    }
+
+Fields (``/info`` serves them as JSON):
+
+* ``cpu``: CPU percent usage. (unit is *percent*)
+* ``mem``: MEM percent usage. (unit is *percent*)
+* ``swap``: SWAP percent usage. (unit is *percent*)
+* ``load``: LOAD percent usage (15 min, normalized by core count). (unit is *percent*)
+* ``gpu_mem``: Average GPU memory consumption. (unit is *percent*)
+* ``gpu_proc``: Average GPU processor consumption. (unit is *percent*)
+* ``percpu``: Per-core CPU usage (list of {cpu\_number, total, level}). (unit is *percent*)
+* ``percpu_other``: Mean + level of the CPU cores hidden by max\_cpu\_display ({total, level}), or None when every core is shown. (unit is *percent*)
+* ``max_cpu_display``: Number of per-core bars shown before collapsing the rest into percpu\_other ([percpu] max\_cpu\_display). (unit is *number*)
+* ``cpu_log_core``: Number of logical CPU cores. (unit is *number*)
+* ``cpu_phys_core``: Number of physical CPU cores. (unit is *number*)
+* ``cpu_name``: CPU name. (unit is *string*)
+* ``cpu_hz_current``: CPU current frequency (Hz). (unit is *hertz*)
+* ``cpu_hz``: CPU max frequency (Hz). (unit is *hertz*)
+* ``stats_list``: Stats displayed as bars, in display order ([quicklook] list). (unit is *string*)
+* ``bar_char``: Character used to fill the bars ([quicklook] bar\_char). (unit is *string*)
+
+Get the thresholds in effect:
+
+.. code-block:: bash
+
+    # curl http://localhost:61208/api/5/quicklook/limits
+    {
+        "cpu": {
+            "careful": 50.0,
+            "critical": 90.0,
+            "warning": 70.0
+        },
+        "gpu_mem": {
+            "careful": 50.0,
+            "critical": 90.0,
+            "warning": 70.0
+        },
+        "gpu_proc": {
+            "careful": 50.0,
+            "critical": 90.0,
+            "warning": 70.0
+        },
+        "load": {
+            "careful": 70.0,
+            "critical": 500.0,
+            "warning": 100.0
+        },
+        "mem": {
+            "careful": 50.0,
+            "critical": 90.0,
+            "warning": 70.0
+        },
+        "swap": {
+            "careful": 50.0,
+            "critical": 90.0,
+            "warning": 70.0
+        }
+    }
+
+Get the last two points of its history (``nb=0`` for all of them):
+
+.. code-block:: bash
+
+    # curl http://localhost:61208/api/5/quicklook/history?nb=2
+    {
+        "series": {
+            "cpu": [
+                18.6,
+                14.5
+            ],
+            "gpu_proc": [
+                0.0,
+                1.0
+            ],
+            "load": [
+                2.9,
+                2.9
+            ],
+            "mem": [
+                39.9,
+                39.9
+            ],
+            "swap": [
+                0.0,
+                0.0
+            ]
+        },
+        "timestamps": [
+            1795862659.714037,
+            1795862661.2530146
+        ]
+    }
+
+GET sensors
+-----------
+
+Get the plugin stats:
+
+.. code-block:: bash
+
+    # curl http://localhost:61208/api/5/sensors
+    {
+        "_key": "label",
+        "_levels": {
+            "Ambient (mean)": {
+                "value": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "CPU": {
+                "value": {
+                    "level": "careful",
+                    "prominent": false
+                }
+            },
+            "Composite": {
+                "value": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "Core (mean)": {
+                "value": {
+                    "level": "careful",
+                    "prominent": false
+                }
+            },
+            "HDD": {
+                "value": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "Package id 0": {
+                "value": {
+                    "level": "careful",
+                    "prominent": false
+                }
+            },
+            "SODIMM": {
+                "value": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "Sensor (mean)": {
+                "value": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "dell_smm (mean)": {
+                "value": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "i915 0": {
+                "value": {
+                    "level": "careful",
+                    "prominent": false
+                }
+            },
+            "iwlwifi_1 0": {
+                "value": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            },
+            "temp": {
+                "value": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            }
+        },
+        "data": [
+            {
+                "critical": null,
+                "label": "Ambient (mean)",
+                "type": "temperature_core",
+                "unit": "C",
+                "value": 39,
+                "warning": 0
+            },
+            {
+                "critical": null,
+                "label": "BAT BAT0",
+                "status": "Charging",
+                "type": "battery",
+                "unit": "%",
+                "value": 74,
+                "warning": null
+            },
+            "... 15 more"
+        ],
+        "time_since_update": 1.3761358730000666
+    }
+
+Fields (``/info`` serves them as JSON):
+
+* ``label``: Sensor label. (unit is *string*)
+* ``type``: Sensor type (temperature\_core, fan\_speed, battery). (unit is *string*)
+* ``unit``: Sensor unit. (unit is *string*)
+* ``value``: Sensor value. (unit is *number*)
+* ``warning``: Hardware warning threshold. (unit is *number*)
+* ``critical``: Hardware critical threshold. (unit is *number*)
+* ``status``: Battery charge status. (unit is *string*)
+
+GET system
+----------
+
+Get the plugin stats:
+
+.. code-block:: bash
+
+    # curl http://localhost:61208/api/5/system
+    {
+        "_levels": {},
+        "hostname": "nicolargo-xps15",
+        "hr_name": "Ubuntu 26.04 64bit / Linux 7.0.0-44-generic",
+        "linux_distro": "Ubuntu 26.04",
+        "os_name": "Linux",
+        "os_version": "7.0.0-44-generic",
+        "platform": "64bit",
+        "time_since_update": 1.3758951400000115
+    }
+
+Fields (``/info`` serves them as JSON):
+
+* ``os_name``: Operating system name. (unit is *string*)
+* ``hostname``: Hostname. (unit is *string*)
+* ``platform``: Platform (32 or 64 bits). (unit is *string*)
+* ``linux_distro``: Linux distribution. (unit is *string*)
+* ``os_version``: Operating system version. (unit is *string*)
+* ``hr_name``: Human readable operating system name. (unit is *string*)
+
+GET uptime
+----------
+
+Get the plugin stats:
+
+.. code-block:: bash
+
+    # curl http://localhost:61208/api/5/uptime
+    {
+        "_levels": {},
+        "seconds": 1848,
+        "time_since_update": 1.3759268920000522
+    }
+
+Fields (``/info`` serves them as JSON):
+
+* ``seconds``: Seconds elapsed since the system booted. (unit is *seconds*)
+
+GET version
+-----------
+
+Get the plugin stats:
+
+.. code-block:: bash
+
+    # curl http://localhost:61208/api/5/version
+    {
+        "_levels": {},
+        "time_since_update": 1.3759269649999624,
+        "version": "5.0.0b2"
+    }
+
+Fields (``/info`` serves them as JSON):
+
+* ``version``: Glances version. (unit is *string*)
+
+GET wifi
+--------
+
+Get the plugin stats:
+
+.. code-block:: bash
+
+    # curl http://localhost:61208/api/5/wifi
+    {
+        "_key": "ssid",
+        "_levels": {
+            "wlp0s20f3": {
+                "quality_level": {
+                    "level": "ok",
+                    "prominent": false
+                }
+            }
+        },
+        "data": [
+            {
+                "quality_level": -62.0,
+                "quality_link": 48.0,
+                "ssid": "wlp0s20f3"
+            }
+        ],
+        "time_since_update": 1.375958055999945
+    }
+
+Fields (``/info`` serves them as JSON):
+
+* ``ssid``: Wi-Fi network name (interface name). (unit is *string*)
+* ``quality_link``: Signal quality level. (unit is *dBm*)
+* ``quality_level``: Signal strength level. (unit is *dBm*)

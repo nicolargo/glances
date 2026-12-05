@@ -74,11 +74,13 @@ class GlancesAmp:
         amp_section = 'amp_' + self.amp_name
         if hasattr(config, 'has_section') and config.has_section(amp_section):
             logger.debug(f"AMP - {self.NAME}: Load configuration")
-            for param, _ in config.items(amp_section):
+            for option, _ in config.items(amp_section):
+                # The option names keep their case: `Enable=true` is `enable`.
+                param = option.lower()
                 try:
-                    self.configs[param] = config.get_float_value(amp_section, param)
+                    self.configs[param] = config.get_float_value(amp_section, option)
                 except ValueError:
-                    self.configs[param] = config.get_value(amp_section, param).split(',')
+                    self.configs[param] = config.get_value(amp_section, option).split(',')
                     if len(self.configs[param]) == 1:
                         self.configs[param] = self.configs[param][0]
                 logger.debug(f"AMP - {self.NAME}: Load parameter: {param} = {self.configs[param]}")
@@ -134,6 +136,25 @@ class GlancesAmp:
     def refresh(self):
         """Return refresh time in seconds for the current application monitoring process."""
         return self.get('refresh')
+
+    def timeout(self):
+        """Return the optional command timeout in seconds, or None.
+
+        Optional `timeout=N` key of the `[amp_<name>]` section. `None` — the
+        default when the key is absent — means no timeout at all, which is the
+        historical v4 behaviour and stays the shipped default. A configured
+        value that cannot be coerced to `float` (e.g. `timeout=10s`) is logged
+        and treated as unset, rather than reaching `Popen.communicate()` /
+        `check_output()` as a string and raising a TypeError there.
+        """
+        value = self.get('timeout')
+        if value is None:
+            return None
+        try:
+            return float(value)
+        except (TypeError, ValueError):
+            logger.warning(f"AMP - {self.NAME}: invalid timeout value {value!r} (must be numeric) — ignoring")
+            return None
 
     def one_line(self):
         """Return True|False if the AMP should be displayed in one line (one_line=true|false)."""

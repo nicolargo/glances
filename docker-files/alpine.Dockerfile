@@ -9,12 +9,14 @@
 # WARNING: the Alpine image version and Python version should be set.
 # Alpine 3.18 tag is a link to the latest 3.18.x version.
 # Be aware that if you change the Alpine version, you may have to change the Python version.
-ARG IMAGE_VERSION=3.24
+ARG IMAGE_VERSION=3.25
 ARG PYTHON_VERSION=3.14
 
 ##############################################################################
 # Base layer to be used for building dependencies and the release images
-FROM alpine:${IMAGE_VERSION} AS base
+# Pinned by digest (the multi-arch manifest list of the tag); Dependabot
+# bumps it (security audit 2026-10-17, S-3).
+FROM alpine:${IMAGE_VERSION}@sha256:be2656061b536c1883c4034790e21d0a09c5aaaf51968b89368a3c0371ea2c9a AS base
 
 RUN <<EOR
 set -e
@@ -105,8 +107,12 @@ COPY docker-bin.sh /usr/local/bin/glances
 RUN chmod a+x /usr/local/bin/glances
 ENV PATH="/venv/bin:$PATH"
 
-# EXPOSE PORT (XMLRPC / WebUI)
-EXPOSE 61209 61208
+# EXPOSE PORT (REST API / WebUI)
+EXPOSE 61208
+
+# Liveness probe for `docker run` users (docker-compose defines its own)
+HEALTHCHECK --interval=30s --timeout=10s --start-period=40s --retries=3 \
+    CMD curl -f http://localhost:61208/healthz || exit 1
 
 # Add glances user
 # RUN addgroup -g 1000 glances && \

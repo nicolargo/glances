@@ -5,7 +5,7 @@
 #
 # SPDX-License-Identifier: LGPL-3.0-only
 
-"""Podman Extension unit for Glances' Containers plugin."""
+"""Podman Engine Monitoring unit for Glances' Containers plugin."""
 
 import time
 from datetime import datetime
@@ -15,6 +15,7 @@ import psutil
 
 from glances.globals import nativestr, pretty_date, replace_special_chars, string_value_to_float
 from glances.logger import logger
+from glances.secure import secure_option
 from glances.stats_streamer import ThreadedIterableStreamer
 
 # Podman library (optional and Linux-only)
@@ -41,6 +42,12 @@ class PodmanContainerStatsFetcher:
         except Exception:
             self._inspect_data = {}
 
+        # Only containers with a healthcheck get a fresh inspect on each refresh
+        # (see health_status), so the others cost no extra API call.
+        self._has_healthcheck = bool(
+            self._inspect_data.get("Config", {}).get("Healthcheck") or self._inspect_data.get("State", {}).get("Health")
+        )
+
         # Previous stats are stored in the self._old_computed_stats variable
         # We store time data to enable rate calculations to avoid complexity for consumers of the APIs exposed.
         self._old_computed_stats = {}
@@ -63,6 +70,17 @@ class PodmanContainerStatsFetcher:
             return None
 
         return stats["Stats"][0]
+
+    def health_status(self) -> str | None:
+        """Return the healthcheck status (starting, healthy or unhealthy), or None."""
+        # The list API used to enumerate containers does not report health, and the
+        # inspect done at start-up is a snapshot, so inspect again (health changes).
+        if not self._has_healthcheck:
+            return None
+        try:
+            return self._container.inspect()["State"]["Health"]["Status"] or None
+        except Exception:
+            return None
 
     @property
     def activity_stats(self) -> dict[str, Any]:
@@ -105,7 +123,7 @@ class PodmanContainerStatsFetcher:
                     stats['cpu']['limit'] = cpu_quota / cpu_period
                 else:
                     # Fallback to the number of available cores
-                    stats['cpu']['limit'] = float(psutil.cpu_count())
+                    stats['cpu']['limit'] = float(psutil.cpu_count() or 1)
 
             stats["memory"]["usage"] = api_stats["MemUsage"]
             stats["memory"]["limit"] = api_stats["MemLimit"]
@@ -154,7 +172,7 @@ class PodmanPodStatsFetcher:
         self._pod_manager = pod_manager
 
         # Threaded Streamer
-        # Temporary patch to get podman extension working
+        # Temporary patch to get podman monitor working
         stats_iterable = (pod_manager.stats(decode=True) for _ in iter(int, 1))
         # WARNING: Podman API doesn't specify the rate at which stats are sent, so we set it to 1 second
         # to avoid overloading the system with stats calculations. With a lot of pods, this can cause some
@@ -200,7 +218,12 @@ class PodmanPodStatsFetcher:
             self._log_debug("Missing CPU usage fields")
             return None
 
-        cpu_usage = string_value_to_float(stats["CPU"].rstrip("%"))
+        try:
+            cpu_usage = string_value_to_float(stats["CPU"].rstrip("%"))
+        except (AttributeError, KeyError, ValueError) as e:
+            self._log_debug("Compute CPU usage failed", e)
+            return None
+
         return {"total": cpu_usage}
 
     def _get_memory_stats(self, stats) -> dict | None:
@@ -218,7 +241,7 @@ class PodmanPodStatsFetcher:
         try:
             usage = string_value_to_float(usage_str)
             limit = string_value_to_float(limit_str)
-        except ValueError as e:
+        except (KeyError, ValueError) as e:
             self._log_debug("Compute MEM usage failed", e)
             return None
 
@@ -243,7 +266,7 @@ class PodmanPodStatsFetcher:
         try:
             rx = string_value_to_float(rx_str)
             tx = string_value_to_float(tx_str)
-        except ValueError as e:
+        except (KeyError, ValueError) as e:
             self._log_debug("Compute MEM usage failed", e)
             return None
 
@@ -269,7 +292,7 @@ class PodmanPodStatsFetcher:
         try:
             ior = string_value_to_float(ior_str)
             iow = string_value_to_float(iow_str)
-        except ValueError as e:
+        except (KeyError, ValueError) as e:
             self._log_debug("Compute BlockIO usage failed", e)
             return None
 
@@ -277,21 +300,23 @@ class PodmanPodStatsFetcher:
         return {"ior": ior, "iow": iow, "time_since_update": 1}
 
 
-class PodmanExtension:
-    """Glances' Containers Plugin's Docker Extension unit"""
+class PodmanEngineMonitor:
+    """Glances' Containers Plugin's Podman Engine Monitoring unit"""
 
+    ENGINE = "podman"
     CONTAINER_ACTIVE_STATUS = ["running", "healthy", "paused"]
 
-    def __init__(self, podman_sock):
+    def __init__(self, url: str):
         self.disable = disable_plugin_podman
         if self.disable:
-            raise Exception("Missing libs required to run Podman Extension (Containers)")
+            raise Exception("Missing libs required to run PodmanEngineMonitor (Containers)")
 
         self.display_error = True
 
         self.client = None
         self.ext_name = "containers (Podman)"
-        self.podman_sock = podman_sock
+        self.url = url
+        self.engine_url = secure_option('url', self.url)
         self.pods_stats_fetcher = None
         self.container_stats_fetchers = {}
 
@@ -304,7 +329,7 @@ class PodmanExtension:
     def connect(self):
         """Connect to Podman."""
         try:
-            self.client = PodmanClient(base_url=self.podman_sock)
+            self.client = PodmanClient(base_url=self.url)
             # PodmanClient works lazily, so make a ping to determine if socket is open
             self.client.ping()
         except Exception as e:
@@ -404,6 +429,8 @@ class PodmanExtension:
         # Init the stats for the current container
         stats = {
             "key": self.key,
+            "engine": self.ENGINE,
+            "engine_url": self.engine_url,
             "name": nativestr(container.name),
             "id": container.id,
             "image": self._get_image(container),
@@ -422,11 +449,18 @@ class PodmanExtension:
             "network_tx": None,
             "ports": "",
             "uptime": None,
+            "started_at": None,
         }
 
         stats_fetcher = self.container_stats_fetchers[container.id]
         activity_stats = stats_fetcher.activity_stats
         stats.update(activity_stats)
+
+        # Show the healthcheck status in place of the run state, like the Docker
+        # engine does. The run state is kept apart for the activity check below.
+        state = container.attrs["State"]
+        if state == "running":
+            stats["status"] = stats_fetcher.health_status() or state
 
         # Additional fields
         stats["cpu_percent"] = stats["cpu"].get("total")
@@ -447,6 +481,9 @@ class PodmanExtension:
 
         started_at = datetime.fromtimestamp(container.attrs["StartedAt"])
         stats["uptime"] = pretty_date(started_at)
+        # Podman keeps StartedAt after the container stops
+        if state in self.CONTAINER_ACTIVE_STATUS:
+            stats["started_at"] = int(container.attrs["StartedAt"])
 
         # Manage special chars in command (see issue#2733)
         stats["command"] = replace_special_chars(" ".join(stats["command"]))

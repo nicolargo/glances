@@ -6,6 +6,7 @@ include README.rst
 include README-pypi.rst
 include SECURITY.md
 include conf/glances.conf
+include conf/sample_theme.css
 include conf/fetch-templates/*.jinja
 include requirements.txt
 include all-requirements.txt
@@ -14,3 +15,4 @@ recursive-include glances *.py
 recursive-include glances/outputs/static *
 global-exclude __pycache__/*
 global-exclude *.py[co]
+prune glances/outputs/static/node_modules
