@@ -353,7 +353,7 @@ Get plugin stats::
       "refresh": 3.0,
       "regex": True,
       "result": None,
-      "timer": 0.36092519760131836},
+      "timer": 0.3631746768951416},
      {"count": 0,
       "countmax": 20.0,
       "countmin": None,
@@ -362,7 +362,7 @@ Get plugin stats::
       "refresh": 3.0,
       "regex": True,
       "result": None,
-      "timer": 0.3608698844909668}]
+      "timer": 0.36311817169189453}]
 
 Fields descriptions:
 
@@ -390,7 +390,7 @@ Get a specific item when field matches the given value::
                   "refresh": 3.0,
                   "regex": True,
                   "result": None,
-                  "timer": 0.36092519760131836}]}
+                  "timer": 0.3631746768951416}]}
 
 GET cloud
 ---------
@@ -431,54 +431,7 @@ GET containers
 Get plugin stats::
 
     # curl http://localhost:61208/api/4/containers
-    [{"command": "glances -w --disable-webui",
-      "cpu": {"total": 0.0},
-      "cpu_limit": None,
-      "cpu_percent": 0.0,
-      "created": "2026-11-01T14:27:12.42921898Z",
-      "engine": "docker",
-      "id": "2d2cef56a9b9bfb492ce5461fe53b476686044ddc2463729267c8835d3ec132e",
-      "image": ["nicolargo/glances:latest"],
-      "io": {"cumulative_ior": 69013504, "cumulative_iow": 71602176},
-      "io_rx": None,
-      "io_wx": None,
-      "key": "name",
-      "memory": {"inactive_file": 2002944, "limit": 134217728, "usage": 16633856},
-      "memory_inactive_file": 2002944,
-      "memory_limit": 134217728,
-      "memory_percent": None,
-      "memory_usage": 16633856,
-      "name": "demo-glances",
-      "network": {"cumulative_rx": 305167, "cumulative_tx": 126},
-      "network_rx": None,
-      "network_tx": None,
-      "ports": "61208/tcp,61209/tcp",
-      "status": "running",
-      "uptime": "5 days"},
-     {"command": "/entrypoint.sh --api.insecure=true",
-      "cpu": {"total": 0.0},
-      "cpu_limit": None,
-      "cpu_percent": 0.0,
-      "created": "2026-11-01T14:27:12.111165737Z",
-      "engine": "docker",
-      "id": "093847b766d3b475461a7289a90c0ac62cb984cf9098302ee4583eecab659b01",
-      "image": ["traefik:latest,traefik:v3.6"],
-      "io": {},
-      "io_rx": None,
-      "io_wx": None,
-      "key": "name",
-      "memory": {},
-      "memory_inactive_file": None,
-      "memory_limit": None,
-      "memory_percent": None,
-      "memory_usage": None,
-      "name": "demo-proxy",
-      "network": {},
-      "network_rx": None,
-      "network_tx": None,
-      "ports": "80/tcp",
-      "status": "running",
-      "uptime": "5 days"}]
+    []
 
 Fields descriptions:
 
@@ -502,42 +455,6 @@ Fields descriptions:
 * **engine**: Container engine (Docker, Podman, and LXD are currently supported) (unit is *None*)
 * **pod_name**: Pod name (only with Podman) (unit is *None*)
 * **pod_id**: Pod ID (only with Podman) (unit is *None*)
-
-Get a specific field::
-
-    # curl http://localhost:61208/api/4/containers/name
-    {"name": ["demo-glances", "demo-proxy", "demo-cron", "demo-worker", "demo-web"]}
-
-Get a specific item when field matches the given value::
-
-    # curl http://localhost:61208/api/4/containers/name/value/demo-glances
-    {"demo-glances": [{"command": "glances -w --disable-webui",
-                       "cpu": {"total": 0.0},
-                       "cpu_limit": None,
-                       "cpu_percent": 0.0,
-                       "created": "2026-11-01T14:27:12.42921898Z",
-                       "engine": "docker",
-                       "id": "2d2cef56a9b9bfb492ce5461fe53b476686044ddc2463729267c8835d3ec132e",
-                       "image": ["nicolargo/glances:latest"],
-                       "io": {"cumulative_ior": 69013504,
-                              "cumulative_iow": 71602176},
-                       "io_rx": None,
-                       "io_wx": None,
-                       "key": "name",
-                       "memory": {"inactive_file": 2002944,
-                                  "limit": 134217728,
-                                  "usage": 16633856},
-                       "memory_inactive_file": 2002944,
-                       "memory_limit": 134217728,
-                       "memory_percent": None,
-                       "memory_usage": 16633856,
-                       "name": "demo-glances",
-                       "network": {"cumulative_rx": 305167, "cumulative_tx": 126},
-                       "network_rx": None,
-                       "network_tx": None,
-                       "ports": "61208/tcp,61209/tcp",
-                       "status": "running",
-                       "uptime": "5 days"}]}
 
 GET core
 --------
@@ -564,19 +481,19 @@ Get plugin stats::
 
     # curl http://localhost:61208/api/4/cpu
     {"cpucore": 16,
-     "ctx_switches": 372509984,
+     "ctx_switches": 22476026,
      "guest": 0.0,
-     "idle": 93.3,
-     "interrupts": 258853341,
-     "iowait": 0.4,
+     "idle": 93.0,
+     "interrupts": 13354950,
+     "iowait": 0.3,
      "irq": 0.0,
      "nice": 0.0,
-     "soft_interrupts": 92737575,
+     "soft_interrupts": 6510717,
      "steal": 0.0,
      "syscalls": 0,
-     "system": 2.8,
-     "total": 6.1,
-     "user": 3.5}
+     "system": 3.5,
+     "total": 5.6,
+     "user": 3.2}
 
 Fields descriptions:
 
@@ -612,7 +529,7 @@ Fields descriptions:
 Get a specific field::
 
     # curl http://localhost:61208/api/4/cpu/total
-    {"total": 6.1}
+    {"total": 5.6}
 
 GET diskio
 ----------
@@ -622,20 +539,20 @@ Get plugin stats::
     # curl http://localhost:61208/api/4/diskio
     [{"disk_name": "nvme0n1",
       "key": "disk_name",
-      "read_bytes": 90079228928,
-      "read_count": 4653814,
+      "read_bytes": 9808519680,
+      "read_count": 580579,
       "read_latency": 0,
-      "read_time": 703511,
-      "write_bytes": 56741917696,
-      "write_count": 4564200,
+      "read_time": 73499,
+      "write_bytes": 7978550272,
+      "write_count": 300405,
       "write_latency": 0,
-      "write_time": 2993031},
+      "write_time": 298591},
      {"disk_name": "nvme0n1p1",
       "key": "disk_name",
-      "read_bytes": 20869632,
-      "read_count": 1379,
+      "read_bytes": 6620160,
+      "read_count": 623,
       "read_latency": 0,
-      "read_time": 429,
+      "read_time": 200,
       "write_bytes": 5120,
       "write_count": 3,
       "write_latency": 0,
@@ -681,14 +598,14 @@ Get a specific item when field matches the given value::
     # curl http://localhost:61208/api/4/diskio/disk_name/value/nvme0n1
     {"nvme0n1": [{"disk_name": "nvme0n1",
                   "key": "disk_name",
-                  "read_bytes": 90079228928,
-                  "read_count": 4653814,
+                  "read_bytes": 9808519680,
+                  "read_count": 580579,
                   "read_latency": 0,
-                  "read_time": 703511,
-                  "write_bytes": 56741917696,
-                  "write_count": 4564200,
+                  "read_time": 73499,
+                  "write_bytes": 7978550272,
+                  "write_count": 300405,
                   "write_latency": 0,
-                  "write_time": 2993031}]}
+                  "write_time": 298591}]}
 
 GET folders
 -----------
@@ -715,23 +632,14 @@ Get plugin stats::
 
     # curl http://localhost:61208/api/4/fs
     [{"device_name": "/dev/mapper/ubuntu--vg-ubuntu--lv",
-      "free": 439650201600,
+      "free": 432082542592,
       "fs_type": "ext4",
       "key": "mnt_point",
       "mnt_point": "/",
       "options": "rw,relatime",
-      "percent": 53.9,
+      "percent": 54.6,
       "size": 1003736440832,
-      "used": 513023733760},
-     {"device_name": "zsfpool",
-      "free": 41680896,
-      "fs_type": "zfs",
-      "key": "mnt_point",
-      "mnt_point": "/zsfpool",
-      "options": "rw,relatime,xattr,noacl,casesensitive",
-      "percent": 0.3,
-      "size": 41811968,
-      "used": 131072}]
+      "used": 520591392768}]
 
 Fields descriptions:
 
@@ -747,20 +655,20 @@ Fields descriptions:
 Get a specific field::
 
     # curl http://localhost:61208/api/4/fs/mnt_point
-    {"mnt_point": ["/", "/zsfpool"]}
+    {"mnt_point": ["/"]}
 
 Get a specific item when field matches the given value::
 
     # curl http://localhost:61208/api/4/fs/mnt_point/value//
     {"/": [{"device_name": "/dev/mapper/ubuntu--vg-ubuntu--lv",
-            "free": 439650201600,
+            "free": 432082542592,
             "fs_type": "ext4",
             "key": "mnt_point",
             "mnt_point": "/",
             "options": "rw,relatime",
-            "percent": 53.9,
+            "percent": 54.6,
             "size": 1003736440832,
-            "used": 513023733760}]}
+            "used": 520591392768}]}
 
 GET gpu
 -------
@@ -858,9 +766,9 @@ Get plugin stats::
 
     # curl http://localhost:61208/api/4/load
     {"cpucore": 16,
-     "min1": 0.09912109375,
-     "min15": 0.49658203125,
-     "min5": 0.30126953125}
+     "min1": 0.189453125,
+     "min15": 0.7353515625,
+     "min5": 0.5693359375}
 
 Fields descriptions:
 
@@ -875,7 +783,7 @@ Fields descriptions:
 Get a specific field::
 
     # curl http://localhost:61208/api/4/load/min1
-    {"min1": 0.09912109375}
+    {"min1": 0.189453125}
 
 GET mem
 -------
@@ -883,19 +791,19 @@ GET mem
 Get plugin stats::
 
     # curl http://localhost:61208/api/4/mem
-    {"active": 5618900992,
-     "available": 5312361320,
-     "buffers": 189157376,
-     "cached": 5207075176,
-     "free": 1938235392,
-     "inactive": 5645029376,
-     "percent": 66.5,
-     "percent_max": 66.5,
-     "percent_mean": 66.5,
-     "percent_min": 66.5,
-     "shared": 2212753408,
-     "total": 15880077312,
-     "used": 10567715992}
+    {"active": 5184770048,
+     "available": 6493158528,
+     "buffers": 227987456,
+     "cached": 6717140736,
+     "free": 1805037568,
+     "inactive": 6073085952,
+     "percent": 59.1,
+     "percent_max": 59.1,
+     "percent_mean": 59.1,
+     "percent_min": 59.1,
+     "shared": 1599307776,
+     "total": 15880048640,
+     "used": 9386890112}
 
 Fields descriptions:
 
@@ -917,7 +825,7 @@ Fields descriptions:
 Get a specific field::
 
     # curl http://localhost:61208/api/4/mem/total
-    {"total": 15880077312}
+    {"total": 15880048640}
 
 GET memswap
 -----------
@@ -925,13 +833,13 @@ GET memswap
 Get plugin stats::
 
     # curl http://localhost:61208/api/4/memswap
-    {"free": 300818432,
-     "percent": 93.0,
-     "sin": 6173777920,
-     "sout": 12652376064,
+    {"free": 4139077632,
+     "percent": 3.6,
+     "sin": 1306624,
+     "sout": 127332352,
      "time_since_update": 1,
      "total": 4294963200,
-     "used": 3994144768}
+     "used": 155885568}
 
 Fields descriptions:
 
@@ -973,32 +881,32 @@ Get plugin stats::
     # curl http://localhost:61208/api/4/network
     [{"alias": None,
       "bytes_all": 0,
-      "bytes_all_gauge": 7309445327,
+      "bytes_all_gauge": 1457375718,
       "bytes_all_rate_per_sec": 0,
       "bytes_recv": 0,
-      "bytes_recv_gauge": 6987071539,
+      "bytes_recv_gauge": 1427070292,
       "bytes_recv_rate_per_sec": 0,
       "bytes_sent": 0,
-      "bytes_sent_gauge": 322373788,
+      "bytes_sent_gauge": 30305426,
       "bytes_sent_rate_per_sec": 0,
       "interface_name": "wlp0s20f3",
       "key": "interface_name",
       "speed": 0,
-      "time_since_update": 0.3671844005584717},
+      "time_since_update": 0.36974525451660156},
      {"alias": None,
       "bytes_all": 0,
-      "bytes_all_gauge": 262833788,
+      "bytes_all_gauge": 21614,
       "bytes_all_rate_per_sec": 0,
       "bytes_recv": 0,
-      "bytes_recv_gauge": 14485978,
+      "bytes_recv_gauge": 1703,
       "bytes_recv_rate_per_sec": 0,
       "bytes_sent": 0,
-      "bytes_sent_gauge": 248347810,
+      "bytes_sent_gauge": 19911,
       "bytes_sent_rate_per_sec": 0,
-      "interface_name": "mpqemubrzone1",
+      "interface_name": "tailscale0",
       "key": "interface_name",
-      "speed": 10485760000,
-      "time_since_update": 0.3671844005584717}]
+      "speed": 0,
+      "time_since_update": 0.36974525451660156}]
 
 Fields descriptions:
 
@@ -1020,32 +928,25 @@ Fields descriptions:
 Get a specific field::
 
     # curl http://localhost:61208/api/4/network/interface_name
-    {"interface_name": ["wlp0s20f3",
-                        "mpqemubrzone1",
-                        "tap-8d309783ee6",
-                        "vethbb96160",
-                        "veth3fcc384",
-                        "veth06fea35",
-                        "vethe283311",
-                        "veth7dbcb71"]}
+    {"interface_name": ["wlp0s20f3", "tailscale0"]}
 
 Get a specific item when field matches the given value::
 
     # curl http://localhost:61208/api/4/network/interface_name/value/wlp0s20f3
     {"wlp0s20f3": [{"alias": None,
                     "bytes_all": 0,
-                    "bytes_all_gauge": 7309445327,
+                    "bytes_all_gauge": 1457375718,
                     "bytes_all_rate_per_sec": 0,
                     "bytes_recv": 0,
-                    "bytes_recv_gauge": 6987071539,
+                    "bytes_recv_gauge": 1427070292,
                     "bytes_recv_rate_per_sec": 0,
                     "bytes_sent": 0,
-                    "bytes_sent_gauge": 322373788,
+                    "bytes_sent_gauge": 30305426,
                     "bytes_sent_rate_per_sec": 0,
                     "interface_name": "wlp0s20f3",
                     "key": "interface_name",
                     "speed": 0,
-                    "time_since_update": 0.3671844005584717}]}
+                    "time_since_update": 0.36974525451660156}]}
 
 GET now
 -------
@@ -1053,7 +954,7 @@ GET now
 Get plugin stats::
 
     # curl http://localhost:61208/api/4/now
-    {"custom": "2026-11-07 11:19:17 CET", "iso": "2026-11-07T11:19:17+01:00"}
+    {"custom": "2026-12-05 09:56:54 CET", "iso": "2026-12-05T09:56:54+01:00"}
 
 Fields descriptions:
 
@@ -1063,7 +964,7 @@ Fields descriptions:
 Get a specific field::
 
     # curl http://localhost:61208/api/4/now/iso
-    {"iso": "2026-11-07T11:19:17+01:00"}
+    {"iso": "2026-12-05T09:56:54+01:00"}
 
 GET npu
 -------
@@ -1097,7 +998,7 @@ Get plugin stats::
       "dpc": None,
       "guest": 0.0,
       "guest_nice": 0.0,
-      "idle": 29.0,
+      "idle": 26.0,
       "interrupt": None,
       "iowait": 0.0,
       "irq": 0.0,
@@ -1105,14 +1006,14 @@ Get plugin stats::
       "nice": 0.0,
       "softirq": 0.0,
       "steal": 0.0,
-      "system": 6.0,
-      "total": 71.0,
+      "system": 10.0,
+      "total": 74.0,
       "user": 0.0},
      {"cpu_number": 1,
       "dpc": None,
       "guest": 0.0,
       "guest_nice": 0.0,
-      "idle": 35.0,
+      "idle": 36.0,
       "interrupt": None,
       "iowait": 0.0,
       "irq": 0.0,
@@ -1121,7 +1022,7 @@ Get plugin stats::
       "softirq": 0.0,
       "steal": 0.0,
       "system": 0.0,
-      "total": 65.0,
+      "total": 64.0,
       "user": 0.0}]
 
 Fields descriptions:
@@ -1158,7 +1059,7 @@ Get plugin stats::
       "port": 0,
       "refresh": 30,
       "rtt_warning": None,
-      "status": 0.011581,
+      "status": 0.007602,
       "timeout": 3}]
 
 Fields descriptions:
@@ -1187,7 +1088,7 @@ Get a specific item when field matches the given value::
                       "port": 0,
                       "refresh": 30,
                       "rtt_warning": None,
-                      "status": 0.011581,
+                      "status": 0.007602,
                       "timeout": 3}]}
 
 GET processcount
@@ -1198,9 +1099,9 @@ Get plugin stats::
     # curl http://localhost:61208/api/4/processcount
     {"pid_max": 4194304,
      "running": 1,
-     "sleeping": 432,
-     "thread": 2226,
-     "total": 587}
+     "sleeping": 321,
+     "thread": 1771,
+     "total": 470}
 
 Fields descriptions:
 
@@ -1213,7 +1114,7 @@ Fields descriptions:
 Get a specific field::
 
     # curl http://localhost:61208/api/4/processcount/total
-    {"total": 587}
+    {"total": 470}
 
 GET processlist
 ---------------
@@ -1225,9 +1126,9 @@ Get plugin stats::
                   "-contentproc",
                   "-isForBrowser",
                   "-prefsHandle",
-                  "0:53991",
+                  "0:46600",
                   "-prefMapHandle",
-                  "1:302094",
+                  "1:302054",
                   "-jsInitHandle",
                   "2:162336",
                   "-parentBuildID",
@@ -1239,11 +1140,11 @@ Get plugin stats::
                   "-ipcHandle",
                   "5",
                   "-initialChannelId",
-                  "{7d45708b-c97d-4fb3-88df-39d4e23c5669}",
+                  "{c4a5b28c-62de-4cc4-8662-9d46a53570fe}",
                   "-parentPid",
-                  "12802",
+                  "12487",
                   "-crashHelperPid",
-                  "13385",
+                  "12577",
                   "-crashHelper",
                   "6",
                   "-crashReporter",
@@ -1254,54 +1155,54 @@ Get plugin stats::
                   "/snap/firefox/8995/usr/lib/firefox/browser/omni.ja",
                   "-appDir",
                   "/snap/firefox/8995/usr/lib/firefox/browser",
-                  "9",
+                  "5",
                   "tab"],
       "cpu_percent": 0.0,
       "cpu_times": {"children_system": 0.0,
                     "children_user": 0.0,
                     "iowait": 0.0,
-                    "system": 86.0,
-                    "user": 894.66},
+                    "system": 11.9,
+                    "user": 106.68},
       "gids": {"effective": 1000, "real": 1000, "saved": 1000},
-      "io_counters": [696122368, 0, 0, 0, 0],
+      "io_counters": [10012672, 0, 0, 0, 0],
       "key": "pid",
-      "memory_info": {"data": 2253176832,
+      "memory_info": {"data": 1042354176,
                       "dirty": 0,
                       "lib": 0,
-                      "rss": 1711022080,
-                      "shared": 136683520,
+                      "rss": 868487168,
+                      "shared": 99110912,
                       "text": 475136,
-                      "vms": 5169819648},
-      "memory_percent": 10.774645780263567,
-      "name": "Isolated Web Co",
+                      "vms": 8137052160},
+      "memory_percent": 5.469046019244435,
+      "name": "WebExtensions",
       "nice": 0,
-      "num_threads": 35,
-      "pid": 14387,
+      "num_threads": 27,
+      "pid": 12953,
       "status": "S",
       "time_since_update": 1,
       "username": "nicolargo"},
      {"cmdline": ["/snap/firefox/8995/usr/lib/firefox/firefox"],
       "cpu_percent": 0.0,
-      "cpu_times": {"children_system": 1.39,
-                    "children_user": 0.2,
+      "cpu_times": {"children_system": 0.57,
+                    "children_user": 0.17,
                     "iowait": 0.0,
-                    "system": 793.28,
-                    "user": 2950.38},
+                    "system": 93.08,
+                    "user": 372.54},
       "gids": {"effective": 1000, "real": 1000, "saved": 1000},
-      "io_counters": [5206449152, 8515719168, 0, 0, 0],
+      "io_counters": [922041344, 1015877632, 0, 0, 0],
       "key": "pid",
-      "memory_info": {"data": 1126498304,
+      "memory_info": {"data": 858509312,
                       "dirty": 0,
                       "lib": 0,
-                      "rss": 731553792,
-                      "shared": 220839936,
+                      "rss": 812617728,
+                      "shared": 304734208,
                       "text": 475136,
-                      "vms": 30564855808},
-      "memory_percent": 4.606739486382672,
+                      "vms": 12766560256},
+      "memory_percent": 5.1172244268390354,
       "name": "firefox",
       "nice": 0,
-      "num_threads": 136,
-      "pid": 12802,
+      "num_threads": 116,
+      "pid": 12487,
       "status": "S",
       "time_since_update": 1,
       "username": "nicolargo"}]
@@ -1329,62 +1230,52 @@ GET programlist
 Get plugin stats::
 
     # curl http://localhost:61208/api/4/programlist
-    [{"childrens": [14387,
-                    14174,
-                    14500,
-                    937953,
-                    918349,
-                    918858,
-                    941353,
-                    940988,
-                    924717,
-                    976163,
-                    915185],
-      "cmdline": ["Isolated Web Co"],
+    [{"childrens": [12953],
+      "cmdline": ["WebExtensions"],
       "cpu_percent": 0,
       "cpu_times": {"children_system": 0.0,
                     "children_user": 0.0,
                     "iowait": 0.0,
-                    "system": 249.82,
-                    "user": 2223.72},
-      "io_counters": [1968026624, 0, 0, 0, 0],
-      "memory_info": {"data": 8280002560,
+                    "system": 11.9,
+                    "user": 106.68},
+      "io_counters": [10012672, 0, 0, 0, 0],
+      "memory_info": {"data": 1042354176,
                       "dirty": 0,
                       "lib": 0,
-                      "rss": 5130362880,
-                      "shared": 901181440,
-                      "text": 5226496,
-                      "vms": 39519309824},
-      "memory_percent": 32.30691374608844,
-      "name": "Isolated Web Co",
+                      "rss": 868487168,
+                      "shared": 99110912,
+                      "text": 475136,
+                      "vms": 8137052160},
+      "memory_percent": 5.469046019244435,
+      "name": "WebExtensions",
       "nice": 0,
-      "nprocs": 11,
-      "num_threads": 346,
+      "nprocs": 1,
+      "num_threads": 27,
       "pid": "_",
       "status": "S",
       "time_since_update": 1,
       "username": "nicolargo"},
-     {"childrens": [12802],
+     {"childrens": [12487],
       "cmdline": ["firefox"],
       "cpu_percent": 0,
-      "cpu_times": {"children_system": 1.39,
-                    "children_user": 0.2,
+      "cpu_times": {"children_system": 0.57,
+                    "children_user": 0.17,
                     "iowait": 0.0,
-                    "system": 793.28,
-                    "user": 2950.38},
-      "io_counters": [5206449152, 8515719168, 0, 0, 0],
-      "memory_info": {"data": 1126498304,
+                    "system": 93.08,
+                    "user": 372.54},
+      "io_counters": [922041344, 1015877632, 0, 0, 0],
+      "memory_info": {"data": 858509312,
                       "dirty": 0,
                       "lib": 0,
-                      "rss": 731553792,
-                      "shared": 220839936,
+                      "rss": 812617728,
+                      "shared": 304734208,
                       "text": 475136,
-                      "vms": 30564855808},
-      "memory_percent": 4.606739486382672,
+                      "vms": 12766560256},
+      "memory_percent": 5.1172244268390354,
       "name": "firefox",
       "nice": 0,
       "nprocs": 1,
-      "num_threads": 136,
+      "num_threads": 116,
       "pid": "_",
       "status": "S",
       "time_since_update": 1,
@@ -1421,21 +1312,21 @@ GET quicklook
 Get plugin stats::
 
     # curl http://localhost:61208/api/4/quicklook
-    {"cpu": 6.1,
+    {"cpu": 5.6,
      "cpu_hz": 4475000000.0,
-     "cpu_hz_current": 862863999.9999999,
+     "cpu_hz_current": 1121420312.5,
      "cpu_log_core": 16,
      "cpu_name": "13th Gen Intel(R) Core(TM) i7-13620H",
      "cpu_phys_core": 10,
      "gpu_mem": 0,
      "gpu_proc": 0,
-     "load": 3.1,
-     "mem": 66.5,
+     "load": 4.6,
+     "mem": 59.1,
      "percpu": [{"cpu_number": 0,
                  "dpc": None,
                  "guest": 0.0,
                  "guest_nice": 0.0,
-                 "idle": 29.0,
+                 "idle": 26.0,
                  "interrupt": None,
                  "iowait": 0.0,
                  "irq": 0.0,
@@ -1443,14 +1334,14 @@ Get plugin stats::
                  "nice": 0.0,
                  "softirq": 0.0,
                  "steal": 0.0,
-                 "system": 6.0,
-                 "total": 71.0,
+                 "system": 10.0,
+                 "total": 74.0,
                  "user": 0.0},
                 {"cpu_number": 1,
                  "dpc": None,
                  "guest": 0.0,
                  "guest_nice": 0.0,
-                 "idle": 35.0,
+                 "idle": 36.0,
                  "interrupt": None,
                  "iowait": 0.0,
                  "irq": 0.0,
@@ -1459,13 +1350,13 @@ Get plugin stats::
                  "softirq": 0.0,
                  "steal": 0.0,
                  "system": 0.0,
-                 "total": 65.0,
+                 "total": 64.0,
                  "user": 0.0},
                 {"cpu_number": 2,
                  "dpc": None,
                  "guest": 0.0,
                  "guest_nice": 0.0,
-                 "idle": 34.0,
+                 "idle": 36.0,
                  "interrupt": None,
                  "iowait": 0.0,
                  "irq": 0.0,
@@ -1473,8 +1364,8 @@ Get plugin stats::
                  "nice": 0.0,
                  "softirq": 0.0,
                  "steal": 0.0,
-                 "system": 1.0,
-                 "total": 66.0,
+                 "system": 0.0,
+                 "total": 64.0,
                  "user": 0.0},
                 {"cpu_number": 3,
                  "dpc": None,
@@ -1495,37 +1386,37 @@ Get plugin stats::
                  "dpc": None,
                  "guest": 0.0,
                  "guest_nice": 0.0,
-                 "idle": 23.0,
+                 "idle": 28.0,
                  "interrupt": None,
-                 "iowait": 1.0,
+                 "iowait": 0.0,
                  "irq": 0.0,
                  "key": "cpu_number",
                  "nice": 0.0,
                  "softirq": 0.0,
                  "steal": 0.0,
-                 "system": 5.0,
-                 "total": 77.0,
-                 "user": 7.0},
+                 "system": 6.0,
+                 "total": 72.0,
+                 "user": 0.0},
                 {"cpu_number": 5,
                  "dpc": None,
                  "guest": 0.0,
                  "guest_nice": 0.0,
-                 "idle": 34.0,
+                 "idle": 25.0,
                  "interrupt": None,
-                 "iowait": 1.0,
+                 "iowait": 0.0,
                  "irq": 0.0,
                  "key": "cpu_number",
                  "nice": 0.0,
                  "softirq": 0.0,
                  "steal": 0.0,
-                 "system": 0.0,
-                 "total": 66.0,
-                 "user": 0.0},
+                 "system": 7.0,
+                 "total": 75.0,
+                 "user": 4.0},
                 {"cpu_number": 6,
                  "dpc": None,
                  "guest": 0.0,
                  "guest_nice": 0.0,
-                 "idle": 21.0,
+                 "idle": 32.0,
                  "interrupt": None,
                  "iowait": 2.0,
                  "irq": 0.0,
@@ -1533,10 +1424,25 @@ Get plugin stats::
                  "nice": 0.0,
                  "softirq": 0.0,
                  "steal": 0.0,
-                 "system": 10.0,
-                 "total": 79.0,
-                 "user": 3.0},
+                 "system": 1.0,
+                 "total": 68.0,
+                 "user": 1.0},
                 {"cpu_number": 7,
+                 "dpc": None,
+                 "guest": 0.0,
+                 "guest_nice": 0.0,
+                 "idle": 37.0,
+                 "interrupt": None,
+                 "iowait": 0.0,
+                 "irq": 0.0,
+                 "key": "cpu_number",
+                 "nice": 0.0,
+                 "softirq": 0.0,
+                 "steal": 0.0,
+                 "system": 0.0,
+                 "total": 63.0,
+                 "user": 0.0},
+                {"cpu_number": 8,
                  "dpc": None,
                  "guest": 0.0,
                  "guest_nice": 0.0,
@@ -1548,25 +1454,25 @@ Get plugin stats::
                  "nice": 0.0,
                  "softirq": 0.0,
                  "steal": 0.0,
-                 "system": 0.0,
+                 "system": 1.0,
                  "total": 65.0,
                  "user": 0.0},
-                {"cpu_number": 8,
+                {"cpu_number": 9,
                  "dpc": None,
                  "guest": 0.0,
                  "guest_nice": 0.0,
-                 "idle": 33.0,
+                 "idle": 37.0,
                  "interrupt": None,
-                 "iowait": 1.0,
+                 "iowait": 0.0,
                  "irq": 0.0,
                  "key": "cpu_number",
                  "nice": 0.0,
                  "softirq": 0.0,
                  "steal": 0.0,
                  "system": 0.0,
-                 "total": 67.0,
-                 "user": 1.0},
-                {"cpu_number": 9,
+                 "total": 63.0,
+                 "user": 0.0},
+                {"cpu_number": 10,
                  "dpc": None,
                  "guest": 0.0,
                  "guest_nice": 0.0,
@@ -1581,21 +1487,6 @@ Get plugin stats::
                  "system": 0.0,
                  "total": 64.0,
                  "user": 0.0},
-                {"cpu_number": 10,
-                 "dpc": None,
-                 "guest": 0.0,
-                 "guest_nice": 0.0,
-                 "idle": 35.0,
-                 "interrupt": None,
-                 "iowait": 0.0,
-                 "irq": 0.0,
-                 "key": "cpu_number",
-                 "nice": 0.0,
-                 "softirq": 0.0,
-                 "steal": 0.0,
-                 "system": 0.0,
-                 "total": 65.0,
-                 "user": 1.0},
                 {"cpu_number": 11,
                  "dpc": None,
                  "guest": 0.0,
@@ -1608,14 +1499,14 @@ Get plugin stats::
                  "nice": 0.0,
                  "softirq": 0.0,
                  "steal": 0.0,
-                 "system": 0.0,
+                 "system": 1.0,
                  "total": 64.0,
                  "user": 0.0},
                 {"cpu_number": 12,
                  "dpc": None,
                  "guest": 0.0,
                  "guest_nice": 0.0,
-                 "idle": 35.0,
+                 "idle": 36.0,
                  "interrupt": None,
                  "iowait": 0.0,
                  "irq": 0.0,
@@ -1624,13 +1515,13 @@ Get plugin stats::
                  "softirq": 0.0,
                  "steal": 0.0,
                  "system": 0.0,
-                 "total": 65.0,
-                 "user": 0.0},
+                 "total": 64.0,
+                 "user": 1.0},
                 {"cpu_number": 13,
                  "dpc": None,
                  "guest": 0.0,
                  "guest_nice": 0.0,
-                 "idle": 35.0,
+                 "idle": 36.0,
                  "interrupt": None,
                  "iowait": 0.0,
                  "irq": 0.0,
@@ -1639,8 +1530,8 @@ Get plugin stats::
                  "softirq": 0.0,
                  "steal": 0.0,
                  "system": 0.0,
-                 "total": 65.0,
-                 "user": 1.0},
+                 "total": 64.0,
+                 "user": 0.0},
                 {"cpu_number": 14,
                  "dpc": None,
                  "guest": 0.0,
@@ -1660,7 +1551,7 @@ Get plugin stats::
                  "dpc": None,
                  "guest": 0.0,
                  "guest_nice": 0.0,
-                 "idle": 35.0,
+                 "idle": 36.0,
                  "interrupt": None,
                  "iowait": 0.0,
                  "irq": 0.0,
@@ -1668,10 +1559,10 @@ Get plugin stats::
                  "nice": 0.0,
                  "softirq": 0.0,
                  "steal": 0.0,
-                 "system": 0.0,
-                 "total": 65.0,
+                 "system": 1.0,
+                 "total": 64.0,
                  "user": 0.0}],
-     "swap": 93.0}
+     "swap": 3.6}
 
 Fields descriptions:
 
@@ -1711,14 +1602,14 @@ Get plugin stats::
       "label": "Ambient",
       "type": "temperature_core",
       "unit": "C",
-      "value": 36,
+      "value": 34,
       "warning": 0},
      {"critical": None,
       "key": "label",
       "label": "Ambient 3",
       "type": "temperature_core",
       "unit": "C",
-      "value": 33,
+      "value": 27,
       "warning": 0}]
 
 Fields descriptions:
@@ -1765,7 +1656,7 @@ Get a specific field::
                "dell_smm 8",
                "dell_smm 9",
                "i915 0",
-               "iwlwifi_1_13 0",
+               "iwlwifi_1 0",
                "temp",
                "CPU Fan",
                "Video Fan",
@@ -1782,7 +1673,7 @@ Get a specific item when field matches the given value::
                   "label": "Ambient",
                   "type": "temperature_core",
                   "unit": "C",
-                  "value": 36,
+                  "value": 34,
                   "warning": 0}]}
 
 GET smart
@@ -1800,10 +1691,10 @@ Get plugin stats::
 
     # curl http://localhost:61208/api/4/system
     {"hostname": "nicolargo-xps15",
-     "hr_name": "Ubuntu 26.04 64bit / Linux 7.0.0-38-generic",
+     "hr_name": "Ubuntu 26.04 64bit / Linux 7.0.0-44-generic",
      "linux_distro": "Ubuntu 26.04",
      "os_name": "Linux",
-     "os_version": "7.0.0-38-generic",
+     "os_version": "7.0.0-44-generic",
      "platform": "64bit"}
 
 Fields descriptions:
@@ -1826,7 +1717,7 @@ GET uptime
 Get plugin stats::
 
     # curl http://localhost:61208/api/4/uptime
-    "7 days, 2:43:38"
+    "0:47:52"
 
 GET version
 -----------
@@ -1834,7 +1725,7 @@ GET version
 Get plugin stats::
 
     # curl http://localhost:61208/api/4/version
-    "4.5.9"
+    "4.5.10"
 
 GET vms
 -------
@@ -1949,34 +1840,34 @@ GET stats history
 History of a plugin::
 
     # curl http://localhost:61208/api/4/cpu/history
-    {"system": [["2026-11-07T10:19:18.336260+00:00", 2.8],
-                ["2026-11-07T10:19:19.417002+00:00", 0.7],
-                ["2026-11-07T10:19:20.426325+00:00", 0.7]],
-     "user": [["2026-11-07T10:19:18.336257+00:00", 3.5],
-              ["2026-11-07T10:19:19.417000+00:00", 1.2],
-              ["2026-11-07T10:19:20.426321+00:00", 1.2]]}
+    {"system": [["2026-12-05T08:56:55.854631+00:00", 3.5],
+                ["2026-12-05T08:56:56.903097+00:00", 0.6],
+                ["2026-12-05T08:56:57.913543+00:00", 0.6]],
+     "user": [["2026-12-05T08:56:55.854630+00:00", 3.2],
+              ["2026-12-05T08:56:56.903095+00:00", 0.4],
+              ["2026-12-05T08:56:57.913540+00:00", 0.4]]}
 
 Limit history to last 2 values::
 
     # curl http://localhost:61208/api/4/cpu/history/2
-    {"system": [["2026-11-07T10:19:19.417002+00:00", 0.7],
-                ["2026-11-07T10:19:20.426325+00:00", 0.7]],
-     "user": [["2026-11-07T10:19:19.417000+00:00", 1.2],
-              ["2026-11-07T10:19:20.426321+00:00", 1.2]]}
+    {"system": [["2026-12-05T08:56:56.903097+00:00", 0.6],
+                ["2026-12-05T08:56:57.913543+00:00", 0.6]],
+     "user": [["2026-12-05T08:56:56.903095+00:00", 0.4],
+              ["2026-12-05T08:56:57.913540+00:00", 0.4]]}
 
 History for a specific field::
 
     # curl http://localhost:61208/api/4/cpu/system/history
-    {"system": [["2026-11-07T10:19:17.149447+00:00", 2.8],
-                ["2026-11-07T10:19:18.336260+00:00", 2.8],
-                ["2026-11-07T10:19:19.417002+00:00", 0.7],
-                ["2026-11-07T10:19:20.426325+00:00", 0.7]]}
+    {"system": [["2026-12-05T08:56:54.640942+00:00", 3.5],
+                ["2026-12-05T08:56:55.854631+00:00", 3.5],
+                ["2026-12-05T08:56:56.903097+00:00", 0.6],
+                ["2026-12-05T08:56:57.913543+00:00", 0.6]]}
 
 Limit history for a specific field to last 2 values::
 
     # curl http://localhost:61208/api/4/cpu/system/history
-    {"system": [["2026-11-07T10:19:19.417002+00:00", 0.7],
-                ["2026-11-07T10:19:20.426325+00:00", 0.7]]}
+    {"system": [["2026-12-05T08:56:56.903097+00:00", 0.6],
+                ["2026-12-05T08:56:57.913543+00:00", 0.6]]}
 
 GET limits (used for thresholds)
 --------------------------------

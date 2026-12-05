@@ -2,7 +2,9 @@
 #    uv export --no-hashes --only-dev --output-file dev-requirements.txt
 alabaster==1.0.0
     # via sphinx
-annotated-doc==0.0.5
+annotated-doc==0.0.6 ; python_full_version < '3.11'
+    # via typer
+annotated-doc==0.0.7 ; python_full_version >= '3.11'
     # via typer
 annotated-types==0.8.0
     # via pydantic
@@ -15,7 +17,7 @@ attrs==26.1.0
     #   reuse
     #   semgrep
     #   trio
-babel==2.18.0
+babel==2.19.0
     # via sphinx
 boltons==21.0.0
     # via
@@ -26,9 +28,9 @@ boolean-py==5.0
     # via license-expression
 bracex==3.1 ; python_full_version < '3.11'
     # via wcmatch
-bracex==3.2.1 ; python_full_version >= '3.11'
+bracex==3.2.4 ; python_full_version >= '3.11'
     # via wcmatch
-certifi==2026.10.23
+certifi==2026.11.20
     # via
     #   requests
     #   selenium
@@ -36,14 +38,14 @@ cffi==2.1.1 ; implementation_name != 'pypy' and os_name == 'nt'
     # via trio
 cfgv==3.5.0
     # via pre-commit
-charset-normalizer==3.5.2
+charset-normalizer==3.5.3
     # via requests
 click==8.5.1
     # via
     #   click-option-group
     #   reuse
     #   semgrep
-click-option-group==0.5.9
+click-option-group==0.5.10
     # via semgrep
 codespell==2.4.3
 colorama==0.4.6
@@ -86,13 +88,13 @@ filelock==4.1.0 ; python_full_version < '3.11'
     # via
     #   python-discovery
     #   virtualenv
-filelock==4.2.9 ; python_full_version >= '3.11'
+filelock==4.3.3 ; python_full_version >= '3.11'
     # via
     #   python-discovery
     #   virtualenv
 fonttools==4.65.0 ; python_full_version < '3.11'
     # via matplotlib
-fonttools==4.68.0 ; python_full_version >= '3.11'
+fonttools==4.69.1 ; python_full_version >= '3.11'
     # via matplotlib
 glom==22.1.0
     # via semgrep
@@ -101,7 +103,7 @@ h11==0.16.0
     # via wsproto
 identify==2.6.20
     # via pre-commit
-idna==3.20
+idna==3.21
     # via
     #   requests
     #   trio
@@ -124,7 +126,7 @@ license-expression==30.4.4
     # via reuse
 linkify-it-py==2.2.0 ; sys_platform != 'win32'
     # via markdown-it-py
-markdown-it-py==4.2.0
+markdown-it-py==4.3.0
     # via
     #   mdit-py-plugins
     #   rich
@@ -133,12 +135,12 @@ markupsafe==3.0.4
     # via jinja2
 matplotlib==3.10.9 ; python_full_version < '3.11'
 matplotlib==3.11.2 ; python_full_version >= '3.11'
-mdit-py-plugins==0.6.1 ; sys_platform != 'win32'
+mdit-py-plugins==0.7.0 ; sys_platform != 'win32'
     # via textual
 mdurl==0.1.2
     # via markdown-it-py
 memory-profiler==0.61.0
-memray==1.20.0 ; sys_platform != 'win32'
+memray==1.21.0 ; sys_platform != 'win32'
 nodeenv==1.12.0
     # via
     #   pre-commit
@@ -151,7 +153,7 @@ numpy==2.4.6 ; python_full_version == '3.11.*'
     # via
     #   contourpy
     #   matplotlib
-numpy==2.5.4 ; python_full_version >= '3.12'
+numpy==2.5.5 ; python_full_version >= '3.12'
     # via
     #   contourpy
     #   matplotlib
@@ -159,7 +161,7 @@ outcome==1.3.0.post0
     # via
     #   trio
     #   trio-websocket
-packaging==26.3
+packaging==26.4
     # via
     #   matplotlib
     #   pytest
@@ -178,7 +180,7 @@ platformdirs==4.12.4 ; python_full_version < '3.11'
     # via
     #   textual
     #   virtualenv
-platformdirs==4.14.5 ; python_full_version >= '3.11'
+platformdirs==4.14.9 ; python_full_version >= '3.11'
     # via
     #   textual
     #   virtualenv
@@ -192,9 +194,11 @@ pycparser==3.11 ; python_full_version < '3.11' and implementation_name != 'PyPy'
     # via cffi
 pycparser==3.12 ; python_full_version >= '3.11' and implementation_name != 'PyPy' and implementation_name != 'pypy' and os_name == 'nt'
     # via cffi
-pydantic==2.14.3
-    # via rstcheck-core
-pydantic-core==2.50.4
+pydantic==2.14.4
+    # via
+    #   rstcheck-core
+    #   typer
+pydantic-core==2.50.5
     # via pydantic
 pygments==2.21.0
     # via
@@ -202,7 +206,7 @@ pygments==2.21.0
     #   rich
     #   sphinx
     #   textual
-pyinstrument==5.1.3
+pyinstrument==5.1.4
 pyparsing==3.3.3
     # via matplotlib
 pyright==1.1.414
@@ -215,13 +219,13 @@ python-dateutil==2.9.0.post0 ; python_full_version < '3.11'
     # via matplotlib
 python-debian==1.1.1
     # via reuse
-python-discovery==1.9.5
+python-discovery==1.9.10
     # via virtualenv
 python-dotenv==1.2.4
     # via webdriver-manager
 python-magic==0.4.27
     # via reuse
-pyyaml==6.0.3
+pyyaml==6.0.4
     # via pre-commit
 referencing==0.37.0
     # via
@@ -250,15 +254,15 @@ rpds-py==2026.9.1 ; python_full_version >= '3.11'
     # via
     #   jsonschema
     #   referencing
-rstcheck==6.3.0
+rstcheck==6.3.1
 rstcheck-core==1.3.2
     # via rstcheck
 ruamel-yaml==0.17.40
     # via semgrep
 ruamel-yaml-clib==0.2.15 ; python_full_version < '3.13' and platform_python_implementation == 'CPython'
     # via ruamel-yaml
-ruff==0.17.4
-selenium==4.52.0
+ruff==0.17.6
+selenium==4.54.0
 semgrep==1.79.0
 setuptools==84.2.1
 shellingham==1.5.4
@@ -267,7 +271,7 @@ six==1.17.0
     # via python-dateutil
 sniffio==1.3.1
     # via trio
-snowballstemmer==3.1.1
+snowballstemmer==3.2.1
     # via sphinx
 sortedcontainers==2.4.0
     # via trio
@@ -309,7 +313,7 @@ tomli==2.0.2
     #   pytest
     #   semgrep
     #   sphinx
-tomlkit==0.15.2
+tomlkit==0.15.3
     # via reuse
 trio==0.35.0
     # via
@@ -317,7 +321,9 @@ trio==0.35.0
     #   trio-websocket
 trio-websocket==0.12.2
     # via selenium
-typer==0.28.0
+typer==0.29.1 ; python_full_version < '3.11'
+    # via rstcheck
+typer==0.29.3 ; python_full_version >= '3.11'
     # via rstcheck
 typing-extensions==4.16.0
     # via
@@ -339,7 +345,7 @@ urllib3==2.8.0
     #   requests
     #   selenium
     #   semgrep
-virtualenv==21.15.6
+virtualenv==21.16.0
     # via pre-commit
 wcmatch==8.5.2
     # via semgrep

@@ -22,25 +22,25 @@ use the following code:
     >>> gl = api.GlancesAPI()
     >>> gl.cpu
     {'cpucore': 16,
-     'ctx_switches': 372488077,
+     'ctx_switches': 22460801,
      'guest': 0.0,
-     'idle': 92.1,
-     'interrupts': 258837521,
-     'iowait': 0.6,
+     'idle': 93.7,
+     'interrupts': 13344981,
+     'iowait': 0.4,
      'irq': 0.0,
      'nice': 0.0,
-     'soft_interrupts': 92730831,
+     'soft_interrupts': 6505120,
      'steal': 0.0,
      'syscalls': 0,
-     'system': 4.5,
-     'total': 6.7,
-     'user': 2.8}
+     'system': 4.7,
+     'total': 5.5,
+     'user': 1.2}
     >>> gl.cpu.get("total")
-    6.7
+    5.5
     >>> gl.mem.get("used")
-    10567961752
+    9384989568
     >>> gl.auto_unit(gl.mem.get("used"))
-    9.84G
+    8.74G
 
 If the stats return a list of items (like network interfaces or processes), you can
 access them by their name:
@@ -48,22 +48,22 @@ access them by their name:
 .. code-block:: python
 
     >>> gl.network.keys()
-    ['wlp0s20f3', 'mpqemubrzone1', 'tap-8d309783ee6', 'vethbb96160', 'veth3fcc384', 'veth06fea35', 'vethe283311', 'veth7dbcb71']
+    ['wlp0s20f3', 'tailscale0']
     >>> gl.network["wlp0s20f3"]
     {'alias': None,
-     'bytes_all': 286,
-     'bytes_all_gauge': 7309441562,
-     'bytes_all_rate_per_sec': 1456.0,
-     'bytes_recv': 180,
-     'bytes_recv_gauge': 6987070661,
-     'bytes_recv_rate_per_sec': 916.0,
-     'bytes_sent': 106,
-     'bytes_sent_gauge': 322370901,
-     'bytes_sent_rate_per_sec': 539.0,
+     'bytes_all': 0,
+     'bytes_all_gauge': 1457370346,
+     'bytes_all_rate_per_sec': 0.0,
+     'bytes_recv': 0,
+     'bytes_recv_gauge': 1427068721,
+     'bytes_recv_rate_per_sec': 0.0,
+     'bytes_sent': 0,
+     'bytes_sent_gauge': 30301625,
+     'bytes_sent_rate_per_sec': 0.0,
      'interface_name': 'wlp0s20f3',
      'key': 'interface_name',
      'speed': 0,
-     'time_since_update': 0.1963496208190918}
+     'time_since_update': 0.16806578636169434}
 
 Init Glances Python API
 -----------------------
@@ -95,19 +95,7 @@ Alert stats:
     >>> type(gl.alert)
     <class 'glances.plugins.alert.AlertPlugin'>
     >>> gl.alert
-    [{'avg': 92.9966382948287,
-      'begin': 1794046752,
-      'count': 2,
-      'desc': '',
-      'end': -1,
-      'global_msg': 'High swap (paging) usage',
-      'max': 92.99678134611258,
-      'min': 92.99649524354481,
-      'sort': 'memory_percent',
-      'state': 'CRITICAL',
-      'sum': 185.9932765896574,
-      'top': ['Isolated Web Co', 'firefox', 'WebExtensions'],
-      'type': 'MEMSWAP'}]
+    []
 
 Alert fields description:
 
@@ -148,7 +136,7 @@ Ports stats:
       'port': 0,
       'refresh': 30,
       'rtt_warning': None,
-      'status': 0.01131,
+      'status': 0.005316,
       'timeout': 3}]
 
 Ports fields description:
@@ -190,14 +178,14 @@ Diskio stats:
     >>> gl.diskio.get("nvme0n1")
     {'disk_name': 'nvme0n1',
      'key': 'disk_name',
-     'read_bytes': 90079065088,
-     'read_count': 4653806,
+     'read_bytes': 9806324224,
+     'read_count': 580487,
      'read_latency': 0,
-     'read_time': 703464,
-     'write_bytes': 56741647360,
-     'write_count': 4564183,
+     'read_time': 73454,
+     'write_bytes': 7977583616,
+     'write_count': 300341,
      'write_latency': 0,
-     'write_time': 2992963}
+     'write_time': 298304}
 
 Diskio fields description:
 
@@ -237,34 +225,7 @@ Containers stats:
     >>> type(gl.containers)
     <class 'glances.plugins.containers.ContainersPlugin'>
     >>> gl.containers
-    Return a dict of dict with key=<name>
-    >>> gl.containers.keys()
-    ['demo-glances', 'demo-proxy', 'demo-cron', 'demo-worker', 'demo-web']
-    >>> gl.containers.get("demo-glances")
-    {'command': 'glances -w --disable-webui',
-     'cpu': {'total': 0.0},
-     'cpu_limit': None,
-     'cpu_percent': 0.0,
-     'created': '2026-11-01T14:27:12.42921898Z',
-     'engine': 'docker',
-     'id': '2d2cef56a9b9bfb492ce5461fe53b476686044ddc2463729267c8835d3ec132e',
-     'image': ('nicolargo/glances:latest',),
-     'io': {},
-     'io_rx': None,
-     'io_wx': None,
-     'key': 'name',
-     'memory': {},
-     'memory_inactive_file': None,
-     'memory_limit': None,
-     'memory_percent': None,
-     'memory_usage': None,
-     'name': 'demo-glances',
-     'network': {},
-     'network_rx': None,
-     'network_tx': None,
-     'ports': '61208/tcp,61209/tcp',
-     'status': 'running',
-     'uptime': '5 days'}
+    []
 
 Containers fields description:
 
@@ -312,13 +273,13 @@ Processcount stats:
     >>> gl.processcount
     {'pid_max': 4194304,
      'running': 1,
-     'sleeping': 433,
-     'thread': 2218,
-     'total': 588}
+     'sleeping': 321,
+     'thread': 1772,
+     'total': 470}
     >>> gl.processcount.keys()
     ['total', 'running', 'sleeping', 'thread', 'pid_max']
     >>> gl.processcount.get("total")
-    588
+    470
 
 Processcount fields description:
 
@@ -401,7 +362,7 @@ Percpu stats:
      'dpc': None,
      'guest': 0.0,
      'guest_nice': 0.0,
-     'idle': 23.0,
+     'idle': 26.0,
      'interrupt': None,
      'iowait': 0.0,
      'irq': 0.0,
@@ -409,8 +370,8 @@ Percpu stats:
      'nice': 0.0,
      'softirq': 0.0,
      'steal': 0.0,
-     'system': 4.0,
-     'total': 77.0,
+     'system': 10.0,
+     'total': 74.0,
      'user': 0.0}
 
 Percpu fields description:
@@ -459,10 +420,10 @@ System stats:
     <class 'glances.plugins.system.SystemPlugin'>
     >>> gl.system
     {'hostname': 'nicolargo-xps15',
-     'hr_name': 'Ubuntu 26.04 64bit / Linux 7.0.0-38-generic',
+     'hr_name': 'Ubuntu 26.04 64bit / Linux 7.0.0-44-generic',
      'linux_distro': 'Ubuntu 26.04',
      'os_name': 'Linux',
-     'os_version': '7.0.0-38-generic',
+     'os_version': '7.0.0-44-generic',
      'platform': '64bit'}
     >>> gl.system.keys()
     ['os_name', 'hostname', 'platform', 'os_version', 'linux_distro', 'hr_name']
@@ -497,22 +458,22 @@ Network stats:
     >>> gl.network
     Return a dict of dict with key=<interface_name>
     >>> gl.network.keys()
-    ['wlp0s20f3', 'mpqemubrzone1', 'tap-8d309783ee6', 'vethbb96160', 'veth3fcc384', 'veth06fea35', 'vethe283311', 'veth7dbcb71']
+    ['wlp0s20f3', 'tailscale0']
     >>> gl.network.get("wlp0s20f3")
     {'alias': None,
      'bytes_all': 0,
-     'bytes_all_gauge': 7309441562,
+     'bytes_all_gauge': 1457370346,
      'bytes_all_rate_per_sec': 0.0,
      'bytes_recv': 0,
-     'bytes_recv_gauge': 6987070661,
+     'bytes_recv_gauge': 1427068721,
      'bytes_recv_rate_per_sec': 0.0,
      'bytes_sent': 0,
-     'bytes_sent_gauge': 322370901,
+     'bytes_sent_gauge': 30301625,
      'bytes_sent_rate_per_sec': 0.0,
      'interface_name': 'wlp0s20f3',
      'key': 'interface_name',
      'speed': 0,
-     'time_since_update': 0.0045702457427978516}
+     'time_since_update': 0.005106449127197266}
 
 Network fields description:
 
@@ -553,23 +514,23 @@ Cpu stats:
     <class 'glances.plugins.cpu.CpuPlugin'>
     >>> gl.cpu
     {'cpucore': 16,
-     'ctx_switches': 372488077,
+     'ctx_switches': 22460801,
      'guest': 0.0,
-     'idle': 92.1,
-     'interrupts': 258837521,
-     'iowait': 0.6,
+     'idle': 93.7,
+     'interrupts': 13344981,
+     'iowait': 0.4,
      'irq': 0.0,
      'nice': 0.0,
-     'soft_interrupts': 92730831,
+     'soft_interrupts': 6505120,
      'steal': 0.0,
      'syscalls': 0,
-     'system': 4.5,
-     'total': 6.7,
-     'user': 2.8}
+     'system': 4.7,
+     'total': 5.5,
+     'user': 1.2}
     >>> gl.cpu.keys()
     ['total', 'user', 'nice', 'system', 'idle', 'iowait', 'irq', 'steal', 'guest', 'ctx_switches', 'interrupts', 'soft_interrupts', 'syscalls', 'cpucore']
     >>> gl.cpu.get("total")
-    6.7
+    5.5
 
 Cpu fields description:
 
@@ -644,7 +605,7 @@ Amps stats:
      'refresh': 3.0,
      'regex': True,
      'result': None,
-     'timer': 0.21251177787780762}
+     'timer': 0.2040407657623291}
 
 Amps fields description:
 
@@ -675,66 +636,37 @@ Processlist stats:
     >>> gl.processlist
     Return a dict of dict with key=<pid>
     >>> gl.processlist.keys()
-    [14387, 12802, 14174, 13779, 14500, 4324, 1004101, 937953, 918349, 918858, 8595, 941353, 3640, 940988, 924717, 976163, 738035, 13528, 34280, 4381, 1023146, 1021118, 12262, 1022008, 1022948, 1022322, 915185, 13536, 1023143, 29573, 13511, 21074, 10427, 9016, 14160, 8982, 27105, 910155, 8963, 338584, 7951, 7975, 805943, 1, 338699, 4388, 9896, 8815, 8688, 7964, 8782, 9001, 3328, 3511, 10264, 8679, 9889, 7898, 338287, 338381, 338443, 47155, 338641, 338560, 13588, 1007859, 1009777, 3368, 8936, 1021601, 3607, 9028, 72330, 3304, 13508, 8919, 72852, 7956, 8715, 3526, 8721, 8720, 1023081, 3316, 25817, 27842, 9941, 8771, 8787, 9918, 621163, 8723, 7950, 8511, 8751, 8698, 8097, 4398, 8929, 38778, 72305, 8671, 9964, 8496, 909272, 3359, 4348, 8710, 8768, 9535, 9185, 34991, 8711, 8755, 909320, 8733, 8648, 8763, 8717, 8727, 8480, 8774, 25606, 9653, 8701, 8111, 8507, 4493, 33885, 8639, 8927, 3643, 3581, 26494, 1023139, 45156, 36404, 10704, 9067, 3338, 189175, 8646, 3578, 7658, 1023131, 3302, 1023142, 3350, 72319, 4105, 3632, 7963, 3675, 7928, 78061, 78058, 3378, 4393, 4224, 78030, 909147, 8911, 3371, 3351, 338404, 4252, 9146, 9083, 9162, 13385, 4685, 8849, 4104, 72306, 3128, 3478, 9130, 7973, 8173, 8156, 4396, 4404, 8918, 3309, 8482, 72358, 4390, 338310, 10541, 8481, 338467, 3449, 78055, 3634, 4689, 3637, 8118, 337349, 337345, 338673, 337347, 2, 3, 4, 5, 6, 7, 8, 10, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 27, 28, 29, 30, 31, 33, 34, 35, 36, 37, 39, 40, 41, 42, 43, 45, 46, 47, 48, 49, 51, 52, 53, 54, 55, 57, 58, 59, 60, 61, 63, 64, 65, 66, 67, 69, 70, 71, 72, 73, 75, 76, 77, 78, 79, 81, 82, 83, 84, 85, 87, 88, 89, 90, 91, 93, 94, 95, 96, 97, 99, 100, 101, 102, 103, 105, 106, 107, 108, 109, 111, 112, 113, 114, 115, 116, 117, 118, 121, 122, 123, 124, 125, 126, 127, 129, 133, 134, 135, 136, 137, 138, 139, 141, 142, 145, 146, 147, 148, 149, 150, 153, 157, 158, 159, 160, 177, 261, 265, 268, 269, 270, 271, 275, 318, 319, 320, 321, 483, 484, 485, 486, 495, 521, 524, 525, 526, 533, 537, 538, 557, 560, 561, 675, 701, 706, 707, 798, 859, 874, 875, 876, 877, 878, 879, 880, 881, 882, 883, 884, 885, 886, 887, 888, 889, 893, 1025, 1026, 1043, 1136, 1137, 1138, 1139, 1150, 1151, 1282, 1324, 1397, 1624, 1644, 2136, 2310, 2311, 2312, 2313, 2314, 2315, 2316, 2317, 2318, 2319, 2320, 2321, 2322, 2323, 2324, 2325, 2326, 2327, 2328, 2357, 2358, 2360, 2362, 2363, 2364, 2365, 2366, 2367, 2368, 2369, 2371, 2398, 2399, 2400, 2401, 2402, 2403, 2404, 2405, 2406, 2407, 2408, 2409, 2410, 2411, 2412, 2413, 2414, 2415, 2416, 2417, 2418, 2419, 2420, 2421, 2422, 2425, 2426, 2427, 2428, 2429, 2430, 2431, 2432, 2433, 2434, 2435, 2436, 2437, 2438, 2439, 2440, 2441, 2442, 2443, 2444, 2445, 2446, 2447, 2448, 2449, 2453, 2454, 2463, 2464, 2469, 2470, 2471, 2472, 2473, 2474, 2475, 2476, 2477, 2478, 2479, 2480, 2482, 2483, 2484, 2485, 2486, 2487, 2488, 2489, 2491, 2494, 2536, 4298, 4338, 4455, 4567, 4568, 4569, 4570, 4571, 4572, 4573, 4574, 4575, 4576, 4577, 4578, 4579, 4580, 4581, 4582, 5309, 25883, 78054, 731630, 746675, 746676, 746677, 746678, 746801, 746836, 905735, 909001, 909008, 952235, 968715, 969876, 975576, 975786, 976249, 976507, 976509, 979179, 986041, 986529, 989282, 989930, 990985, 991025, 991599, 994033, 996491, 996811, 996823, 1001971, 1002811, 1004089, 1005063, 1005625, 1006451, 1007025, 1007265, 1007439, 1007593, 1008171, 1008969, 1009411, 1011804, 1015761, 1016389, 1017572, 1017804, 1018625, 1018627, 1018628, 1018629, 1018630, 1021458, 1021531, 1022087, 1022096, 1022260, 1022302, 1022401, 1022510, 1022516, 1022585, 1022586, 1023046]
-    >>> gl.processlist.get("14387")
-    {'cmdline': ['/snap/firefox/8995/usr/lib/firefox/firefox',
-                 '-contentproc',
-                 '-isForBrowser',
-                 '-prefsHandle',
-                 '0:53991',
-                 '-prefMapHandle',
-                 '1:302094',
-                 '-jsInitHandle',
-                 '2:162336',
-                 '-parentBuildID',
-                 '20260925125819',
-                 '-sandboxReporter',
-                 '3',
-                 '-chrootClient',
-                 '4',
-                 '-ipcHandle',
-                 '5',
-                 '-initialChannelId',
-                 '{7d45708b-c97d-4fb3-88df-39d4e23c5669}',
-                 '-parentPid',
-                 '12802',
-                 '-crashHelperPid',
-                 '13385',
-                 '-crashHelper',
-                 '6',
-                 '-crashReporter',
-                 '7',
-                 '-greomni',
-                 '/snap/firefox/8995/usr/lib/firefox/omni.ja',
-                 '-appomni',
-                 '/snap/firefox/8995/usr/lib/firefox/browser/omni.ja',
-                 '-appDir',
-                 '/snap/firefox/8995/usr/lib/firefox/browser',
-                 '9',
-                 'tab'],
-     'cpu_percent': 2.2,
-     'cpu_times': {'children_system': 0.0,
+    [78110, 128, 3250, 12953, 12487, 13596, 13330, 13542, 60992, 15448, 19009, 20501, 62703, 8835, 61495, 12203, 3595, 13629, 12707, 3583, 9542, 66913, 10619, 13835, 4221, 61357, 77681, 77540, 77178, 10437, 45163, 10427, 9358, 9553, 9250, 9579, 4235, 9572, 13316, 10912, 78107, 12715, 12687, 3613, 3279, 9305, 10414, 4227, 61030, 3599, 62319, 9420, 12684, 9349, 3597, 9674, 9263, 10849, 9513, 12767, 61594, 62626, 9242, 3388, 16933, 636, 1, 10402, 3305, 11178, 7864, 78038, 7800, 3632, 681, 3308, 3311, 708, 3262, 4238, 9304, 3524, 9299, 10401, 3564, 9327, 3393, 9503, 9627, 62294, 9289, 16926, 7858, 7592, 9301, 8711, 9296, 9367, 4351, 3966, 7861, 62296, 9286, 3294, 9345, 62308, 9288, 3967, 7870, 3240, 10381, 9342, 9467, 9337, 4189, 9715, 8236, 9284, 9332, 3281, 8670, 9506, 3526, 3297, 677, 8633, 30432, 9297, 9687, 9311, 8038, 9430, 3285, 14052, 4104, 9725, 9743, 676, 9214, 8704, 3238, 9699, 9316, 9223, 7855, 9419, 8210, 8054, 61382, 68029, 16930, 20087, 9251, 3317, 8638, 3273, 8635, 9221, 38764, 3237, 11091, 7866, 7863, 7830, 3052, 3244, 4112, 4759, 62323, 4233, 3060, 78103, 4230, 78036, 12577, 8069, 4469, 4242, 3593, 78106, 3589, 4234, 3361, 78037, 4471, 4103, 2, 3, 4, 5, 6, 7, 8, 10, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 27, 28, 29, 30, 31, 33, 34, 35, 36, 37, 39, 40, 41, 42, 43, 45, 46, 47, 48, 49, 51, 52, 53, 54, 55, 56, 57, 58, 59, 60, 61, 63, 64, 65, 66, 67, 69, 70, 71, 72, 73, 75, 76, 77, 78, 79, 81, 82, 83, 84, 85, 87, 88, 89, 90, 91, 92, 93, 94, 95, 96, 97, 99, 100, 101, 102, 103, 105, 106, 107, 108, 109, 111, 112, 113, 114, 115, 116, 117, 118, 121, 122, 123, 124, 125, 126, 127, 129, 131, 133, 134, 135, 136, 137, 138, 139, 140, 142, 143, 144, 145, 146, 147, 150, 153, 154, 155, 156, 175, 176, 263, 265, 266, 267, 268, 269, 270, 273, 274, 317, 318, 319, 323, 324, 485, 486, 487, 488, 497, 523, 524, 525, 526, 527, 528, 529, 531, 532, 533, 534, 535, 537, 557, 558, 590, 603, 667, 705, 706, 712, 812, 880, 1004, 1015, 1045, 1047, 1085, 1086, 1087, 1088, 1160, 1161, 1194, 1195, 1259, 1308, 1310, 1311, 1312, 1314, 1315, 1316, 1317, 1318, 1319, 1320, 1321, 1322, 1323, 1325, 1326, 1525, 1664, 1672, 1722, 1843, 2137, 2330, 2331, 2332, 2333, 2334, 2335, 2336, 2337, 2338, 2339, 2340, 2341, 2342, 2343, 2344, 2345, 2346, 2347, 2348, 2448, 4294, 4426, 4427, 4428, 4429, 4430, 4431, 4432, 4433, 4434, 4435, 4436, 4437, 4438, 4439, 4440, 4441, 5325, 7384, 15944, 18057, 18720, 20178, 22768, 27441, 29626, 29928, 30577, 32078, 37618, 37620, 51400, 60775, 60893, 61582, 61776, 61839, 62144, 62321, 62445, 66775, 67672, 69017, 69204, 69271, 70555, 70700, 71097, 71098, 71157, 73552, 73581, 77161, 77170, 77728]
+    >>> gl.processlist.get("78110")
+    {'cmdline': ['/home/nicolargo/dev/glances-v4/.venv/bin/python',
+                 '-m',
+                 'glances',
+                 '-C',
+                 'conf/glances.conf',
+                 '--api-doc'],
+     'cpu_percent': 76.2,
+     'cpu_times': {'children_system': 0.01,
                    'children_user': 0.0,
                    'iowait': 0.0,
-                   'system': 86.0,
-                   'user': 894.65},
+                   'system': 0.41,
+                   'user': 0.4},
      'gids': {'effective': 1000, 'real': 1000, 'saved': 1000},
-     'io_counters': [696122368, 0, 696122368, 0, 1],
+     'io_counters': [0, 8192, 0, 4096, 1],
      'key': 'pid',
-     'memory_info': {'data': 2253242368,
+     'memory_info': {'data': 122945536,
                      'dirty': 0,
                      'lib': 0,
-                     'rss': 1711046656,
-                     'shared': 136683520,
-                     'text': 475136,
-                     'vms': 5169819648},
-     'memory_percent': 10.774800540215406,
-     'name': 'Isolated Web Co',
+                     'rss': 97992704,
+                     'shared': 29458432,
+                     'text': 31211520,
+                     'vms': 680230912},
+     'memory_percent': 0.6170806287908196,
+     'name': 'python',
      'nice': 0,
-     'num_threads': 35,
-     'pid': 14387,
-     'status': 'S',
-     'time_since_update': 0.4592759609222412,
+     'num_threads': 4,
+     'pid': 78110,
+     'status': 'R',
+     'time_since_update': 0.45958518981933594,
      'username': 'nicolargo'}
 
 Processlist fields description:
@@ -821,13 +753,13 @@ Load stats:
     <class 'glances.plugins.load.LoadPlugin'>
     >>> gl.load
     {'cpucore': 16,
-     'min1': 0.10791015625,
-     'min15': 0.49951171875,
-     'min5': 0.306640625}
+     'min1': 0.2060546875,
+     'min15': 0.73974609375,
+     'min5': 0.5791015625}
     >>> gl.load.keys()
     ['min1', 'min5', 'min15', 'cpucore']
     >>> gl.load.get("min1")
-    0.10791015625
+    0.2060546875
 
 Load fields description:
 
@@ -862,14 +794,14 @@ Sensors stats:
     >>> gl.sensors
     Return a dict of dict with key=<label>
     >>> gl.sensors.keys()
-    ['Ambient', 'Ambient 3', 'Ambient 5', 'Ambient 6', 'CPU', 'Composite', 'Core 0', 'Core 4', 'Core 8', 'Core 12', 'Core 16', 'Core 20', 'Core 28', 'Core 29', 'Core 30', 'Core 31', 'HDD', 'Package id 0', 'SODIMM', 'Sensor 1', 'Sensor 2', 'dell_smm 0', 'dell_smm 1', 'dell_smm 2', 'dell_smm 3', 'dell_smm 4', 'dell_smm 5', 'dell_smm 6', 'dell_smm 7', 'dell_smm 8', 'dell_smm 9', 'i915 0', 'iwlwifi_1_13 0', 'temp', 'CPU Fan', 'Video Fan', 'BAT BAT0']
+    ['Ambient', 'Ambient 3', 'Ambient 5', 'Ambient 6', 'CPU', 'Composite', 'Core 0', 'Core 4', 'Core 8', 'Core 12', 'Core 16', 'Core 20', 'Core 28', 'Core 29', 'Core 30', 'Core 31', 'HDD', 'Package id 0', 'SODIMM', 'Sensor 1', 'Sensor 2', 'dell_smm 0', 'dell_smm 1', 'dell_smm 2', 'dell_smm 3', 'dell_smm 4', 'dell_smm 5', 'dell_smm 6', 'dell_smm 7', 'dell_smm 8', 'dell_smm 9', 'i915 0', 'iwlwifi_1 0', 'temp', 'CPU Fan', 'Video Fan', 'BAT BAT0']
     >>> gl.sensors.get("Ambient")
     {'critical': None,
      'key': 'label',
      'label': 'Ambient',
      'type': 'temperature_core',
      'unit': 'C',
-     'value': 35,
+     'value': 34,
      'warning': 0}
 
 Sensors fields description:
@@ -910,7 +842,7 @@ Uptime stats:
     >>> type(gl.uptime)
     <class 'glances.plugins.uptime.UptimePlugin'>
     >>> gl.uptime
-    '7 days, 2:43:34'
+    '0:47:48'
 
 Uptime limits:
 
@@ -929,11 +861,11 @@ Now stats:
     >>> type(gl.now)
     <class 'glances.plugins.now.NowPlugin'>
     >>> gl.now
-    {'custom': '2026-11-07 11:19:13 CET', 'iso': '2026-11-07T11:19:13+01:00'}
+    {'custom': '2026-12-05 09:56:50 CET', 'iso': '2026-12-05T09:56:50+01:00'}
     >>> gl.now.keys()
     ['iso', 'custom']
     >>> gl.now.get("iso")
-    '2026-11-07T11:19:13+01:00'
+    '2026-12-05T09:56:50+01:00'
 
 Now fields description:
 
@@ -959,17 +891,17 @@ Fs stats:
     >>> gl.fs
     Return a dict of dict with key=<mnt_point>
     >>> gl.fs.keys()
-    ['/', '/zsfpool']
+    ['/']
     >>> gl.fs.get("/")
     {'device_name': '/dev/mapper/ubuntu--vg-ubuntu--lv',
-     'free': 439650160640,
+     'free': 432082206720,
      'fs_type': 'ext4',
      'key': 'mnt_point',
      'mnt_point': '/',
      'options': 'rw,relatime',
-     'percent': 53.9,
+     'percent': 54.6,
      'size': 1003736440832,
-     'used': 513023774720}
+     'used': 520591728640}
 
 Fs fields description:
 
@@ -1010,8 +942,8 @@ Wifi stats:
     ['wlp0s20f3']
     >>> gl.wifi.get("wlp0s20f3")
     {'key': 'ssid',
-     'quality_level': -54.0,
-     'quality_link': 56.0,
+     'quality_level': -53.0,
+     'quality_link': 57.0,
      'ssid': 'wlp0s20f3'}
 
 Wifi limits:
@@ -1074,7 +1006,7 @@ Version stats:
     >>> type(gl.version)
     <class 'glances.plugins.version.VersionPlugin'>
     >>> gl.version
-    '4.5.9'
+    '4.5.10'
 
 Version limits:
 
@@ -1140,23 +1072,23 @@ Mem stats:
     >>> type(gl.mem)
     <class 'glances.plugins.mem.MemPlugin'>
     >>> gl.mem
-    {'active': 5621383168,
-     'available': 5312115560,
-     'buffers': 189136896,
-     'cached': 5202692456,
-     'free': 1938407424,
-     'inactive': 5644697600,
-     'percent': 66.5,
-     'percent_max': 66.5,
-     'percent_mean': 66.5,
-     'percent_min': 66.5,
-     'shared': 2208559104,
-     'total': 15880077312,
-     'used': 10567961752}
+    {'active': 5184282624,
+     'available': 6495059072,
+     'buffers': 225980416,
+     'cached': 6710558464,
+     'free': 1809219584,
+     'inactive': 6070951936,
+     'percent': 59.1,
+     'percent_max': 59.1,
+     'percent_mean': 59.1,
+     'percent_min': 59.1,
+     'shared': 1593016320,
+     'total': 15880048640,
+     'used': 9384989568}
     >>> gl.mem.keys()
     ['total', 'available', 'percent', 'used', 'free', 'active', 'inactive', 'buffers', 'cached', 'shared', 'percent_min', 'percent_max', 'percent_mean']
     >>> gl.mem.get("total")
-    15880077312
+    15880048640
 
 Mem fields description:
 
@@ -1225,21 +1157,21 @@ Quicklook stats:
     >>> type(gl.quicklook)
     <class 'glances.plugins.quicklook.QuicklookPlugin'>
     >>> gl.quicklook
-    {'cpu': 6.7,
+    {'cpu': 5.5,
      'cpu_hz': 4475000000.0,
-     'cpu_hz_current': 674834062.5,
+     'cpu_hz_current': 577863062.5,
      'cpu_log_core': 16,
      'cpu_name': '13th Gen Intel(R) Core(TM) i7-13620H',
      'cpu_phys_core': 10,
      'gpu_mem': 0,
      'gpu_proc': 0,
-     'load': 3.1,
-     'mem': 66.5,
+     'load': 4.6,
+     'mem': 59.1,
      'percpu': [{'cpu_number': 0,
                  'dpc': None,
                  'guest': 0.0,
                  'guest_nice': 0.0,
-                 'idle': 23.0,
+                 'idle': 26.0,
                  'interrupt': None,
                  'iowait': 0.0,
                  'irq': 0.0,
@@ -1247,14 +1179,14 @@ Quicklook stats:
                  'nice': 0.0,
                  'softirq': 0.0,
                  'steal': 0.0,
-                 'system': 4.0,
-                 'total': 77.0,
+                 'system': 10.0,
+                 'total': 74.0,
                  'user': 0.0},
                 {'cpu_number': 1,
                  'dpc': None,
                  'guest': 0.0,
                  'guest_nice': 0.0,
-                 'idle': 29.0,
+                 'idle': 35.0,
                  'interrupt': None,
                  'iowait': 0.0,
                  'irq': 0.0,
@@ -1263,13 +1195,13 @@ Quicklook stats:
                  'softirq': 0.0,
                  'steal': 0.0,
                  'system': 0.0,
-                 'total': 71.0,
+                 'total': 65.0,
                  'user': 0.0},
                 {'cpu_number': 2,
                  'dpc': None,
                  'guest': 0.0,
                  'guest_nice': 0.0,
-                 'idle': 28.0,
+                 'idle': 35.0,
                  'interrupt': None,
                  'iowait': 0.0,
                  'irq': 0.0,
@@ -1278,13 +1210,13 @@ Quicklook stats:
                  'softirq': 0.0,
                  'steal': 0.0,
                  'system': 0.0,
-                 'total': 72.0,
-                 'user': 1.0},
+                 'total': 65.0,
+                 'user': 0.0},
                 {'cpu_number': 3,
                  'dpc': None,
                  'guest': 0.0,
                  'guest_nice': 0.0,
-                 'idle': 29.0,
+                 'idle': 35.0,
                  'interrupt': None,
                  'iowait': 0.0,
                  'irq': 0.0,
@@ -1293,13 +1225,13 @@ Quicklook stats:
                  'softirq': 0.0,
                  'steal': 0.0,
                  'system': 0.0,
-                 'total': 71.0,
+                 'total': 65.0,
                  'user': 0.0},
                 {'cpu_number': 4,
                  'dpc': None,
                  'guest': 0.0,
                  'guest_nice': 0.0,
-                 'idle': 28.0,
+                 'idle': 32.0,
                  'interrupt': None,
                  'iowait': 0.0,
                  'irq': 0.0,
@@ -1308,13 +1240,13 @@ Quicklook stats:
                  'softirq': 0.0,
                  'steal': 0.0,
                  'system': 1.0,
-                 'total': 72.0,
-                 'user': 0.0},
+                 'total': 68.0,
+                 'user': 1.0},
                 {'cpu_number': 5,
                  'dpc': None,
                  'guest': 0.0,
                  'guest_nice': 0.0,
-                 'idle': 29.0,
+                 'idle': 35.0,
                  'interrupt': None,
                  'iowait': 0.0,
                  'irq': 0.0,
@@ -1323,13 +1255,13 @@ Quicklook stats:
                  'softirq': 0.0,
                  'steal': 0.0,
                  'system': 0.0,
-                 'total': 71.0,
+                 'total': 65.0,
                  'user': 0.0},
                 {'cpu_number': 6,
                  'dpc': None,
                  'guest': 0.0,
                  'guest_nice': 0.0,
-                 'idle': 14.0,
+                 'idle': 13.0,
                  'interrupt': None,
                  'iowait': 0.0,
                  'irq': 0.0,
@@ -1337,14 +1269,14 @@ Quicklook stats:
                  'nice': 0.0,
                  'softirq': 0.0,
                  'steal': 0.0,
-                 'system': 6.0,
-                 'total': 86.0,
-                 'user': 8.0},
+                 'system': 12.0,
+                 'total': 87.0,
+                 'user': 6.0},
                 {'cpu_number': 7,
                  'dpc': None,
                  'guest': 0.0,
                  'guest_nice': 0.0,
-                 'idle': 21.0,
+                 'idle': 35.0,
                  'interrupt': None,
                  'iowait': 0.0,
                  'irq': 0.0,
@@ -1352,14 +1284,14 @@ Quicklook stats:
                  'nice': 0.0,
                  'softirq': 0.0,
                  'steal': 0.0,
-                 'system': 6.0,
-                 'total': 79.0,
+                 'system': 0.0,
+                 'total': 65.0,
                  'user': 0.0},
                 {'cpu_number': 8,
                  'dpc': None,
                  'guest': 0.0,
                  'guest_nice': 0.0,
-                 'idle': 29.0,
+                 'idle': 35.0,
                  'interrupt': None,
                  'iowait': 0.0,
                  'irq': 0.0,
@@ -1368,28 +1300,28 @@ Quicklook stats:
                  'softirq': 0.0,
                  'steal': 0.0,
                  'system': 0.0,
-                 'total': 71.0,
-                 'user': 1.0},
+                 'total': 65.0,
+                 'user': 0.0},
                 {'cpu_number': 9,
                  'dpc': None,
                  'guest': 0.0,
                  'guest_nice': 0.0,
-                 'idle': 28.0,
+                 'idle': 35.0,
                  'interrupt': None,
                  'iowait': 0.0,
                  'irq': 0.0,
                  'key': 'cpu_number',
                  'nice': 0.0,
-                 'softirq': 1.0,
+                 'softirq': 0.0,
                  'steal': 0.0,
                  'system': 0.0,
-                 'total': 72.0,
+                 'total': 65.0,
                  'user': 0.0},
                 {'cpu_number': 10,
                  'dpc': None,
                  'guest': 0.0,
                  'guest_nice': 0.0,
-                 'idle': 29.0,
+                 'idle': 35.0,
                  'interrupt': None,
                  'iowait': 0.0,
                  'irq': 0.0,
@@ -1398,13 +1330,13 @@ Quicklook stats:
                  'softirq': 0.0,
                  'steal': 0.0,
                  'system': 0.0,
-                 'total': 71.0,
-                 'user': 1.0},
+                 'total': 65.0,
+                 'user': 0.0},
                 {'cpu_number': 11,
                  'dpc': None,
                  'guest': 0.0,
                  'guest_nice': 0.0,
-                 'idle': 29.0,
+                 'idle': 35.0,
                  'interrupt': None,
                  'iowait': 0.0,
                  'irq': 0.0,
@@ -1413,28 +1345,28 @@ Quicklook stats:
                  'softirq': 0.0,
                  'steal': 0.0,
                  'system': 0.0,
-                 'total': 71.0,
+                 'total': 65.0,
                  'user': 0.0},
                 {'cpu_number': 12,
                  'dpc': None,
                  'guest': 0.0,
                  'guest_nice': 0.0,
-                 'idle': 29.0,
+                 'idle': 34.0,
                  'interrupt': None,
-                 'iowait': 0.0,
+                 'iowait': 1.0,
                  'irq': 0.0,
                  'key': 'cpu_number',
                  'nice': 0.0,
                  'softirq': 0.0,
                  'steal': 0.0,
                  'system': 0.0,
-                 'total': 71.0,
-                 'user': 0.0},
+                 'total': 66.0,
+                 'user': 1.0},
                 {'cpu_number': 13,
                  'dpc': None,
                  'guest': 0.0,
                  'guest_nice': 0.0,
-                 'idle': 29.0,
+                 'idle': 35.0,
                  'interrupt': None,
                  'iowait': 0.0,
                  'irq': 0.0,
@@ -1443,28 +1375,13 @@ Quicklook stats:
                  'softirq': 0.0,
                  'steal': 0.0,
                  'system': 0.0,
-                 'total': 71.0,
+                 'total': 65.0,
                  'user': 0.0},
                 {'cpu_number': 14,
                  'dpc': None,
                  'guest': 0.0,
                  'guest_nice': 0.0,
-                 'idle': 29.0,
-                 'interrupt': None,
-                 'iowait': 0.0,
-                 'irq': 0.0,
-                 'key': 'cpu_number',
-                 'nice': 0.0,
-                 'softirq': 0.0,
-                 'steal': 0.0,
-                 'system': 1.0,
-                 'total': 71.0,
-                 'user': 0.0},
-                {'cpu_number': 15,
-                 'dpc': None,
-                 'guest': 0.0,
-                 'guest_nice': 0.0,
-                 'idle': 28.0,
+                 'idle': 35.0,
                  'interrupt': None,
                  'iowait': 0.0,
                  'irq': 0.0,
@@ -1473,9 +1390,24 @@ Quicklook stats:
                  'softirq': 0.0,
                  'steal': 0.0,
                  'system': 0.0,
-                 'total': 72.0,
-                 'user': 1.0}],
-     'swap': 93.0}
+                 'total': 65.0,
+                 'user': 0.0},
+                {'cpu_number': 15,
+                 'dpc': None,
+                 'guest': 0.0,
+                 'guest_nice': 0.0,
+                 'idle': 35.0,
+                 'interrupt': None,
+                 'iowait': 0.0,
+                 'irq': 0.0,
+                 'key': 'cpu_number',
+                 'nice': 0.0,
+                 'softirq': 0.0,
+                 'steal': 0.0,
+                 'system': 0.0,
+                 'total': 65.0,
+                 'user': 0.0}],
+     'swap': 3.6}
     >>> gl.quicklook.keys()
     ['cpu_name', 'cpu_hz_current', 'cpu_hz', 'cpu', 'percpu', 'mem', 'swap', 'cpu_log_core', 'cpu_phys_core', 'load', 'gpu_mem', 'gpu_proc']
     >>> gl.quicklook.get("cpu_name")
@@ -1533,13 +1465,13 @@ Memswap stats:
     >>> type(gl.memswap)
     <class 'glances.plugins.memswap.MemswapPlugin'>
     >>> gl.memswap
-    {'free': 300797952,
-     'percent': 93.0,
-     'sin': 6173757440,
-     'sout': 12652376064,
-     'time_since_update': 0.4261205196380615,
+    {'free': 4139077632,
+     'percent': 3.6,
+     'sin': 1306624,
+     'sout': 127332352,
+     'time_since_update': 0.402209997177124,
      'total': 4294963200,
-     'used': 3994165248}
+     'used': 155885568}
     >>> gl.memswap.keys()
     ['total', 'used', 'free', 'percent', 'sin', 'sout', 'time_since_update']
     >>> gl.memswap.get("total")
@@ -1574,10 +1506,10 @@ Use auto_unit() function to generate a human-readable string with the unit:
 .. code-block:: python
 
     >>> gl.mem.get("used")
-    10567961752
+    9384989568
 
     >>> gl.auto_unit(gl.mem.get("used"))
-    9.84G
+    8.74G
 
 
 Args:
@@ -1603,7 +1535,7 @@ Use bar() function to generate a bar:
 .. code-block:: python
 
     >>> gl.bar(gl.mem["percent"])
-    ■■■■■■■■■■■■□□□□□□
+    ■■■■■■■■■■■□□□□□□□
 
 
 Args:
@@ -1633,7 +1565,7 @@ Use top_process() function to generate a list of top processes sorted by CPU or 
 .. code-block:: python
 
     >>> gl.top_process()
-    [{'status': 'S', 'num_threads': 136, 'io_counters': [5206449152, 8515694592, 5206449152, 8515670016, 1], 'nice': 0, 'pid': 12802, 'gids': {'real': 1000, 'effective': 1000, 'saved': 1000}, 'memory_percent': 4.607642252768398, 'name': 'firefox', 'cpu_percent': 6.7, 'memory_info': {'rss': 731697152, 'vms': 30564855808, 'shared': 220839936, 'text': 475136, 'lib': 0, 'data': 1126498304, 'dirty': 0}, 'cpu_times': {'user': 2950.35, 'system': 793.27, 'children_user': 0.2, 'children_system': 1.39, 'iowait': 0.0}, 'key': 'pid', 'time_since_update': 0.4592759609222412, 'cmdline': ['/snap/firefox/8995/usr/lib/firefox/firefox'], 'username': 'nicolargo'}, {'status': 'S', 'num_threads': 27, 'io_counters': [621655040, 0, 621655040, 0, 1], 'nice': 0, 'pid': 13779, 'gids': {'real': 1000, 'effective': 1000, 'saved': 1000}, 'memory_percent': 4.355693051174989, 'name': 'WebExtensions', 'cpu_percent': 4.5, 'memory_info': {'rss': 691687424, 'vms': 8539111424, 'shared': 76021760, 'text': 475136, 'lib': 0, 'data': 1421737984, 'dirty': 0}, 'cpu_times': {'user': 899.23, 'system': 137.15, 'children_user': 0.0, 'children_system': 0.0, 'iowait': 0.0}, 'key': 'pid', 'time_since_update': 0.4592759609222412, 'cmdline': ['/snap/firefox/8995/usr/lib/firefox/firefox', '-contentproc', '-isForBrowser', '-prefsHandle', '0:46511', '-prefMapHandle', '1:302094', '-jsInitHandle', '2:162336', '-parentBuildID', '20260925125819', '-sandboxReporter', '3', '-chrootClient', '4', '-ipcHandle', '5', '-initialChannelId', '{e53cec66-be0b-4a10-9fcb-daacaa5a64d6}', '-parentPid', '12802', '-crashHelperPid', '13385', '-crashHelper', '6', '-crashReporter', '7', '-greomni', '/snap/firefox/8995/usr/lib/firefox/omni.ja', '-appomni', '/snap/firefox/8995/usr/lib/firefox/browser/omni.ja', '-appDir', '/snap/firefox/8995/usr/lib/firefox/browser', '5', 'tab'], 'username': 'nicolargo'}, {'status': 'S', 'num_threads': 30, 'io_counters': [175904768, 0, 175904768, 0, 1], 'nice': 0, 'pid': 937953, 'gids': {'real': 1000, 'effective': 1000, 'saved': 1000}, 'memory_percent': 2.6101813477115647, 'name': 'Isolated Web Co', 'cpu_percent': 4.5, 'memory_info': {'rss': 414498816, 'vms': 3528421376, 'shared': 101105664, 'text': 475136, 'lib': 0, 'data': 669634560, 'dirty': 0}, 'cpu_times': {'user': 167.13, 'system': 20.99, 'children_user': 0.0, 'children_system': 0.0, 'iowait': 0.0}, 'key': 'pid', 'time_since_update': 0.4592759609222412, 'cmdline': ['/snap/firefox/8995/usr/lib/firefox/firefox', '-contentproc', '-isForBrowser', '-prefsHandle', '0:54789', '-prefMapHandle', '1:302094', '-jsInitHandle', '2:162336', '-parentBuildID', '20260925125819', '-sandboxReporter', '3', '-chrootClient', '4', '-ipcHandle', '5', '-initialChannelId', '{4a39ed61-8db1-4c0a-81c6-a3acb0f4e253}', '-parentPid', '12802', '-crashHelperPid', '13385', '-crashHelper', '6', '-crashReporter', '7', '-greomni', '/snap/firefox/8995/usr/lib/firefox/omni.ja', '-appomni', '/snap/firefox/8995/usr/lib/firefox/browser/omni.ja', '-appDir', '/snap/firefox/8995/usr/lib/firefox/browser', '629', 'tab'], 'username': 'nicolargo'}]
+    [{'memory_percent': 0.05548154290791896, 'io_counters': [0, 0, 0, 0, 0], 'pid': 3250, 'gids': {'real': 0, 'effective': 0, 'saved': 0}, 'num_threads': 4, 'memory_info': {'rss': 8810496, 'vms': 320221184, 'shared': 7413760, 'text': 40960, 'lib': 0, 'data': 35516416, 'dirty': 0}, 'cpu_times': {'user': 1.26, 'system': 1.13, 'children_user': 0.0, 'children_system': 0.0, 'iowait': 0.0}, 'nice': 0, 'name': 'iio-sensor-proxy', 'status': 'S', 'cpu_percent': 2.2, 'key': 'pid', 'time_since_update': 0.45958518981933594, 'cmdline': ['/usr/libexec/iio-sensor-proxy'], 'username': 'root'}, {'memory_percent': 5.46899443250068, 'io_counters': [10012672, 0, 10012672, 0, 1], 'pid': 12953, 'gids': {'real': 1000, 'effective': 1000, 'saved': 1000}, 'num_threads': 27, 'memory_info': {'rss': 868478976, 'vms': 8137052160, 'shared': 99110912, 'text': 475136, 'lib': 0, 'data': 1042354176, 'dirty': 0}, 'cpu_times': {'user': 106.67, 'system': 11.9, 'children_user': 0.0, 'children_system': 0.0, 'iowait': 0.0}, 'nice': 0, 'name': 'WebExtensions', 'status': 'S', 'cpu_percent': 0.0, 'key': 'pid', 'time_since_update': 0.45958518981933594, 'cmdline': ['/snap/firefox/8995/usr/lib/firefox/firefox', '-contentproc', '-isForBrowser', '-prefsHandle', '0:46600', '-prefMapHandle', '1:302054', '-jsInitHandle', '2:162336', '-parentBuildID', '20260925125819', '-sandboxReporter', '3', '-chrootClient', '4', '-ipcHandle', '5', '-initialChannelId', '{c4a5b28c-62de-4cc4-8662-9d46a53570fe}', '-parentPid', '12487', '-crashHelperPid', '12577', '-crashHelper', '6', '-crashReporter', '7', '-greomni', '/snap/firefox/8995/usr/lib/firefox/omni.ja', '-appomni', '/snap/firefox/8995/usr/lib/firefox/browser/omni.ja', '-appDir', '/snap/firefox/8995/usr/lib/firefox/browser', '5', 'tab'], 'username': 'nicolargo'}, {'memory_percent': 5.117198633467158, 'io_counters': [922041344, 1015353344, 922041344, 1015353344, 1], 'pid': 12487, 'gids': {'real': 1000, 'effective': 1000, 'saved': 1000}, 'num_threads': 116, 'memory_info': {'rss': 812613632, 'vms': 12766560256, 'shared': 304734208, 'text': 475136, 'lib': 0, 'data': 858505216, 'dirty': 0}, 'cpu_times': {'user': 372.53, 'system': 93.08, 'children_user': 0.17, 'children_system': 0.57, 'iowait': 0.0}, 'nice': 0, 'name': 'firefox', 'status': 'S', 'cpu_percent': 0.0, 'key': 'pid', 'time_since_update': 0.45958518981933594, 'cmdline': ['/snap/firefox/8995/usr/lib/firefox/firefox'], 'username': 'nicolargo'}]
 
 
 Args:
