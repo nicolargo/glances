@@ -14,7 +14,7 @@ It's also possible to define:
 
 - a list of disk to show (white list)
 - a list of disks to hide
-- aliases for disk name  (use \ to espace special characters)
+- aliases for disk name  (use \ to escape special characters)
 
 under the ``[diskio]`` section in the configuration file.
 
@@ -49,7 +49,7 @@ order to test your regular expression.
     semantics, or write explicit ``hide=`` patterns that target the names you
     actually want to exclude.
 
-It is also possible to define thesholds for latency and bytes read and write per second:
+It is also possible to define thresholds for latency and bytes read and write per second:
 
 .. code-block:: ini
 
