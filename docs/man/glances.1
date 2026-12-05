@@ -28,7 +28,7 @@ level margin: \\n[rst2man-indent\\n[rst2man-indent-level]]
 .\" new: \\n[rst2man-indent\\n[rst2man-indent-level]]
 .in \\n[rst2man-indent\\n[rst2man-indent-level]]u
 ..
-.TH "GLANCES" "1" "Nov 28, 2026" "5.0.0b2" "Glances"
+.TH "GLANCES" "1" "Dec 05, 2026" "5.0.0" "Glances"
 .SH NAME
 glances \- An eye on your system
 .SH SYNOPSIS
@@ -870,6 +870,19 @@ max_processes_display=25
 # Overridden on the command line by \-\-api\-doc / \-\-no\-api\-doc.
 # Default is True
 #api_doc=False
+# Folder of the WebUI static files (#2021). For a system whose Glances package
+# does not ship the WebUI: download it into a folder, laid out as
+# <folder>/static/public and <folder>/static/templates, and set this key.
+# The WebUI must match the Glances version: a v4 WebUI does not work with v5.
+# A folder that holds no WebUI is ignored, with a warning.
+# Default is the WebUI installed with Glances
+#webui_root_path=
+# Serve Glances under a URL prefix, for a reverse proxy that forwards the path
+# as it received it (e.g. https://example.com/glances/ \-> http://glances:61208/glances/).
+# Every route moves under the prefix, /status and /healthz included.
+# A proxy that strips the prefix itself needs no setting here.
+# Default is no prefix (/)
+#url_prefix=/glances/
 # CORS options
 # Comma separated list of origins that should be permitted to make cross\-origin requests.
 # Default is no list: no CORS header is sent
@@ -958,6 +971,46 @@ loopback address (the default) only answers \fBlocalhost\fP, \fB127.0.0.1\fP and
 a warning. Set it behind a reverse proxy that forwards its own \fBHost\fP, and
 on any internet\-facing deployment. The MCP endpoint has its own list,
 \fBmcp_allowed_hosts\fP\&.
+.sp
+\fBReverse proxy under a path.\fP To publish Glances at
+\fBhttps://example.com/glances/\fP, either:
+.INDENT 0.0
+.IP \(bu 2
+let the proxy strip the prefix: the WebUI loads its assets and the API with
+relative URLs, so nothing is set on the Glances side. Only the API
+documentation (\fB/docs\fP, \fB/redoc\fP) does not follow: it loads
+\fB/openapi.json\fP from the root. With nginx (mind both final slashes):
+.INDENT 2.0
+.INDENT 3.5
+.sp
+.EX
+location /glances/ {
+    proxy_pass http://127.0.0.1:61208/;
+}
+.EE
+.UNINDENT
+.UNINDENT
+.IP \(bu 2
+or forward the path unchanged and set \fBurl_prefix=/glances/\fP: every route
+moves under the prefix, \fB/status\fP and \fB/healthz\fP included, and
+\fB/glances\fP redirects to \fB/glances/\fP\&. With nginx:
+.INDENT 2.0
+.INDENT 3.5
+.sp
+.EX
+location /glances/ {
+    proxy_pass http://127.0.0.1:61208;
+}
+.EE
+.UNINDENT
+.UNINDENT
+.UNINDENT
+.sp
+In both cases, set \fBwebui_allowed_hosts\fP to the \fBHost\fP the proxy
+forwards, and \fBforwarded_allow_ips\fP to the proxy’s address. A
+\fBglances \-c\fP client reaches a prefixed server with its full URL, port
+included (a URL without a port means 61208), for example
+\fBglances \-c https://example.com:443/glances/\fP\&.
 .sp
 \fBTLS.\fP Set both \fBssl_keyfile\fP and \fBssl_certfile\fP (and
 \fBssl_keyfile_password\fP when the key is encrypted) to serve HTTPS. Setting

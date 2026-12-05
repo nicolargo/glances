@@ -283,6 +283,29 @@ cf3901646 (cf3901646), OrangeJuice (Juice-de-Orange), Lucas Barros (lbarrosby),
 Iain (NotAFlightRisk), Enes Uygur (Enesuygurs), Carsten Haerle (chaerle),
 Faris Basha TM (farisbasha) and adityajai119 (adityajai119).
 
+==============
+Version 4.5.10
+==============
+
+Security patches:
+
+* Root-run on-alert redirection follows a symlink or a rendered ``../``, allowing a local user
+ to overwrite arbitrary files - GHSA-wh8x-whrq-q6rr
+* Central Browser: a Zeroconf announcement steers the HTTP poller to internal addresses (unval
+idated address in 4.x, redirects followed) - GHSA-jrpw-qg6j-vqv3
+
+Bugs corrected:
+
+* MQTT export: the paho network thread dies on an early CONNACK, silently stopping the export
+#3843
+
+Continuous integration and documentation:
+
+* Docker: a release tag only moves the latest images when no newer major version is released
+* Snap: build from the support/glancesv4 branch
+
+Thanks to all the contributors for this version: A special thanks to Santhi Prakash.
+
 =============
 Version 4.5.9
 =============
