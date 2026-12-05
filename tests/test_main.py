@@ -38,6 +38,7 @@ import pytest
 from glances.config import GlancesConfig
 from glances.main import (
     _console_handlers,
+    _load_server_webserver,
     apply_plugin_flags,
     assemble,
     build_parser,
@@ -773,6 +774,19 @@ def test_importing_main_does_not_pull_the_web_stack():
     )
     result = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, check=True)
     assert result.stdout.strip() == "[]"
+
+
+def test_missing_server_dependencies_exit_with_install_hint(monkeypatch, caplog):
+    def missing_webserver(module_name):
+        raise ModuleNotFoundError("No module named 'fastapi'", name="fastapi")
+
+    monkeypatch.setattr("glances.main.importlib.import_module", missing_webserver)
+    with caplog.at_level(logging.CRITICAL), pytest.raises(SystemExit) as excinfo:
+        _load_server_webserver()
+
+    assert excinfo.value.code == 2
+    assert "fastapi" in caplog.text
+    assert "pip install 'glances[server]'" in caplog.text
 
 
 # ----------------------------------------------------------- main
