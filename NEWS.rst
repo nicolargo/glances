@@ -245,11 +245,16 @@ Enhancements:
 * ``[processlist] disable_virtual_memory`` hides the VIRT column
 * ``[vms] virsh_extra_option`` passes options to ``virsh`` (for example
   ``-c qemu:///system``)
-* GPU: real Intel GPU load from the fdinfo engine counters, Intel temperature
-  from hwmon, ARM GPU temperature from the SoC thermal zone when there is no
-  hwmon, and each card's temperature in the multi-GPU view. A temperature
-  already shown by the sensors plugin (AMD, Intel) is not repeated, and
-  ``[gpu] hide_temperature`` hides it
+* GPU: real Intel GPU load from the fdinfo engine counters, Intel GPU memory
+  usage from the fdinfo resident memory (a discrete card over its PCI memory
+  aperture, so only with resizable BAR; an integrated one over the system
+  memory), Intel temperature from hwmon, ARM GPU temperature from the SoC
+  thermal zone when there is no hwmon, and each card's temperature in the
+  multi-GPU view. A temperature already shown by the sensors plugin (AMD,
+  Intel) is not repeated; ``[gpu] hide_temperature=True`` hides it for every
+  card, ``hide_temperature=False`` shows it for every card
+* Containers: the Podman engine reports the healthcheck status (starting,
+  healthy, unhealthy) as the container status, like the Docker engine
 * psutil 8 is supported, as is Python 3.15
 
 Special notes for package maintainers:
@@ -258,22 +263,25 @@ Special notes for package maintainers:
 * Core dependencies are psutil, requests, jinja2, shtab (all but Windows) and
   windows-curses (Windows only): defusedxml and packaging are no longer needed
 * The ``snmp`` and ``sparklines`` extras are removed
+* New ``server`` extra (``browser``, ``mcp`` and ``web``): everything the
+  server mode needs. The standalone TUI starts without the ``web`` extra
 * New optional extras for the AI report: ``llm-litellm`` (litellm, tenacity),
   ``llm-anthropic``, ``llm-openai`` and ``llm-ollama``
 * The Docker images run ``python -m glances`` with
   ``/etc/glances/glances.conf`` (copied from ``docker-compose/glances.conf``) and
   expose port 61208 only
 
-And finally a big thank to all the contributors: 
-Luis Figueroa (LuisFigueroaG), Shahnawaz106 (Shahnawaz106), RazCrimson (RazCrimson), 
-Daniel Yakubu (dyakubu), xu91102 (xu91102), Raphael Erik Hviding (TheSkyentist), 
-Param Tanna (ParamTanna), snowyukitty (snowyukitty), joyhsia (joyhsia), 
-anasdahani220 (anasdahani220), XXXXXQ-0206 (XXXXXQ-0206), 
-Shashwat Pratap Singh (Shrinet82), Santhi Prakash (santhiprakash), 
-Ryan Chou (ryanchou1994), Meer Khurram (imeerkhurram), 
-Jonatha Costa (JonathaCosta10), sgreadly (sgreadly), flyingnobita (flyingnobita), 
-cf3901646 (cf3901646), OrangeJuice (Juice-de-Orange), Lucas Barros (lbarrosby), 
-Iain (NotAFlightRisk), Enes Uygur (Enesuygurs) and arsten Haerle (chaerle).
+And finally a big thank to all the contributors:
+Luis Figueroa (LuisFigueroaG), Shahnawaz106 (Shahnawaz106), RazCrimson (RazCrimson),
+Daniel Yakubu (dyakubu), xu91102 (xu91102), Raphael Erik Hviding (TheSkyentist),
+Param Tanna (ParamTanna), snowyukitty (snowyukitty), joyhsia (joyhsia),
+anasdahani220 (anasdahani220), XXXXXQ-0206 (XXXXXQ-0206),
+Shashwat Pratap Singh (Shrinet82), Santhi Prakash (santhiprakash),
+Ryan Chou (ryanchou1994), Meer Khurram (imeerkhurram),
+Jonatha Costa (JonathaCosta10), sgreadly (sgreadly), flyingnobita (flyingnobita),
+cf3901646 (cf3901646), OrangeJuice (Juice-de-Orange), Lucas Barros (lbarrosby),
+Iain (NotAFlightRisk), Enes Uygur (Enesuygurs), Carsten Haerle (chaerle),
+Faris Basha TM (farisbasha) and adityajai119 (adityajai119).
 
 =============
 Version 4.5.9
