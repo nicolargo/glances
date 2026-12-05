@@ -9,7 +9,7 @@
 # WARNING: the Alpine image version and Python version should be set.
 # Alpine 3.18 tag is a link to the latest 3.18.x version.
 # Be aware that if you change the Alpine version, you may have to change the Python version.
-ARG IMAGE_VERSION=3.24
+ARG IMAGE_VERSION=3.25
 ARG PYTHON_VERSION=3.14
 
 ##############################################################################

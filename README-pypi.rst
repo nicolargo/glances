@@ -383,9 +383,6 @@ Reddit `forum`_ or in GitHub `Discussions`_.
 Installation 🚀
 ===============
 
-The methods below install the **latest stable release** (Glances 4.5.8 today).
-To test Glances 5, see the beta box at the top of this page.
-
 PyPI: pip, pipx or uv
 ---------------------
 

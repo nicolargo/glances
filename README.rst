@@ -63,40 +63,6 @@ An Eye on your System
 
    </div>
 
-.. important::
-
-    **The current stable release is Glances 4.5.9**: see the `v4.5.9 <https://github.com/nicolargo/glances/tree/v4.5.9>`__ tag for its
-    source code and documentation. ``pip install glances`` installs it.
-
-    **This branch (develop) contains Glances 5.0.0, currently in beta.**
-    For a quick comparaison between Glances 4 and Glances 5, have a look to `this page <https://github.com/nicolargo/glances/blob/develop/glances-v4-vs-v5.md>`__.
-    The rest of this page describes Glances 5.
-
-.. warning::
-
-    **Try Glances 5 (RC)** — for testing only:
-
-    - it is a **RC**: expect bugs, and **do not use it in production**;
-    - the **API is broken compared to Glances 4**: the REST API moves from ``/api/4``
-      to ``/api/5``, the Python API is new, and a Glances 5 client only talks to a
-      Glances 5 server (no XML-RPC anymore);
-    - configuration files from Glances 4 are read, but some options changed.
-
-    Install the RC from PyPI in a dedicated virtual environment
-    (dependencies still come from PyPI):
-
-    .. code-block:: console
-
-        python3 -m venv ~/.venv-glances5
-        source ~/.venv-glances5/bin/activate
-        pip install 'glances[web]>=5.0.0rc1'
-        glances --version
-
-    For a full version with all features, install 'glances[all]>=5.0.0rc1' or run the ``nicolargo/glances:dev``
-    Docker image (built from this branch).
-
-    Please report what you find in the GitHub `issues <https://github.com/nicolargo/glances/issues>`__.
-
 Summary 🌟
 ==========
 
