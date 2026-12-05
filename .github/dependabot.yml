@@ -8,22 +8,9 @@ updates:
       actions:
         patterns:
           - "*"
-  - package-ecosystem: "npm"
-    directory: "/glances/outputs/static"
-    schedule:
-      interval: "weekly"
-    groups:
-      npm:
-        patterns:
-          - "*"
-  - package-ecosystem: "pip"
-    directory: "/"
-    schedule:
-      interval: "weekly"
-    groups:
-      pip:
-        patterns:
-          - "*"
+  # npm and pip are refreshed by .github/workflows/deps_update.yml (#3901):
+  # it regenerates uv.lock, the hashed requirements files and the WebUI
+  # bundle together, which Dependabot cannot do.
   - package-ecosystem: "docker"
     directory: "/docker-files"
     schedule:
