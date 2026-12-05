@@ -8,6 +8,7 @@
 
 """Secures functions for Glances"""
 
+import os
 import re
 from subprocess import PIPE, Popen
 
@@ -36,6 +37,10 @@ def secure_popen(cmd, allow_operators=True, render=None):
         value can no longer open or close a quote, introduce whitespace or
         forge an operator, so it always lands in exactly one argument
         (GHSA-56xw-p9qm-r437).
+        The '>' target is rendered one path segment at a time and the command
+        is refused when a rendered segment introduces a '/', a '..' component
+        or a NUL that the template did not contain; the target is opened
+        without following a symbolic link (GHSA-wh8x-whrq-q6rr).
 
     :return: the result of the command(s) (str)
     """
@@ -77,6 +82,22 @@ def __run_argv(cmd, render=None):
     return nativestr(p_ret[1])
 
 
+def __render_redirect_target(target, render):
+    """Render a templated redirection target one path segment at a time.
+
+    Return None when a rendered segment introduces a '/', a '..' component or
+    a NUL that the template did not contain: the trusted template picks the
+    folder, a rendered value may only pick a file name inside it.
+    """
+    segments = []
+    for segment in target.split('/'):
+        rendered = render(segment)
+        if rendered != segment and ('/' in rendered or '\x00' in rendered or rendered == '..'):
+            return None
+        segments.append(rendered)
+    return '/'.join(segments)
+
+
 def __secure_popen(cmd, render=None):
     """A more or less secure way to execute system command
 
@@ -90,7 +111,9 @@ def __secure_popen(cmd, render=None):
         stdout_redirect = cmd_split_redirect[1].strip()
         if render is not None:
             # The redirection target may itself be templated
-            stdout_redirect = render(stdout_redirect)
+            stdout_redirect = __render_redirect_target(stdout_redirect, render)
+            if stdout_redirect is None:
+                return f'Glances error: Rendered value not allowed in the redirection target ({cmd})'
         cmd = cmd_split_redirect[0]
     else:
         stdout_redirect = None
@@ -119,8 +142,10 @@ def __secure_popen(cmd, render=None):
         # No error
         ret = nativestr(p_ret[0])
         if stdout_redirect is not None:
-            # Write result to redirection file
-            with open(stdout_redirect, "w") as stdout_redirect_file:
+            # Write result to redirection file, never through a symbolic link.
+            # Mode 0o666 (minus umask) is what open(path, "w") used before.
+            flags = os.O_WRONLY | os.O_CREAT | os.O_TRUNC | getattr(os, 'O_NOFOLLOW', 0)
+            with os.fdopen(os.open(stdout_redirect, flags, 0o666), "w") as stdout_redirect_file:
                 stdout_redirect_file.write(ret)
     else:
         # Error

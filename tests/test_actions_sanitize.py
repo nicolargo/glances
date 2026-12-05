@@ -718,3 +718,41 @@ class TestSecurePopenRender:
             secure_popen('echo {{v}}')
 
         assert argv_list == [['echo', '{{v}}']]
+
+
+class TestSecurePopenRedirectTarget:
+    """The '>' target of a templated command (GHSA-wh8x-whrq-q6rr).
+
+    The template from glances.conf picks the folder; a rendered value may
+    only pick a file name inside it, and the target is never reached
+    through a symbolic link.
+    """
+
+    @staticmethod
+    def _render(value):
+        return lambda arg: arg.replace('{{v}}', value)
+
+    def test_rendered_value_cannot_leave_the_target_folder(self, tmp_path):
+        (tmp_path / 'logs').mkdir()
+        (tmp_path / 'victim').mkdir()
+        ret = secure_popen(f'echo -n owned > {tmp_path}/logs/{{{{v}}}}.log', render=self._render('../victim/owned'))
+        assert ret.startswith('Glances error:')
+        assert list((tmp_path / 'victim').iterdir()) == []
+        assert list((tmp_path / 'logs').iterdir()) == []
+
+    def test_rendered_value_cannot_contain_a_nul(self, tmp_path):
+        ret = secure_popen(f'echo -n x > {tmp_path}/{{{{v}}}}.log', render=self._render('a\x00b'))
+        assert ret.startswith('Glances error:')
+
+    def test_rendered_value_still_picks_a_file_name(self, tmp_path):
+        secure_popen(f'echo -n ALERT > {tmp_path}/gl_{{{{v}}}}.alert', render=self._render('disk 1'))
+        assert (tmp_path / 'gl_disk 1.alert').read_text() == 'ALERT'
+
+    def test_a_planted_symlink_is_not_followed(self, tmp_path):
+        victim = tmp_path / 'secret.txt'
+        victim.write_text('SECRET')
+        link = tmp_path / 'alert.log'
+        link.symlink_to(victim)
+        with pytest.raises(OSError):
+            secure_popen(f'echo -n owned > {link}')
+        assert victim.read_text() == 'SECRET'
