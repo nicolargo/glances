@@ -9,9 +9,7 @@ import pytest
 from glances.outputs.curses_renderer import (
     _ALERT_MIN_TARGET,
     _ALERT_MIN_TOP,
-    _MAX_WORKLOADS,
     _NOMINAL_ALERTS,
-    _NOMINAL_PROCESSES,
     Cell,
     ColorRole,
     Frame,
@@ -1025,7 +1023,7 @@ def test_render_alert_block_limit_counts_incidents_not_events():
 
 
 def test_render_alert_block_limit_zero_emits_the_title_only():
-    """The vertical shrink ladder's step (h) — header only."""
+    """The vertical shrink's header-only collapse."""
     rows = render_alert_block(_GRID_HISTORY, limit=0, now=_GRID_NOW, ongoing=_GRID_ONGOING, width=61)
     assert len(rows) == 1
     assert _line(rows[0]).startswith("ALERTS")
@@ -2046,6 +2044,33 @@ def test_data_count_counts_collection_items():
     assert blocks[0].data_count == 25
 
 
+def _containers_frame(n, **extra):
+    data = [{"name": f"c{i}", "status": "running"} for i in range(n)]
+    payload = {"data": data, "_levels": {}, "disable_stats": [], **extra}
+    return build_frame(
+        store_snapshot={"containers": payload},
+        fields_by_plugin={"containers": {}},
+        registry=[("containers", True)],
+        alerts_history=[],
+    )
+
+
+def test_data_count_is_capped_by_max_display():
+    """`max_display` caps the count the solver reserves rows for; 0 = no cap."""
+    capped = [b for b in _containers_frame(30, max_display=5).right if b.name == "containers"]
+    assert capped[0].data_count == 5
+    uncapped = [b for b in _containers_frame(30, max_display=0).right if b.name == "containers"]
+    assert uncapped[0].data_count == 30
+    above = [b for b in _containers_frame(30, max_display=50).right if b.name == "containers"]
+    assert above[0].data_count == 30
+
+
+def test_data_count_ignores_non_int_max_display():
+    for bad in (True, "5", None, -3):
+        blocks = [b for b in _containers_frame(30, max_display=bad).right if b.name == "containers"]
+        assert blocks[0].data_count == 30, bad
+
+
 def test_data_count_on_alert_block_is_incident_count_not_history_length():
     """The synthesized alert block carries the INCIDENT count, not the raw
     event count — `plan_right_column` sizes the block off `data_count`, and
@@ -2145,26 +2170,12 @@ def _cost(plan, *, n_vms=4, n_containers=30, n_processes=400, n_alerts=40, stati
         heights.append(1 + min(n_containers, plan["containers"]))
     if static:
         heights.append(static)
-    amps_rows = plan.get("amps", amps)
-    if amps_rows:
-        heights.append(amps_rows)
+    if amps:
+        heights.append(amps)
     if n_processes and plan["processlist"]:
         heights.append(1 + min(n_processes, plan["processlist"]))
     heights.append(_alert_block_height(n_alerts, plan["alert"]))
     return sum(heights) + max(0, len(heights) - 1)
-
-
-def test_plan_nominal_on_a_comfortable_terminal():
-    """Assez de place → valeurs nominales, sauf les workloads qui regagnent
-    la seule ligne de mou disponible (palier de croissance A) : le coût au
-    palier nominal est 50 (< 51) — l'alerte compte deux lignes d'en-tête,
-    titre + en-têtes de colonnes (`_alert_block_height`) — et l'unique ligne
-    de surplus va aux workloads avant que les processus n'en voient la
-    couleur (palier A avant B, cf. `test_plan_workloads_grow_before_processes`)."""
-    plan = _plan(51)
-    assert plan["vms"] + plan["containers"] == 11
-    assert plan["alert"] == 10
-    assert plan["processlist"] >= _NOMINAL_PROCESSES
 
 
 def test_plan_processes_absorb_all_the_surplus():
@@ -2175,53 +2186,75 @@ def test_plan_processes_absorb_all_the_surplus():
     assert _cost(grown) > 60, "une ligne de plus aurait encore tenu"
 
 
-def test_plan_workloads_grow_before_processes():
-    """Palier A avant B : sur un terminal haut les workloads regagnent de la
-    place avant que la processlist n'avale tout."""
-    plan = _plan(90)
-    assert plan["vms"] + plan["containers"] == _MAX_WORKLOADS
+def P(vms, containers, procs, alert):
+    return {"vms": vms, "containers": containers, "processlist": procs, "programlist": procs, "alert": alert}
 
 
-def test_plan_workloads_never_exceed_the_growth_ceiling():
-    plan = _plan(400)
-    assert plan["vms"] + plan["containers"] == _MAX_WORKLOADS
+def test_plan_workloads_are_never_capped_on_a_tall_terminal():
+    assert _plan(100) == P(4, 30, 46, 10)
 
 
-def _first_height_where(predicate):
-    """Plus grande hauteur (en descendant) où `predicate(plan)` devient vrai.
-
-    Balayer plutôt que coder en dur une hauteur rend les tests robustes au
-    décor : c'est bien l'ORDRE des paliers qui est vérifié, pas une valeur
-    arithmétique fragile.
-    """
-    for height in range(80, 0, -1):
-        if predicate(_plan(height)):
-            return height
-    return None
+def test_plan_processes_shrink_first_down_to_three():
+    assert _plan(60) == P(4, 30, 6, 10)
+    assert _plan(48)["processlist"] == 3
 
 
-def test_plan_shrink_ladder_follows_the_documented_order():
-    """Les paliers a→k se déclenchent dans l'ordre du spec, jamais l'inverse.
+def test_plan_resolved_alerts_yield_before_workloads():
+    assert _plan(48) == P(4, 30, 3, 1)
 
-    Seuls les paliers workloads (a, d, g) et alertes (b, e, h) sont observables
-    par un quota : les paliers processus (c, f, i, k) ne sont que des
-    concessions temporaires, remboursées juste après par la croissance
-    (cf. `test_plan_processes_always_absorb_the_slack`).
-    """
-    steps = {
-        "a": lambda p: p["vms"] + p["containers"] <= 5,
-        "b": lambda p: p["alert"] <= 5,
-        "d": lambda p: p["vms"] + p["containers"] <= 3,
-        "e": lambda p: p["alert"] <= 3,
-        "g": lambda p: p["vms"] + p["containers"] == 0,
-        "h": lambda p: p["alert"] == 0,
-    }
-    heights = {name: _first_height_where(pred) for name, pred in steps.items()}
-    assert all(h is not None for h in heights.values()), heights
-    ordered = [heights[name] for name in "abdegh"]
-    # Hauteurs décroissantes : un palier ne peut pas se déclencher avant celui
-    # qui le précède dans la cascade.
-    assert ordered == sorted(ordered, reverse=True), heights
+
+def test_plan_workloads_are_truncated_once_alerts_are_a_header():
+    assert _plan(40) == P(4, 24, 3, 0)
+    assert _plan(24) == P(4, 8, 3, 0)
+
+
+def test_plan_workloads_keep_one_row_per_present_block():
+    assert _plan(10) == P(1, 1, 3, 0)  # overflows: accepted, curses clips
+
+
+def test_plan_ongoing_alerts_are_kept_while_workloads_shrink():
+    assert _plan(24, n_ongoing=2) == P(4, 5, 3, 2)
+
+
+def test_plan_active_alert_hides_processes_after_workloads_reach_one_row():
+    assert _plan(14, n_ongoing=2) == P(1, 1, 0, 2)
+
+
+def test_plan_step_n_hides_workloads_before_active_alerts_yield():
+    assert _plan(10, n_ongoing=2) == P(1, 0, 0, 2)
+    assert _plan(8, n_ongoing=2) == P(0, 0, 0, 2)
+
+
+def test_plan_step_m_active_alerts_yield_last():
+    assert _plan(4, n_ongoing=2)["alert"] == 0
+
+
+def test_plan_never_truncates_amps():
+    assert _plan(30, amps_height=9) == P(4, 4, 3, 0)
+    assert all("amps" not in _plan(h, amps_height=9) for h in range(1, 121))
+
+
+def test_plan_without_active_alert_never_hides_processes():
+    assert all(_plan(h)["processlist"] >= 3 for h in range(1, 121))
+
+
+def test_plan_fits_whenever_the_floors_allow():
+    for h in range(14, 121):
+        assert _cost(_plan(h)) <= h, h
+
+
+def test_plan_cascade_is_monotonic():
+    # `processlist` is deliberately NOT in the list: when the last resolved
+    # alert row goes (alert 1 -> 0), the block loses 3 rows at once
+    # (title + column header + row -> title), and the refund hands the
+    # surplus to the processes: _plan(47) has 4 processes, _plan(48) has 3.
+    for key in ("vms", "containers", "alert"):
+        values = [_plan(h)[key] for h in range(1, 121)]
+        assert values == sorted(values), key
+
+
+def test_plan_split_is_fair_when_vms_are_few():
+    assert _plan(200, n_vms=2) == P(2, 30, 148, 10)
 
 
 def test_plan_processes_always_absorb_the_slack():
@@ -2236,84 +2269,57 @@ def test_plan_processes_always_absorb_the_slack():
         assert _cost(grown) > height, f"une ligne de processus de plus tenait encore à body_height={height}"
 
 
-def test_plan_step_a_shrinks_workloads_alone():
-    """Juste sous le seuil nominal, SEULS les workloads reculent : les alertes
-    restent au nominal et les processus ne perdent rien (ils récupèrent même
-    les lignes que le palier a libérées en trop)."""
-    height = _first_height_where(lambda p: p["vms"] + p["containers"] < 10)
-    plan = _plan(height)
-    assert plan["vms"] + plan["containers"] == 5
-    assert plan["alert"] == 10
-    assert plan["processlist"] >= 20
+def test_plan_floor_keeps_active_alerts_visible():
+    """Une alerte ACTIVE est toujours affichée : l'étape des alertes résolues ne peut
+    pas descendre le quota sous le nombre d'alertes en cours.
 
-
-def test_plan_cascade_is_monotonic():
-    """Réduire la hauteur ne peut jamais augmenter le quota d'un bloc que la
-    cascade fait reculer définitivement (workloads, alertes), et le plan tient
-    toujours dans la hauteur disponible tant qu'on n'a pas épuisé la cascade.
-
-    Les processus, eux, ne sont PAS monotones : quand un palier libère plus que
-    le déficit, ils récupèrent le surplus, donc leur quota peut remonter d'une
-    hauteur à la suivante (cf. `test_plan_processes_always_absorb_the_slack`).
+    Borne basse à 7 : c'est le coût plancher de 3 alertes une fois tout le
+    reste masqué (processcount 1 + ligne vide 1 + bloc alerte 2+3). En dessous
+    la géométrie l'interdit et le palier m reprend la main
+    (cf. `test_plan_reduces_active_alerts_only_once_everything_else_is_gone`).
     """
-    previous = None
-    for height in range(60, 14, -1):
-        plan = _plan(height)
-        assert _cost(plan) <= height, f"plan déborde à body_height={height}"
-        if previous is not None:
-            assert plan["vms"] + plan["containers"] <= previous["workloads"]
-            assert plan["alert"] <= previous["alert"]
-        previous = {
-            "workloads": plan["vms"] + plan["containers"],
-            "alert": plan["alert"],
-        }
+    for height in range(60, 6, -1):
+        plan = _plan(height, n_ongoing=3)
+        assert plan["alert"] >= 3, f"une alerte active a été coupée à body_height={height}"
 
 
-def test_plan_step_g_hides_workloads_entirely():
-    plan = _plan(12)
-    assert plan["vms"] == 0
-    assert plan["containers"] == 0
+def test_plan_floor_takes_the_rows_from_the_other_blocks():
+    """« Au détriment du reste » : à la hauteur où la cascade réduisait les
+    alertes, ce sont désormais les workloads et les processus qui paient."""
+    height = 10
+    without = _plan(height)
+    active = _plan(height, n_ongoing=4)
+    assert without["alert"] == 0
+    assert active["alert"] == 4
+    assert active["vms"] + active["containers"] == 0
+    assert active["processlist"] < without["processlist"]
 
 
-def test_plan_step_h_leaves_alert_header_only():
-    plan = _plan(10)
-    assert plan["alert"] == 0
+def test_plan_hides_the_process_block_for_an_active_alert():
+    """Palier l : la processlist disparaît entièrement (en-tête comprise)
+    plutôt que de rogner une alerte active.
+
+    14 lignes = exactement le coût de processcount (1) + ligne vide (1) + le
+    bloc alerte complet (2 en-têtes + 10 lignes). Un seul processus coûterait
+    3 lignes de plus (ligne vide + en-tête + la ligne) : il saute.
+    """
+    plan = _plan(14, n_ongoing=10)
+    assert plan["processlist"] == 0
+    assert plan["alert"] == 10
 
 
-def test_plan_keeps_five_processes_until_the_alert_block_is_a_header():
-    """Le plancher 5 processus est plus fort que les alertes : il ne tombe
-    qu'une fois workloads masqués (g) et alertes réduites à l'en-tête (h)."""
-    plan = _plan(11)
-    assert plan["processlist"] >= 5
-
-
-def test_plan_breaks_the_process_floor_only_at_the_very_end():
-    plan = _plan(7)
-    assert plan["processlist"] < 5
-    assert plan["processlist"] >= 1
-
-
-def test_plan_never_returns_zero_processes():
-    plan = _plan(1)
-    assert plan["processlist"] == 1
-
-
-def test_plan_step_j_truncates_amps_before_the_last_process_step():
-    """Un AMP bavard est rogné plutôt que de faire disparaître la
-    processlist."""
-    plan = _plan(14, amps_height=30, n_vms=0, n_containers=0)
-    assert plan.get("amps") is not None
-    assert plan["amps"] < 30
-    assert plan["processlist"] >= 1
-
-
-def test_plan_leaves_amps_untouched_when_they_fit():
-    plan = _plan(60, amps_height=3)
-    assert "amps" not in plan
+def test_plan_reduces_active_alerts_only_once_everything_else_is_gone():
+    """Palier m : le plancher ne cède qu'après la disparition des workloads
+    et de la processlist (les AMP, jamais tronqués, gardent leur hauteur)."""
+    plan = _plan(6, n_ongoing=10, amps_height=4)
+    assert plan["alert"] < 10
+    assert plan["vms"] + plan["containers"] == 0
+    assert plan["processlist"] == 0
+    assert "amps" not in plan  # AMPs are never truncated
 
 
 def test_plan_absent_blocks_free_room_for_processes():
-    """Sans containers ni VMs, les paliers a/d/g sont des no-op : la place
+    """Sans containers ni VMs, l'étape des workloads est un no-op : la place
     qu'ils auraient prise revient à la processlist."""
     with_workloads = _plan(40)
     without = _plan(40, n_vms=0, n_containers=0)
@@ -2342,66 +2348,10 @@ def test_plan_on_a_degenerate_height_does_not_crash():
         assert plan["processlist"] >= 1
 
 
-def test_plan_floor_keeps_active_alerts_visible():
-    """Une alerte ACTIVE est toujours affichée : les paliers b/e/h ne peuvent
-    pas descendre le quota sous le nombre d'alertes en cours.
-
-    Borne basse à 7 : c'est le coût plancher de 3 alertes une fois tout le
-    reste masqué (processcount 1 + ligne vide 1 + bloc alerte 2+3). En dessous
-    la géométrie l'interdit et le palier m reprend la main
-    (cf. `test_plan_reduces_active_alerts_only_once_everything_else_is_gone`).
-    """
-    for height in range(60, 6, -1):
-        plan = _plan(height, n_ongoing=3)
-        assert plan["alert"] >= 3, f"une alerte active a été coupée à body_height={height}"
-
-
 def test_plan_floor_is_capped_at_the_nominal_maximum():
     """Le plancher ne peut pas dépasser le plafond de 10 lignes d'alertes."""
     plan = _plan(60, n_ongoing=25)
     assert plan["alert"] == _NOMINAL_ALERTS
-
-
-def test_plan_floor_takes_the_rows_from_the_other_blocks():
-    """« Au détriment du reste » : à la hauteur où la cascade réduisait les
-    alertes, ce sont désormais les workloads et les processus qui paient."""
-    height = 10
-    without = _plan(height)
-    active = _plan(height, n_ongoing=4)
-    assert without["alert"] == 0
-    assert active["alert"] == 4
-    assert active["vms"] + active["containers"] == 0
-    assert active["processlist"] < without["processlist"]
-
-
-def test_plan_hides_the_process_block_for_an_active_alert():
-    """Palier l : la processlist disparaît entièrement (en-tête comprise)
-    plutôt que de rogner une alerte active.
-
-    14 lignes = exactement le coût de processcount (1) + ligne vide (1) + le
-    bloc alerte complet (2 en-têtes + 10 lignes). Un seul processus coûterait
-    3 lignes de plus (ligne vide + en-tête + la ligne) : il saute.
-    """
-    plan = _plan(14, n_ongoing=10)
-    assert plan["processlist"] == 0
-    assert plan["alert"] == 10
-
-
-def test_plan_new_steps_are_inert_without_active_alerts():
-    """Conservatisme : sans alerte active, les paliers l/m ne se déclenchent
-    jamais et la cascade historique s'arrête au palier k (1 processus)."""
-    for height in range(80, 0, -1):
-        assert _plan(height)["processlist"] >= 1, f"palier l déclenché à tort à body_height={height}"
-
-
-def test_plan_reduces_active_alerts_only_once_everything_else_is_gone():
-    """Palier m : le plancher ne cède qu'après la disparition des workloads,
-    des AMP et de la processlist."""
-    plan = _plan(6, n_ongoing=10, amps_height=4)
-    assert plan["alert"] < 10
-    assert plan["vms"] + plan["containers"] == 0
-    assert plan["processlist"] == 0
-    assert plan["amps"] == 1
 
 
 def test_plan_always_fits_when_alerts_are_active():
@@ -2410,8 +2360,8 @@ def test_plan_always_fits_when_alerts_are_active():
     vide + en-tête alerte).
 
     `n_ongoing=0` est exclu volontairement : sans alerte active les paliers
-    l/m restent inertes et la cascade historique peut encore déborder, ce que
-    le peintre tronque (cf. `test_plan_new_steps_are_inert_without_active_alerts`).
+    l/m restent inertes et la cascade peut encore déborder, ce que
+    le peintre tronque (cf. `test_plan_without_active_alert_never_hides_processes`).
     """
     for height in range(3, 61):
         for n_ongoing in range(1, 16):
@@ -3048,15 +2998,17 @@ def test_extra_process_rows_are_paid_for_by_the_process_block():
     solver's "one line per data row plus one header" model. It is declared
     rather than left to overflow, so the process budget gives way one for
     one."""
-    plain = _plan(40)
-    with_block = _plan(40, process_extra_rows=4)
+    plain = _plan(80)
+    with_block = _plan(80, process_extra_rows=4)
     assert with_block["processlist"] == plain["processlist"] - 4
 
 
 def test_extra_process_rows_keep_the_layout_inside_the_body():
     """The property that matters: whatever the body height, the real occupied
-    height still fits once the block's rows are counted."""
-    for body_height in range(12, 60):
+    height still fits once the block's rows are counted — from 18 rows up, the
+    floor (3 processes, one row per workload block, alert header) plus the
+    block's 4 rows; below that the floors win and curses clips."""
+    for body_height in range(18, 60):
         plan = _plan(body_height, process_extra_rows=4)
         occupied = _cost(plan) + (4 if plan["processlist"] else 0)
         assert occupied <= body_height, (body_height, plan, occupied)

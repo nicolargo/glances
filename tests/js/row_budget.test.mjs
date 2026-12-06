@@ -39,12 +39,12 @@ test("an active alert holds its floor while everything else gives way", () => {
 	assert.equal(budget.processlist, 0, "step l drops the process block for them");
 });
 
-test("with no active alert the floor never fires and the historical cascade holds", () => {
+test("with no active alert the floor never fires and the header-only collapse still applies", () => {
 	const budget = planRightColumn({ ...BASE, bodyHeight: 8, nAlerts: 6, nOngoing: 0 });
-	assert.equal(budget.alert, 0, "step h leaves the header only");
+	assert.equal(budget.alert, 0, "the header-only collapse leaves the header only");
 });
 
-test("amps is reported only when the ladder truncated it", () => {
+test("amps is never budgeted: it is never truncated", () => {
 	assert.equal("amps" in planRightColumn({ ...BASE, bodyHeight: 60, ampsHeight: 3 }), false);
-	assert.equal("amps" in planRightColumn({ ...BASE, bodyHeight: 6, ampsHeight: 9 }), true);
+	assert.equal("amps" in planRightColumn({ ...BASE, bodyHeight: 6, ampsHeight: 9 }), false);
 });

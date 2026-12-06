@@ -176,8 +176,9 @@ class PluginBlock:
     name: str
     rows: list[Row] = field(default_factory=list)
     # Number of items available in the payload BEFORE the renderer applied
-    # any row budget — the RIGHT-column solver needs the real count, which a
-    # truncated block no longer reveals. None for scalar plugins.
+    # any row budget, capped by the payload's `max_display` — the RIGHT-column
+    # solver needs the displayable count, which a truncated block no longer
+    # reveals. None for scalar plugins.
     data_count: int | None = None
     # Items the vertical fit pass must keep visible whatever the height costs
     # the other blocks. Only `alert` sets it (its active incidents); every
@@ -618,7 +619,7 @@ def _alert_block_height(n_incidents: int, quota: int) -> int:
 
     Mirrors `render_alert_block`'s own collapse rules exactly:
     - no incidents at all → the single-line ``ALERT (...)`` collapse (§11);
-    - ``quota <= 0`` → the shrink ladder's "header only" step (h) — title row
+    - ``quota <= 0`` → the shrink's header-only collapse — title row
       alone, regardless of how many incidents exist;
     - otherwise → title row + column-header row + up to ``quota`` incident
       rows.
@@ -701,8 +702,8 @@ def render_alert_block(
     Args:
         history: output of ``GlancesAlerts.get_history()``.
         limit: DATA-row budget (the title and column-header rows are extra).
-            ``0`` emits the title alone — the vertical shrink ladder's
-            "header only" step.
+            ``0`` emits the title alone — the vertical shrink's
+            header-only collapse.
         is_initializing: ``GlancesAlerts.is_initializing()``.
         now: reference instant, so every row of a frame agrees.
         ongoing: ``GlancesAlerts.get_ongoing()`` — the authority on what is
@@ -885,21 +886,18 @@ def render_alert_block(
 # per-plugin row budget, published as `view["row_budget"]` and consumed by the
 # renderers. See docs/superpowers/specs/2026-08-05-tui-v5-right-column-vertical-fit-design.md
 
-# Nominal budgets, in DATA rows (the block's own header row is not counted).
-# These reproduce the historical behaviour: 20 processes, 10 alerts.
-_NOMINAL_WORKLOADS = 10
+# Nominal alert budget, in DATA rows (the block's own header row is not counted):
+# the maximum number of alert lines the block ever paints.
 _NOMINAL_ALERTS = 10
-_NOMINAL_PROCESSES = 20
-# Growth ceiling for the shared vms+containers budget on a tall terminal.
-_MAX_WORKLOADS = 20
+# Processes are the first block to shrink, but never below this floor while no
+# alert is active (a floor of 3 keeps the list readable).
+_MIN_PROCESSES = 3
 
 
 def row_budget(view: dict[str, Any] | None, plugin_name: str, default: int | None) -> int | None:
     """Max number of DATA rows `plugin_name` may emit this cycle.
 
-    Every key counts DATA rows — the block's own header row is excluded — EXCEPT
-    `amps`, which has no header row: its budget counts all its rows, truncation
-    marker included.
+    Every key counts DATA rows — the block's own header row is excluded.
 
     Reads `view["row_budget"]`, published by the TUI's vertical fit pass.
     Returns `default` when the view carries no budget (export, tests, direct
@@ -910,6 +908,18 @@ def row_budget(view: dict[str, Any] | None, plugin_name: str, default: int | Non
         return default
     value = budget.get(plugin_name)
     return value if isinstance(value, int) else default
+
+
+def max_display_cap(payload: Any) -> int | None:
+    """The plugin's configured `max_display` when it is a positive int, else None.
+
+    `0` means "no cap"; a missing, non-int or bool value (older payloads,
+    direct renderer calls) is ignored rather than read as a cap.
+    """
+    value = payload.get("max_display") if isinstance(payload, dict) else None
+    if isinstance(value, int) and not isinstance(value, bool) and value > 0:
+        return value
+    return None
 
 
 def with_truncation_counter(row: Row, shown: int, total: int) -> Row:
@@ -955,30 +965,6 @@ def _split_workloads(quota: int, n_vms: int, n_containers: int) -> tuple[int, in
     return (vms, containers)
 
 
-# Shrink ladder, applied in order until the layout fits (design §4.4).
-# `None` marks the special "truncate amps to whatever is left" step.
-_SHRINK_STEPS: tuple[tuple[str, int | None], ...] = (
-    ("workloads", 5),  # a
-    ("alerts", 5),  # b
-    ("processes", 10),  # c
-    ("workloads", 3),  # d
-    ("alerts", 3),  # e
-    ("processes", 5),  # f
-    ("workloads", 0),  # g — block hidden entirely
-    ("alerts", 0),  # h — header only
-    ("processes", 3),  # i
-    ("amps", None),  # j — truncated to what remains, "+N lines" marker
-    ("processes", 1),  # k — beyond this, curses clips
-)
-
-# Terminal steps, reached ONLY when an alert is still active and the ladder
-# above could not free enough rows (see `plan_right_column`):
-#   l — processes 0: the block vanishes, header included.
-#   m — the alert floor itself gives way, one row at a time.
-# Without an active alert they never fire, so a host with a quiet alert block
-# keeps the exact historical cascade.
-
-
 def plan_right_column(
     *,
     body_height: int,
@@ -1015,36 +1001,47 @@ def plan_right_column(
             arithmetic exactly.
         n_ongoing: how many of those incidents are still ACTIVE
             (`PluginBlock.data_pinned`). An active alert must stay visible at
-            the expense of everything else, so `min(n_ongoing,
-            _NOMINAL_ALERTS)` is a floor the shrink ladder's alert steps
-            (b, e, h) may not cross, and two terminal steps are unlocked to
-            honour it (l, m — see `_SHRINK_STEPS`). Incidents are sorted
-            ongoing-first by `_derive_incidents`, so a quota at or above this
-            floor provably shows every active one. `0` (the default, and every
-            host with a quiet alert block) leaves the cascade untouched.
+            the expense of everything else: `min(n_ongoing, _NOMINAL_ALERTS)`
+            is a floor the resolved-alerts step may not cross. Incidents are
+            sorted ongoing-first by `_derive_incidents`, so a quota at or above
+            this floor provably shows every active one.
+
+    Every block starts at its full demand: the vms and containers shown are
+    `n_vms` / `n_containers` (callers cap them) and the alert block shows at
+    most `_NOMINAL_ALERTS` incidents; the processes take what is left, never
+    below `min(n_processes, _MIN_PROCESSES)` while no alert is active. When
+    the layout overflows `body_height`, the cascade takes rows in this order,
+    stopping as soon as the layout fits:
+
+        1. processes, down to `min(n_processes, _MIN_PROCESSES)`;
+        2. resolved alerts, down to the number of ongoing ones (the floor);
+        3. workloads (vms + containers share one quota), down to one row per
+           present block;
+        4. step l — only if an alert is active: processes vanish entirely
+           (header included);
+        5. step n — same condition: workloads drop to nothing;
+        6. step m — same condition: the alert floor itself gives way, one row
+           at a time;
+        7. refund: the rows freed beyond the deficit go back to the processes.
+
+    Without an active alert the cascade stops after step 3 and may overflow a
+    tiny terminal; the painter then clips. AMPs are never truncated: they
+    always cost `amps_height`.
 
     Returns:
-        `{plugin: max data rows}`. `amps` is present only when the ladder had
-        to truncate it (step j); its budget counts ALL its rows, marker
-        included.
-
-    On BOTH branches the process block ends up absorbing the slack: it is the
-    elastic block that fills the terminal (design R4). On the shrink branch the
-    ladder's process steps (c, f, i, k) are therefore temporary concessions —
-    once the layout fits, the rows the ladder freed beyond the deficit are
-    refunded to the processes. `workloads` and `alerts` keep the value the
-    ladder left them at, so the ladder's meaning is preserved for those two.
+        `{plugin: max data rows}` with exactly the keys `vms`, `containers`,
+        `processlist`, `programlist` and `alert`.
     """
-    state = {
-        "workloads": _NOMINAL_WORKLOADS,
-        "alerts": _NOMINAL_ALERTS,
-        "processes": _NOMINAL_PROCESSES,
-        "amps": amps_height,
-    }
     # Rows the alert block may never give up while the cascade still has
     # anything else to take. Capped by the nominal, which is also the maximum
     # number of alert lines the block ever paints.
     floor_alerts = min(max(0, n_ongoing), _NOMINAL_ALERTS)
+    min_workloads = (1 if n_vms else 0) + (1 if n_containers else 0)
+    state = {
+        "workloads": n_vms + n_containers,
+        "alerts": min(n_alerts, _NOMINAL_ALERTS),
+        "processes": min(n_processes, _MIN_PROCESSES),
+    }
 
     def cost(candidate: dict[str, int]) -> int:
         """Rows occupied by `candidate` — mirrors `_paint_sidebar`: the sum of
@@ -1056,8 +1053,8 @@ def plan_right_column(
         if n_containers and containers_q:
             heights.append(1 + containers_q)
         heights.extend(h for h in static_heights.values() if h)
-        if candidate["amps"]:
-            heights.append(candidate["amps"])
+        if amps_height:
+            heights.append(amps_height)
         # A zero quota hides the block outright, header included (step l) —
         # mirroring `_paint_sidebar`, which skips a block with no rows.
         if n_processes and candidate["processes"]:
@@ -1069,63 +1066,35 @@ def plan_right_column(
         heights.append(_alert_block_height(n_alerts, candidate["alerts"]))
         return sum(heights) + max(0, len(heights) - 1)
 
-    def grow_processes() -> None:
-        """Hand every remaining free row to the process block, one at a time,
-        so the result provably fills the terminal without overflowing it. A
-        no-op when the layout already overflows (exhausted ladder)."""
-        while state["processes"] < n_processes and cost({**state, "processes": state["processes"] + 1}) <= body_height:
-            state["processes"] += 1
+    def shrink(key: str, lowest: int) -> None:
+        """Take rows from `key` one at a time, down to `lowest`, while the
+        layout still overflows."""
+        while state[key] > lowest and cost(state) > body_height:
+            state[key] -= 1
 
-    if cost(state) <= body_height:
-        # Growth: workloads first (step A), then processes absorb the rest
-        # (step B). One row at a time so the result provably fills the
-        # terminal without overflowing it.
-        while (
-            state["workloads"] < _MAX_WORKLOADS and cost({**state, "workloads": state["workloads"] + 1}) <= body_height
-        ):
-            state["workloads"] += 1
-        grow_processes()
-    else:
-        for key, value in _SHRINK_STEPS:
-            if key == "amps":
-                if not state["amps"]:
-                    continue
-                # Truncate to what remains, keeping at least the marker line.
-                deficit = cost(state) - body_height
-                state["amps"] = max(1, state["amps"] - deficit)
-            else:
-                if key == "alerts":
-                    value = max(value, floor_alerts)
-                if value >= state[key]:
-                    continue
-                state[key] = value
-            if cost(state) <= body_height:
-                break
-        if floor_alerts and cost(state) > body_height:
-            # The floor made steps b/e/h no-ops and what is left did not
-            # cover the deficit. Step l: drop the process block entirely.
-            state["processes"] = 0
-            # Step m: nothing else remains to take, so the floor itself gives
-            # way — one row at a time, so the block keeps as many active
-            # alerts as the terminal can physically hold.
-            while state["alerts"] > 0 and cost(state) > body_height:
-                state["alerts"] -= 1
-        # The step that made the layout fit usually freed more than the
-        # deficit; refund that slack to the processes rather than leaving
-        # blank rows at the bottom of the column.
-        grow_processes()
+    shrink("alerts", floor_alerts)
+    shrink("workloads", min_workloads)
+    if floor_alerts and cost(state) > body_height:
+        # Step l: drop the process block entirely; step n: then the workloads.
+        state["processes"] = 0
+        shrink("workloads", 0)
+        # Step m: nothing else remains to take, so the floor itself gives
+        # way — one row at a time, so the block keeps as many active alerts as
+        # the terminal can physically hold.
+        shrink("alerts", 0)
+    # Refund: the process block is the elastic one (design R4); hand it every
+    # row still free, one at a time so the result provably fits.
+    while state["processes"] < n_processes and cost({**state, "processes": state["processes"] + 1}) <= body_height:
+        state["processes"] += 1
 
     vms_q, containers_q = _split_workloads(state["workloads"], n_vms, n_containers)
-    budget = {
+    return {
         "vms": vms_q,
         "containers": containers_q,
         "processlist": state["processes"],
         "programlist": state["processes"],
         "alert": state["alerts"],
     }
-    if state["amps"] != amps_height:
-        budget["amps"] = state["amps"]
-    return budget
 
 
 # --------------------------------------------------------------- frame
@@ -1339,11 +1308,15 @@ def build_frame(
             continue
 
         raw_data = payload.get("data") if isinstance(payload, dict) else None
-        block = PluginBlock(
-            name=plugin_name,
-            rows=rows,
-            data_count=len(raw_data) if isinstance(raw_data, list) else None,
-        )
+        data_count = len(raw_data) if isinstance(raw_data, list) else None
+        # The renderer shows at most `max_display` items, so the solver must
+        # not reserve rows for the ones it will never paint. Any plugin whose
+        # payload carries `max_display` (int, 0 = no cap) gets its displayable
+        # count capped here, so the key must keep that meaning.
+        cap = max_display_cap(payload)
+        if data_count is not None and cap is not None:
+            data_count = min(data_count, cap)
+        block = PluginBlock(name=plugin_name, rows=rows, data_count=data_count)
         slot = slot_for(plugin_name)
         if slot == "header":
             frame.header.append(block)

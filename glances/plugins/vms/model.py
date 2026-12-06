@@ -134,6 +134,10 @@ class PluginModel(GlancesPluginBase[list]):
             "virsh": VirshVmExtension(self.config.get("vms", "virsh_extra_option", "")),
         }
         self._max_name_size = int(self.config.get("vms", "max_name_size", _DEFAULT_MAX_NAME_SIZE))
+        try:
+            self._max_display = max(0, int(self.config.get("vms", "max_display", 0)))
+        except (TypeError, ValueError):
+            self._max_display = 0
 
     def _all_tag(self) -> bool:
         raw = self.config.get("vms", "all", "False")
@@ -179,3 +183,5 @@ class PluginModel(GlancesPluginBase[list]):
     def _add_metadata(self) -> None:
         super()._add_metadata()
         self._metadata["max_name_size"] = self._max_name_size
+        # Display cap only (0 = all): the stats themselves are never truncated.
+        self._metadata["max_display"] = self._max_display

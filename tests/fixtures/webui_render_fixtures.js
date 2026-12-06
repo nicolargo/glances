@@ -1817,7 +1817,8 @@ const HEIGHT_FIXTURES = {
 		rowPx: 20,
 		slots: { right: { top: 100, height: 0 }, footer: { top: 880, height: 20 } },
 	},
-	// 400 - 100 - 20 = 280 px -> 14 rows: the shrink ladder runs.
+	// 400 - 100 - 20 = 280 px -> 14 rows: 30 processes cannot all fit, so
+	// the solver gives the process block only what is left (9 rows).
 	"budget-short": {
 		viewport: 400,
 		rowPx: 20,
@@ -1831,10 +1832,10 @@ const HEIGHT_FIXTURES = {
 	},
 };
 
-// `budget-tall` / `budget-short` (Task 4): 30 processlist rows, more than
-// NOMINAL_PROCESSES (20, row_budget.js), so growing past and shrinking below
-// the nominal is actually observable -- with no data at all `nProcesses` is
-// 0 and the solver never touches `state.processes` either way.
+// `budget-tall` / `budget-short` (Task 4): 30 processlist rows -- `budget-tall`
+// has room for all of them (the process block absorbs every free row, with no
+// nominal ceiling), `budget-short` does not. With no data at all `nProcesses`
+// is 0 and the solver never touches `state.processes` either way.
 const BUDGET_PROCESSLIST_FIXTURE = {
 	_key: "pid",
 	data: Array.from({ length: 30 }, (_, i) => ({
@@ -1874,16 +1875,20 @@ ALERT_INCIDENTS_SCENARIOS["budget-short-programs"] = { is_initializing: false, i
 // -- this scenario deliberately keeps the default `/api/5/alert/incidents`
 // answer (ALERT_INCIDENTS_FIXTURE, via ALERT_INCIDENTS_SCENARIOS' own
 // fallback in webui_render_probe.js: 5 incidents, 3 ongoing). Without a
-// competitor for rows, `bodyHeight=14` alone never forces the shrink ladder
-// -- `alertBlockHeight(5, 10)` is only 7 rows, well under 14, so
-// `rowBudget.alert` would come back at the untouched nominal 10 (verified by
-// calling `planRightColumn()` directly) and the block would just show all 5
-// incidents regardless of the cap. The 30-row processlist is what makes the
-// ladder actually run and shrink `alert` below its 5 incidents (to 3,
-// hand-verified the same way) -- the same competing dynamic
-// `budget-tick-shift` already exercises for processlist's OWN count, here
-// checked from the alert side instead.
-HEIGHT_FIXTURES["budget-short-with-alerts"] = HEIGHT_FIXTURES["budget-short"];
+// competitor for rows, `bodyHeight=14` alone never forces the shrink
+// -- the alert block (5 incidents, 7 rows), the process block's floor (3 data
+// rows) and processcount fit in exactly 14 rows, so `rowBudget.alert` would
+// stay at 5 (verified by calling `planRightColumn()` directly) and the block
+// would show all 5 incidents regardless of the cap. This scenario therefore
+// uses its own, one-notch-shorter geometry: 360 - 100 - 20 = 240 px -> 12
+// rows, where the solver shrinks `alert` to its floor, the 3 ongoing
+// incidents (hand-verified the same way) -- checked from the alert side, as
+// `budget-tick-shift` does for processlist's OWN count.
+HEIGHT_FIXTURES["budget-short-with-alerts"] = {
+	viewport: 360,
+	rowPx: 20,
+	slots: { right: { top: 100, height: 0 }, footer: { top: 340, height: 20 } },
+};
 ALL_FIXTURES["budget-short-with-alerts"] = { processlist: BUDGET_PROCESSLIST_FIXTURE };
 
 // Task 8: `budget-tall`'s own geometry/data (plenty of body height, so the
@@ -1955,14 +1960,12 @@ HEIGHT_FIXTURES["budget-amps-height-defect"] = {
 ALL_FIXTURES["budget-amps-height-defect"] = { processlist: BUDGET_PROCESSLIST_FIXTURE, amps: AMPS_FIXTURE };
 ALERT_INCIDENTS_SCENARIOS["budget-amps-height-defect"] = { is_initializing: false, incidents: [] };
 
-// Ladder step j (row_budget.js SHRINK_STEPS, curses_renderer.py:957):
-// five AMPS, two result lines each, so the natural height is 10 -- no vms,
-// containers, processlist or alert data, so every OTHER step of the ladder
-// is a no-op (their cost terms are gated on `nVms`/`nContainers`/
-// `nProcesses`/`nAlerts` being nonzero) and only amps can absorb the
-// deficit. At this scenario's bodyHeight (8 rows: viewport 280, top 100,
-// footer 20, rowPx 20) the solver truncates `state.amps` from 10 to 4 --
-// verified against `planRightColumn()` directly.
+// Issue #3911: five AMPS, two result lines each, so the natural height is 10,
+// in a body of only 8 rows (viewport 280, top 100, footer 20, rowPx 20). The
+// solver used to truncate amps here, to 3 content lines plus a `+N lines`
+// marker; it now never budgets amps, so the block must render all ten lines
+// and `rowBudget` carries no `amps` key (verified against `planRightColumn()`
+// directly).
 const AMPS_TRUNCATED_FIXTURE = {
 	_key: "name",
 	data: Array.from({ length: 5 }, (_, i) => ({
@@ -1982,11 +1985,11 @@ ALL_FIXTURES["budget-amps-truncated"] = { amps: AMPS_TRUNCATED_FIXTURE };
 ALERT_INCIDENTS_SCENARIOS["budget-amps-truncated"] = { is_initializing: false, incidents: [] };
 
 // `_split_workloads` divides the solver's shared workload pool between vms
-// and containers (curses_renderer.py:923-942); `containers` alone (no vms)
+// and containers (curses_renderer.py:945-964); `containers` alone (no vms)
 // exercises the cap without the max-min fairness split muddying the
 // expected number. 30 containers, `budget-short`'s own cramped geometry (14
 // rows of body height, aliased by reference, not copied) -- verified against
-// `planRightColumn()` directly: `{ vms: 0, containers: 5, ... }`.
+// `planRightColumn()` directly: `{ vms: 0, containers: 9, ... }`.
 const BUDGET_CONTAINERS_FIXTURE = {
 	_key: "name",
 	data: Array.from({ length: 30 }, (_, i) => ({
@@ -2005,11 +2008,34 @@ HEIGHT_FIXTURES["budget-workloads-capped"] = HEIGHT_FIXTURES["budget-short"];
 ALL_FIXTURES["budget-workloads-capped"] = { containers: BUDGET_CONTAINERS_FIXTURE };
 ALERT_INCIDENTS_SCENARIOS["budget-workloads-capped"] = { is_initializing: false, incidents: [] };
 
+// Issue #3911: `max_display` caps the containers block whatever the viewport
+// allows -- 12 containers, a cap of 5, a tall viewport (`budget-tall`, aliased
+// by reference).
+HEIGHT_FIXTURES["containers-max-display"] = HEIGHT_FIXTURES["budget-tall"];
+ALL_FIXTURES["containers-max-display"] = {
+	containers: { ...BUDGET_CONTAINERS_FIXTURE, data: BUDGET_CONTAINERS_FIXTURE.data.slice(0, 12), max_display: 5 },
+};
+ALERT_INCIDENTS_SCENARIOS["containers-max-display"] = { is_initializing: false, incidents: [] };
+
+// The same payload where nothing can be measured (`rowBudget` = `{}`): the
+// caller cap in AppShell never runs, so the block's own cap is the only
+// thing between 12 containers and the screen.
+HEIGHT_FIXTURES["containers-max-display-unmeasured"] = HEIGHT_FIXTURES["budget-unmeasurable"];
+ALL_FIXTURES["containers-max-display-unmeasured"] = ALL_FIXTURES["containers-max-display"];
+ALERT_INCIDENTS_SCENARIOS["containers-max-display-unmeasured"] = { is_initializing: false, incidents: [] };
+
+// Issue #3911: the solver no longer caps the workloads at a nominal count.
+// 30 containers, no alert, 900 - 100 - 20 = 780 px of body at 20 px rows (39
+// rows, `budget-tall`, aliased by reference): every container fits.
+HEIGHT_FIXTURES["budget-many-containers"] = HEIGHT_FIXTURES["budget-tall"];
+ALL_FIXTURES["budget-many-containers"] = { containers: BUDGET_CONTAINERS_FIXTURE };
+ALERT_INCIDENTS_SCENARIOS["budget-many-containers"] = { is_initializing: false, incidents: [] };
+
 // Step l (row_budget.js's emergency floor branch): ten ONGOING incidents
 // (`floorAlerts` reserves a row for each, out of the SAME shared pool
 // `processlist` draws from) plus `budget-short`'s cramped 14-row body and the
 // existing 30-row BUDGET_PROCESSLIST_FIXTURE (both aliased by reference) push
-// the solver past every ladder step down to `state.processes = 0` --
+// the solver past every shrink step down to `state.processes = 0` --
 // verified against `planRightColumn()` directly: `{ processlist: 0, alert:
 // 10, ... }`.
 const BUDGET_PROCESSLIST_ZEROED_INCIDENTS = Array.from({ length: 10 }, (_, i) => ({
@@ -2034,13 +2060,13 @@ ALERT_INCIDENTS_SCENARIOS["budget-processlist-zeroed"] = {
 };
 
 // `_split_workloads` divides ONE shared pool between vms and containers with
-// max-min fairness (curses_renderer.py:923-942) -- a `containers`-only
+// max-min fairness (curses_renderer.py:945-964) -- a `containers`-only
 // scenario exercises the per-block SLICE but not the SPLIT itself. Ten vms
 // alongside the existing 30-row BUDGET_CONTAINERS_FIXTURE (aliased by
 // reference), `budget-short`'s own cramped geometry (aliased by reference) --
-// verified against `planRightColumn()` directly: `{ vms: 3, containers: 2,
-// ... }`, neither number the full data count nor an even split, proving the
-// fairness rule actually ran.
+// verified against `planRightColumn()` directly: `{ vms: 4, containers: 3,
+// ... }`, neither number the full data count nor an even split (the odd row
+// goes to vms), proving the fairness rule actually ran.
 const BUDGET_VMS_FIXTURE = {
 	_key: "name",
 	data: Array.from({ length: 10 }, (_, i) => ({
@@ -2061,15 +2087,22 @@ HEIGHT_FIXTURES["budget-workloads-both-capped"] = HEIGHT_FIXTURES["budget-short"
 ALL_FIXTURES["budget-workloads-both-capped"] = { vms: BUDGET_VMS_FIXTURE, containers: BUDGET_CONTAINERS_FIXTURE };
 ALERT_INCIDENTS_SCENARIOS["budget-workloads-both-capped"] = { is_initializing: false, incidents: [] };
 
-// Column-parity geometry: 300 - 100 - 20 = 180px / 20px rows -> 9 rows of
+// Issue #3911: vms' own `max_display` cap where nothing can be measured, so
+// the caller cap in AppShell never runs (10 vms, a cap of 3).
+HEIGHT_FIXTURES["vms-max-display-unmeasured"] = HEIGHT_FIXTURES["budget-unmeasurable"];
+ALL_FIXTURES["vms-max-display-unmeasured"] = { vms: { ...BUDGET_VMS_FIXTURE, max_display: 3 } };
+ALERT_INCIDENTS_SCENARIOS["vms-max-display-unmeasured"] = { is_initializing: false, incidents: [] };
+
+// Column-parity geometry: 280 - 100 - 20 = 160px / 20px rows -> 8 rows of
 // body height, shared by the two scenarios below. With only ONE workload
-// block populated (nVms=5 xor nContainers=5) the shrink ladder's workloads
-// step ("d", target 3) lands on a 3-row quota for that block -- confirmed
-// against `planRightColumn()` directly, not predicted.
+// block populated (nVms=5 xor nContainers=5) that block gets whatever the
+// body leaves after its own header and processcount's row: a 3-row quota --
+// confirmed against `planRightColumn()` directly, not predicted. (A 9-row
+// body would give 4 and let the second engine/pod at index 3 through.)
 HEIGHT_FIXTURES["budget-workload-column-parity"] = {
-	viewport: 300,
+	viewport: 280,
 	rowPx: 20,
-	slots: { right: { top: 100, height: 0 }, footer: { top: 280, height: 20 } },
+	slots: { right: { top: 100, height: 0 }, footer: { top: 260, height: 20 } },
 };
 
 // vms/render_curses.py:157 decides `show_engine` from the FULL item list,

@@ -261,6 +261,16 @@ def test_metadata_carries_disable_stats_and_max_name_size(store_with, config_wit
 
 
 @pytest.mark.parametrize(
+    ("conf", "expected"),
+    [({"max_display": "12"}, 12), ({}, 0), ({"max_display": "abc"}, 0), ({"max_display": "-4"}, 0)],
+)
+def test_metadata_carries_max_display(store_with, config_with, conf, expected):
+    p = PluginModel(store_with(), config_with({"containers": conf}))
+    p._add_metadata()
+    assert p._metadata["max_display"] == expected
+
+
+@pytest.mark.parametrize(
     ("conf_value", "expected"),
     [
         (None, None),

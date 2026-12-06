@@ -28,7 +28,7 @@
 				in spec D6. -->
 				<th v-if="shows('engine')" class="gl-header">Engine</th>
 				<th v-if="shows('pod')" class="gl-header">Pod</th>
-				<th v-if="shows('name')" class="gl-header" v-bind="sortAttrs('CONTAINER')">{{ TITLE }}</th>
+				<th v-if="shows('name')" class="gl-header" v-bind="sortAttrs('CONTAINER')">{{ nameLabel }}</th>
 				<th v-if="shows('status')" class="gl-header gl-num">Status</th>
 				<th v-if="shows('uptime')" class="gl-header gl-num">Uptime</th>
 				<th v-if="shows('cpu')" class="gl-header gl-num" v-bind="sortAttrs('CPU%')">CPU%</th>
@@ -168,17 +168,26 @@ export default {
 		allRows() {
 			return this.payload?.data || [];
 		},
-		// containers has no config cap to compose with (unlike processlist's
-		// `maxProcessesDisplay`) -- the row budget is its only ceiling, so its
-		// `0` legitimately means "hide the block entirely" (`>= 0`), the
-		// browser's counterpart of the TUI's own `budget <= 0` early return
-		// (containers/render_curses.py:269-270).
+		// Two ceilings, composed with `min()`, the way processlist's `rows`
+		// does (process_block.js): the plugin's own `max_display` (a hard cap,
+		// `> 0` -- its `0` means "no cap") and the row budget (`>= 0` -- its `0`
+		// legitimately means "hide the block entirely", the browser's
+		// counterpart of the TUI's own `budget <= 0` early return
+		// (containers/render_curses.py:278-280)). The cap applies to the payload's own order.
 		rows() {
+			const caps = [];
+			const maxDisplay = this.payload?.max_display;
+			if (Number.isInteger(maxDisplay) && maxDisplay > 0) caps.push(maxDisplay);
 			const budget = this.rowBudget?.containers;
-			if (Number.isInteger(budget) && budget >= 0) {
-				return this.allRows.slice(0, budget);
-			}
-			return this.allRows;
+			if (Number.isInteger(budget) && budget >= 0) caps.push(budget);
+			return caps.length ? this.allRows.slice(0, Math.min(...caps)) : this.allRows;
+		},
+		// The name header, with the TUI's truncation counter once a cap or the
+		// row budget cuts the list ("CONTAINER 5/12", containers/render_curses.py:288).
+		// The column is widened to hold it (the TUI's `name_w = max(name_w,
+		// len(name_label))`, via nameWidth()).
+		nameLabel() {
+			return this.rows.length < this.allRows.length ? `${TITLE} ${this.rows.length}/${this.allRows.length}` : TITLE;
 		},
 		// The cascade the mixin resolves: the TUI's drop order, as steps.
 		// A computed so the array reaching resolveDegrade() is not a reactive
@@ -195,7 +204,7 @@ export default {
 		// the TUI computes it BEFORE slicing to the row budget (:273), so a
 		// container a short viewport hides does not change the column width.
 		nameWidth() {
-			return resolveNameWidth(this.allRows, this.payload?.max_name_size, TITLE);
+			return resolveNameWidth(this.allRows, this.payload?.max_name_size, this.nameLabel);
 		},
 		// Every cell still on screen, in display order.
 		cells() {
