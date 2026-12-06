@@ -2013,7 +2013,9 @@ class Tui(threading.Thread):
         return frame
 
     # RIGHT-column blocks whose height the vertical budget controls. Anything
-    # else in the column (currently `processcount`) is non-elastic.
+    # else in the column (currently `processcount`) is non-elastic. `amps`
+    # stays listed so it is kept out of static_heights (it is passed as
+    # amps_height), even though the budget no longer truncates it.
     _ELASTIC_RIGHT = frozenset({"vms", "containers", "processlist", "programlist", "alert", "amps"})
 
     def _fit_right_column(self, view: dict[str, Any], frame: Frame, max_y: int) -> Frame:
@@ -2021,8 +2023,8 @@ class Tui(threading.Thread):
         allows, then rebuild once if that changes anything.
 
         Mirrors ``_fit_right_width`` on the vertical axis: the plan is
-        computed by the pure ``plan_right_column`` solver from the real item
-        counts (``PluginBlock.data_count``), so a single rebuild settles it.
+        computed by the pure ``plan_right_column`` solver from the displayable item
+        counts (capped by ``max_display``) (``PluginBlock.data_count``), so a single rebuild settles it.
         """
         _, body_height = self._body_geometry(frame, max_y)
         if body_height <= 0:
@@ -2058,7 +2060,7 @@ class Tui(threading.Thread):
         # the item count renders exactly the same block, and rebuilding for
         # that would cost one extra frame on every single cycle.
         def effective(budget: dict[str, int], name: str) -> int:
-            available = count(name) if name != "amps" else (by_name["amps"].height if "amps" in by_name else 0)
+            available = count(name)
             quota = budget.get(name)
             return available if quota is None else min(available, quota)
 
@@ -2133,11 +2135,11 @@ class Tui(threading.Thread):
 
     # Pre-fit row budget: a cost bound only. The vertical fit pass replaces it
     # with the exact, height-driven budget — but without it the first frame of
-    # every cycle would render every process and every container just to throw
-    # the rows away.
+    # every cycle would render every process just to throw the rows away.
+    # vms and containers are deliberately absent: the plan never caps them
+    # (spec 4.1), so a pre-fit cap would make the fit pass rebuild the frame
+    # every cycle on a host with many containers.
     _PREFIT_ROW_BUDGET = {
-        "vms": 10,
-        "containers": 10,
         "processlist": 20,
         "programlist": 20,
         "alert": 10,

@@ -82,7 +82,7 @@ export function processBlockMixin({ budgetKey, columnWidth, wideIrixLabel }) {
 				}
 				return caps.length ? this.allRows.slice(0, Math.min(...caps)) : this.allRows;
 			},
-			// Ladder steps g and l make a block vanish entirely, header included
+			// Step l (processes 0, ongoing alert only) or a zero quota makes a block vanish entirely, header included
 			// (row_budget.js's `cost()`). `rows` above already renders nothing at a
 			// zero quota, but CollectionBlock still paints the loading/title header
 			// on an empty table unless told to hide the whole block. Tied to the

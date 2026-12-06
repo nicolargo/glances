@@ -1108,7 +1108,13 @@ export default {
 				// the fold.
 				const pinned = this.results.processlist?.extended;
 				const bodyHeight = pinned ? Math.max(1, measured - (2 + extendedLines(pinned).length)) : measured;
-				const count = (name) => (this.results[name]?.data || []).length;
+				// The plugin's own `max_display` caps what the caller asks the solver
+				// to budget (the TUI's `max_display_cap`): a positive int only.
+				const count = (name) => {
+					const total = (this.results[name]?.data || []).length;
+					const cap = this.results[name]?.max_display;
+					return Number.isInteger(cap) && cap > 0 ? Math.min(total, cap) : total;
+				};
 				// `tick()` fetches `this.plugins`, NOT the `slots()`-filtered
 				// list (AppShell.vue:283), so BOTH process payloads are always
 				// present even though only one is rendered. Summing them would

@@ -5298,3 +5298,15 @@ def test_repaint_paints_the_window_over_the_stats_frame(monkeypatch, fake_store,
     tui._view.show_llm_report = True
     tui._repaint(stdscr)
     assert order == ["stats", "stats", "window"]
+
+
+def test_prefit_budget_does_not_cap_workloads():
+    """The plan never caps vms/containers (spec 4.1): a pre-fit cap would force
+    a rebuild every cycle on a host with many containers."""
+    from glances.outputs import glances_curses as tui_mod
+
+    budget = tui_mod.Tui._PREFIT_ROW_BUDGET
+    assert "vms" not in budget
+    assert "containers" not in budget
+    for name in ("processlist", "programlist", "alert"):
+        assert name in budget

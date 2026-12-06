@@ -2620,7 +2620,7 @@ def test_the_amps_height_the_solver_sees_excludes_the_phantom_header_and_null_re
     Python 1 + Systemd 2 + Dropped 1 + Kernel 1) -- a difference this test
     cannot observe directly (the solver's `ampsHeight` never reaches the
     DOM), so it reads it off `rowBudget.processlist` instead: at this
-    scenario's bodyHeight (24 rows) the solver's growth branch gives
+    scenario's bodyHeight (24 rows) the solver's refund step gives
     processlist 14 rows with the correct height and 12 with the buggy one,
     confirmed by calling row_budget.js's `planRightColumn()` directly rather
     than predicted (see task-11-report.md).
@@ -2631,23 +2631,70 @@ def test_the_amps_height_the_solver_sees_excludes_the_phantom_header_and_null_re
 
 
 @pytest.mark.skipif(shutil.which("node") is None, reason="node not available")
-def test_a_truncated_amps_block_keeps_a_marker_line():
-    """Ladder step j truncates amps to what is left and keeps at least the
-    `+N lines` marker (amps/render_curses.py:98-105: "The marker consumes
-    the last budgeted line, so `budget` rows are emitted in total."). The
-    browser renders a multi-line result in ONE `pre-line` cell (G9-9A spec
-    D6), so PluginAmps.vue clamps LINES within a cell rather than dropping
-    whole rows -- "budget-amps-truncated" gives the solver a natural amps
-    height of 10 (five two-line AMPS) and a bodyHeight of 8, which
-    `planRightColumn()` truncates to `rowBudget.amps == 4` (confirmed by
-    calling it directly, not predicted): 3 content lines plus the marker.
+def test_a_tall_amps_block_is_never_truncated():
+    """Issue #3911: the solver no longer budgets amps. "budget-amps-truncated"
+    (five two-line AMPS, a bodyHeight of 8 rows, which used to truncate it
+    to 3 content lines plus a `+N lines` marker) now renders every result
+    line, and no `rowBudget.amps` quota exists.
     """
     payload = _run_render_probe("budget-amps-truncated")
-    assert payload["rowBudget"]["amps"] == 4, f"got {payload['rowBudget']!r}"
+    assert "amps" not in payload["rowBudget"], f"got {payload['rowBudget']!r}"
     rows = payload["pluginRowGroups"]["amps"][0]
-    text = rows[-1][-1]
-    assert text.rstrip().endswith("lines"), f"got {text!r}"
-    assert text.strip() == "… +7 lines", f"got {text!r}"
+    texts = [row[-1] for row in rows]
+    assert not any("lines" in text and "+" in text for text in texts), f"got {texts!r}"
+    assert texts == [f"line{i}a\nline{i}b" for i in range(5)], f"got {texts!r}"
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="node not available")
+def test_containers_max_display_caps_the_block():
+    """`payload.max_display` (a positive int) caps the containers block in
+    payload order, whatever the viewport allows (issue #3911).
+    """
+    for scenario in ("containers-max-display", "containers-max-display-unmeasured"):
+        payload = _run_render_probe(scenario)
+        rows = _table_rows(payload, "containers", len(payload["pluginHeaderCells"]["containers"]))
+        names = [cell for row in rows for cell in row if cell.startswith("container")]
+        assert names == [f"container{i}" for i in range(5)], f"{scenario}: got {rows!r}"
+        # The TUI's truncation counter (containers/render_curses.py:288).
+        headers = payload["pluginHeaderCells"]["containers"]
+        assert "CONTAINER 5/12" in headers, f"{scenario}: got {headers!r}"
+    # The caller cap: the solver is asked for 5 containers, not 12, so the
+    # cap frees the other rows for the rest of the column.
+    tall = _run_render_probe("containers-max-display")
+    assert tall["rowBudget"]["containers"] == 5, f"got {tall['rowBudget']!r}"
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="node not available")
+def test_vms_max_display_caps_the_block():
+    """The vms twin of the containers cap, with no row budget to help."""
+    payload = _run_render_probe("vms-max-display-unmeasured")
+    names = [cell for cell in (c["text"] for c in payload["pluginTableCells"]["vms"]) if cell.startswith("vm")]
+    assert names == ["vm0", "vm1", "vm2"], f"got {names!r}"
+    # The TUI's truncation counter (vms/render_curses.py:177).
+    headers = payload["pluginHeaderCells"]["vms"]
+    assert "VM 3/10" in headers, f"got {headers!r}"
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="node not available")
+def test_an_untruncated_workload_header_shows_only_its_title():
+    """No cap, no budget cut: no counter (the TUI only adds it when cut)."""
+    payload = _run_render_probe("budget-many-containers")
+    headers = payload["pluginHeaderCells"]["containers"]
+    assert "CONTAINER" in headers, f"got {headers!r}"
+    assert not any(h.startswith("CONTAINER ") for h in headers), f"got {headers!r}"
+    vms_headers = _run_render_probe("vms")["pluginHeaderCells"]["vms"]
+    assert "VM" in vms_headers, f"got {vms_headers!r}"
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="node not available")
+def test_workloads_are_not_capped_by_the_row_budget():
+    """Issue #3911: with no alert and a tall viewport, 30 containers all render
+    (the solver no longer caps the workloads at a nominal 20).
+    """
+    payload = _run_render_probe("budget-many-containers")
+    assert payload["rowBudget"]["containers"] == 30, f"got {payload['rowBudget']!r}"
+    rows = _table_rows(payload, "containers", len(payload["pluginHeaderCells"]["containers"]))
+    assert len(rows) == 30, f"got {len(rows)} rows"
 
 
 # -------------------------------------------------------- vms TUI parity (G9-9A Task 3)
@@ -3146,7 +3193,7 @@ def _alert_rows(payload):
 
 @pytest.mark.skipif(shutil.which("node") is None, reason="node not available")
 def test_the_alert_grid_renders_the_tui_columns():
-    """curses_renderer.py:1004-1062 -- glyph, TIME, DURATION, STATE, TARGET, TOP
+    """curses_renderer.py:836-873 -- glyph, TIME, DURATION, STATE, TARGET, TOP
     PROCESSES, LEVEL, in that order. This scenario carries no block-width
     fixture, so the block is "unmeasurable" (degrade.js's `fits()` reads a
     zero clientWidth as "cannot measure" and never degrades on it) and every
@@ -3176,7 +3223,7 @@ def test_the_alert_title_counts_are_a_link_to_the_full_list():
 
 @pytest.mark.skipif(shutil.which("node") is None, reason="node not available")
 def test_only_an_ongoing_incident_colours_its_level():
-    """curses_renderer.py:1056 -- a resolved incident's LEVEL goes neutral
+    """curses_renderer.py:869-872 -- a resolved incident's LEVEL goes neutral
     so colour there means "still happening"; the glyph keeps the level
     colour regardless, so the severity reached stays readable either way.
     Fixture row 0 is ongoing+prominent+critical, row 2 is resolved+warning,
@@ -3391,9 +3438,11 @@ def test_the_alert_grid_drops_state_then_level_then_duration():
 def test_the_alert_block_honours_its_row_budget():
     """AppShell.refitVertical()'s row_budget.js solver (Task 4) hands this
     block a quota through `rowBudget` (provide()/inject) -- `budget-short`'s
-    cramped viewport shrinks the alert ladder below ALERT_INCIDENTS_FIXTURE's
-    5 incidents, exactly as it does for processlist's own 30 rows
-    (test_the_row_budget_caps_the_process_block).
+    cramped viewport (12 rows) shrinks the alert block below
+    ALERT_INCIDENTS_FIXTURE's 5 incidents, down to its 3 ongoing ones, as the
+    short viewport does for processlist's own 30 rows
+    (test_the_row_budget_caps_the_process_block). At 14 rows the 5 incidents
+    still fit, which would make the assertions below vacuous.
 
     Also pins the title's ongoing/resolved counts to the UNBUDGETED incident
     set: `rows` is capped to the quota, but `titleText()` must keep counting
@@ -3598,7 +3647,7 @@ def test_command_survives_the_full_processlist_cascade():
 def test_the_row_budget_caps_the_process_block():
     """AppShell.refitVertical()'s row_budget.js solver (Task 4) hands this
     block a quota through `rowBudget` (provide()/inject, AppShell.vue:114-126)
-    -- `budget-short`'s cramped viewport shrinks the ladder below the
+    -- `budget-short`'s cramped viewport shrinks the row budget below the
     fixture's 30 rows."""
     payload = _run_render_probe("budget-short")
     rows = payload["pluginRowGroups"]["processlist"][0]
@@ -3927,15 +3976,17 @@ def test_the_registry_holds_all_32_plugins():
 
 
 @pytest.mark.skipif(shutil.which("node") is None, reason="node not available")
-def test_a_tall_viewport_grows_the_process_block_past_its_nominal():
+def test_a_tall_viewport_grows_the_process_block_to_every_process():
+    """No nominal ceiling any more (issue #3911): with room to spare, the
+    process block absorbs every free row, up to all 30 fixture processes."""
     payload = _run_render_probe("budget-tall")
-    assert payload["rowBudget"]["processlist"] > 20, f"got {payload['rowBudget']!r}"
+    assert payload["rowBudget"]["processlist"] == 30, f"got {payload['rowBudget']!r}"
 
 
 @pytest.mark.skipif(shutil.which("node") is None, reason="node not available")
 def test_a_short_viewport_shrinks_it():
     payload = _run_render_probe("budget-short")
-    assert payload["rowBudget"]["processlist"] < 20, f"got {payload['rowBudget']!r}"
+    assert payload["rowBudget"]["processlist"] == 9, f"got {payload['rowBudget']!r}"
 
 
 @pytest.mark.skipif(shutil.which("node") is None, reason="node not available")
@@ -3960,7 +4011,7 @@ def test_a_second_tick_rebudgets_against_its_own_alert_state():
     tick 2 sees five ONGOING ones. row_budget.js's `floorAlerts` reserves
     rows for an ongoing incident out of the SAME shared pool `processlist`
     draws from, so the two ticks' correct budgets are visibly different:
-    tick 1 -> `{processlist: 9, alert: 3}`, tick 2 -> `{processlist: 3,
+    tick 1 -> `{processlist: 9, alert: 0}`, tick 2 -> `{processlist: 3,
     alert: 5}` (both hand-verified by calling `planRightColumn()` directly
     with the matching inputs).
 
@@ -3975,7 +4026,7 @@ def test_a_second_tick_rebudgets_against_its_own_alert_state():
     inside `tick()`, so tick 2 would read `this.results.alert` as it stood
     at the END of tick 1 -- still tick 1's zero-incident envelope, since
     tick 2's own fetch had not yet landed -- and produce tick 1's budget
-    again: `{processlist: 9, alert: 3}`. This test asserts the FIXED value;
+    again: `{processlist: 9, alert: 0}`. This test asserts the FIXED value;
     it was run against the reverted ordering and confirmed to fail with
     exactly that stale value (see the fix round 3 report for both outputs).
     """
@@ -3986,7 +4037,7 @@ def test_a_second_tick_rebudgets_against_its_own_alert_state():
         "processlist": 3,
         "programlist": 3,
         "alert": 5,
-    }, f"got {payload['rowBudget']!r} -- {{'processlist': 9, 'alert': 3, ...}} is tick 1's STALE value"
+    }, f"got {payload['rowBudget']!r} -- {{'processlist': 9, 'alert': 0, ...}} is tick 1's STALE value"
 
 
 @pytest.mark.skipif(shutil.which("node") is None, reason="node not available")
@@ -4035,7 +4086,7 @@ def test_a_block_with_neither_new_input_renders_its_table_unchanged():
 @pytest.mark.skipif(shutil.which("node") is None, reason="node not available")
 def test_a_workload_block_honours_its_row_quota():
     """The solver splits a shared pool between vms and containers
-    (`_split_workloads`, curses_renderer.py:923-942). Nothing consumed that
+    (`_split_workloads`, curses_renderer.py:945-964). Nothing consumed that
     split before this task, so the solver reserved rows the browser then
     overspent."""
     payload = _run_render_probe("budget-workloads-capped")
@@ -4044,8 +4095,8 @@ def test_a_workload_block_honours_its_row_quota():
 
 @pytest.mark.skipif(shutil.which("node") is None, reason="node not available")
 def test_a_zero_quota_hides_the_block_header_included():
-    """Ladder steps g and l make a block VANISH, and `cost()` charges it zero
-    rows (curses_renderer.py:1035-1044). A header row left on screen is one
+    """Step l makes a block VANISH, and `cost()` charges it zero
+    rows (curses_renderer.py:1057-1059). A header row left on screen is one
     row the solver did not budget."""
     payload = _run_render_probe("budget-processlist-zeroed")
     assert payload["rowBudget"]["processlist"] == 0
@@ -4059,15 +4110,15 @@ def test_the_vms_block_honours_its_own_row_quota_alongside_containers():
     cannot tell "the block reads its own quota" apart from "the block was
     never at risk of overflowing". `budget-workloads-both-capped` populates
     BOTH blocks (10 vms, 30 containers) under the same cramped viewport, so
-    `_split_workloads`'s max-min fairness rule (curses_renderer.py:923-942)
+    `_split_workloads`'s max-min fairness rule (curses_renderer.py:945-964)
     actually has two competing blocks to divide a pool between -- confirmed
-    against `planRightColumn()` directly: `{vms: 3, containers: 2, ...}`,
-    neither the full count nor an even half, which an even-split or
-    vms-ignored implementation could not produce by accident.
+    against `planRightColumn()` directly: `{vms: 4, containers: 3, ...}`,
+    neither the full count nor an even half (the odd row goes to vms), which
+    an even-split or vms-ignored implementation could not produce by accident.
     """
     payload = _run_render_probe("budget-workloads-both-capped")
-    assert payload["rowBudget"]["vms"] == 3, f"got {payload['rowBudget']!r}"
-    assert payload["rowBudget"]["containers"] == 2, f"got {payload['rowBudget']!r}"
+    assert payload["rowBudget"]["vms"] == 4, f"got {payload['rowBudget']!r}"
+    assert payload["rowBudget"]["containers"] == 3, f"got {payload['rowBudget']!r}"
     assert len(payload["pluginRowGroups"]["vms"][0]) == payload["rowBudget"]["vms"]
     assert len(payload["pluginRowGroups"]["containers"][0]) == payload["rowBudget"]["containers"]
 

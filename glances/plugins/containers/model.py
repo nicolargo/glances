@@ -153,6 +153,10 @@ class PluginModel(GlancesPluginBase[list]):
             self._max_name_size = int(self.config.get(self.plugin_name, "max_name_size", 20))
         except (TypeError, ValueError):
             self._max_name_size = 20
+        try:
+            self._max_display = max(0, int(self.config.get(self.plugin_name, "max_display", 0)))
+        except (TypeError, ValueError):
+            self._max_display = 0
 
     def _try_add_monitor(self, factory) -> None:
         try:
@@ -279,6 +283,8 @@ class PluginModel(GlancesPluginBase[list]):
         # Static [containers] config the renderer needs (it has no config access).
         self._metadata["disable_stats"] = self._disable_stats
         self._metadata["max_name_size"] = self._max_name_size
+        # Display cap only (0 = all): the stats themselves are never truncated.
+        self._metadata["max_display"] = self._max_display
 
     def stop(self) -> None:
         for monitor in self.monitors:

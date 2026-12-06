@@ -21,7 +21,7 @@
 				schema labels: the renderer hardcodes them too, and the vms schema
 				declares no short_name. -->
 				<th v-if="showEngine" class="gl-header">Engine</th>
-				<th class="gl-header" v-bind="sortAttrs('VM')">VM</th>
+				<th class="gl-header" v-bind="sortAttrs('VM')">{{ nameLabel }}</th>
 				<th class="gl-header gl-num">Status</th>
 				<th class="gl-header gl-num">Core</th>
 				<th class="gl-header gl-num" v-bind="sortAttrs('CPU%')">CPU%</th>
@@ -124,17 +124,19 @@ export default {
 		allRows() {
 			return this.payload?.data || [];
 		},
-		// vms has no config cap to compose with (unlike processlist's
-		// `maxProcessesDisplay`) -- the row budget is its only ceiling, so its
-		// `0` legitimately means "hide the block entirely" (`>= 0`), the
-		// browser's counterpart of the TUI's own `budget <= 0` early return
-		// (vms/render_curses.py:167-168).
+		// Two ceilings, composed with `min()`, the way processlist's `rows`
+		// does (process_block.js): the plugin's own `max_display` (a hard cap,
+		// `> 0` -- its `0` means "no cap") and the row budget (`>= 0` -- its `0`
+		// legitimately means "hide the block entirely", the browser's
+		// counterpart of the TUI's own `budget <= 0` early return
+		// (vms/render_curses.py:170-172)). The cap applies to the payload's own order.
 		rows() {
+			const caps = [];
+			const maxDisplay = this.payload?.max_display;
+			if (Number.isInteger(maxDisplay) && maxDisplay > 0) caps.push(maxDisplay);
 			const budget = this.rowBudget?.vms;
-			if (Number.isInteger(budget) && budget >= 0) {
-				return this.allRows.slice(0, budget);
-			}
-			return this.allRows;
+			if (Number.isInteger(budget) && budget >= 0) caps.push(budget);
+			return caps.length ? this.allRows.slice(0, Math.min(...caps)) : this.allRows;
 		},
 		// vms/render_curses.py:157 -- more than one DISTINCT engine.
 		showEngine() {
@@ -149,7 +151,12 @@ export default {
 		// usual name column, so the blocks line up.
 		nameWidth() {
 			const cap = this.payload?.max_name_size;
-			return Number.isInteger(cap) && cap > 0 ? cap : DEFAULT_MAX_NAME_SIZE;
+			return Math.max(Number.isInteger(cap) && cap > 0 ? cap : DEFAULT_MAX_NAME_SIZE, this.nameLabel.length);
+		},
+		// The name header with the TUI's truncation counter once a cap or the
+		// row budget cuts the list ("VM 3/10", vms/render_curses.py:177).
+		nameLabel() {
+			return this.rows.length < this.allRows.length ? `VM ${this.rows.length}/${this.allRows.length}` : "VM";
 		},
 		// Every column but the elastic Release tail.
 		fixedWidths() {
