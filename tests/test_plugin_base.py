@@ -805,7 +805,7 @@ async def test_collection_show_keeps_only_matching_items(tmp_path, monkeypatch, 
 
 async def test_collection_show_then_hide_combined(tmp_path, monkeypatch, store):
     """`show` runs first, `hide` runs second — both apply."""
-    config = _write_config(tmp_path, monkeypatch, "[fakecollection]\nshow=^e\nhide=eth1\n")
+    config = _write_config(tmp_path, monkeypatch, "[fakecollection]\nshow=e.*\nhide=eth1\n")
     plugin = FakeCollectionPlugin(
         store,
         config,
@@ -818,6 +818,45 @@ async def test_collection_show_then_hide_combined(tmp_path, monkeypatch, store):
     await plugin.update()
     names = [item["name"] for item in store.get("fakecollection")["data"]]
     assert names == ["eth0"]  # wlan0 excluded by show; eth1 excluded by hide
+
+
+async def test_collection_hide_matches_the_whole_name(tmp_path, monkeypatch, store):
+    """v4 parity: a pattern must match the whole value (`re.fullmatch`,
+    `plugin/model.py:1077`). The shipped `[network] hide=docker.*,lo` must
+    not drop an interface that merely contains `lo`, such as `wlo1`."""
+    config = _write_config(tmp_path, monkeypatch, "[fakecollection]\nhide=docker.*,lo\n")
+    plugin = FakeCollectionPlugin(
+        store,
+        config,
+        payload=[
+            {"name": "lo", "rx": 0},
+            {"name": "wlo1", "rx": 100},
+            {"name": "docker0", "rx": 50},
+            {"name": "br-docker", "rx": 10},
+        ],
+    )
+    await plugin.update()
+    names = [item["name"] for item in store.get("fakecollection")["data"]]
+    assert names == ["wlo1", "br-docker"]
+
+
+async def test_collection_show_matches_the_whole_name(tmp_path, monkeypatch, store):
+    """v4 parity: `show=/,/srv` (the `[fs]` example of glances.conf) keeps
+    those two mount points only, not every path holding a `/`."""
+    config = _write_config(tmp_path, monkeypatch, "[fakecollection]\nshow=/,/srv\n")
+    plugin = FakeCollectionPlugin(
+        store,
+        config,
+        payload=[
+            {"name": "/", "rx": 1},
+            {"name": "/boot/efi", "rx": 2},
+            {"name": "/srv", "rx": 3},
+            {"name": "/srv/backup", "rx": 4},
+        ],
+    )
+    await plugin.update()
+    names = [item["name"] for item in store.get("fakecollection")["data"]]
+    assert names == ["/", "/srv"]
 
 
 @pytest.mark.parametrize(
