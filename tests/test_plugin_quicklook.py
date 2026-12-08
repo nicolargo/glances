@@ -162,8 +162,8 @@ def test_collect_sync_smoke():
 
 
 def test_collect_sync_keeps_other_metrics_when_cpu_freq_fails(monkeypatch):
-    """psutil 7.2.2 raises SystemError from cpu_freq() on Apple M5
-    (giampaolo/psutil#2841); the other quicklook metrics must survive it."""
+    """A cpu_freq() SystemError (psutil 7.2.2 on Apple M5) keeps the other metrics."""
+    # giampaolo/psutil#2841
     import glances.plugins.quicklook.model as mod
 
     def _boom():
