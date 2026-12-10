@@ -161,6 +161,21 @@ def test_collect_sync_smoke():
     assert "cpu_name" in out  # always set, even when other metrics fail
 
 
+def test_collect_sync_keeps_other_metrics_when_cpu_freq_fails(monkeypatch):
+    """A cpu_freq() SystemError (psutil 7.2.2 on Apple M5) keeps the other metrics."""
+    # giampaolo/psutil#2841
+    import glances.plugins.quicklook.model as mod
+
+    def _boom():
+        raise SystemError("<built-in function cpu_freq> returned a result with an exception set")
+
+    monkeypatch.setattr(mod.psutil, "cpu_freq", _boom)
+    out = _collect_sync()
+    assert "cpu_name" in out
+    assert "mem" in out
+    assert "cpu_hz" not in out
+
+
 def test_collect_sync_load_is_load15_per_core_percent(monkeypatch):
     import glances.plugins.quicklook.model as mod
 

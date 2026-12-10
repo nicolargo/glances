@@ -104,7 +104,9 @@ def _collect_sync() -> dict[str, Any]:
                 out["cpu_hz_current"] = int(freq.current * 1_000_000)
             if freq.max:
                 out["cpu_hz"] = int(freq.max * 1_000_000)
-    except (OSError, RuntimeError, AttributeError, NotImplementedError):
+    except (OSError, RuntimeError, SystemError, AttributeError, NotImplementedError):
+        # psutil 7.2.2 raises SystemError on Apple M5, where it finds no
+        # frequency data (giampaolo/psutil#2841, fixed after 7.2.2).
         pass
 
     out["cpu_name"] = _cpu_name()
