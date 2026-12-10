@@ -169,7 +169,7 @@ def test_collect_sync_keeps_other_metrics_when_cpu_freq_fails(monkeypatch):
     def _boom():
         raise SystemError("<built-in function cpu_freq> returned a result with an exception set")
 
-    monkeypatch.setattr(mod.psutil, "cpu_freq", _boom)
+    monkeypatch.setattr(mod.psutil, "cpu_freq", _boom, raising=False)
     out = _collect_sync()
     assert "cpu_name" in out
     assert "mem" in out
