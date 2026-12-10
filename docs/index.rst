@@ -1,21 +1,19 @@
 Glances
 =======
 
-.. image:: _static/screenshot-wide.png
+.. image:: _static/glances-summary.png
 
-Glances is a cross-platform monitoring tool that aims to present
-maximum information in minimal space through either a curses-based
-or Web-based interface. It can dynamically adapt the displayed
-information depending on the terminal size.
+**Glances** is an open-source, cross-platform system monitoring tool.
+It shows in real time CPU, memory, load, disks, file systems, network, sensors
+(temperatures, voltages, fans, battery), GPUs, NPUs and processes.
+It also monitors containers (Docker, Podman, LXD) and virtual machines
+(Multipass, libvirt). Everything is presented in an easy-to-read dashboard,
+in the terminal or in a Web browser, and you choose what to display.
 
-It can also work in client/server mode. Remote monitoring can be
-done via terminal, Web interface, or RESTful API.
-
-Stats can also be exported to :ref:`files or external databases<gw>`.
-
-It is also possible to use it in your own Python scripts thanks to
-the :ref:`Glances API<api>` or in any other application through
-the :ref:`RESTful API<api_restful>`.
+In client/server mode, remote monitoring could be done via terminal,
+Web interface or :ref:`RESTful API<api_restful>`.
+Stats can also be exported to :ref:`files or external databases<gw>`, CSV or direct
+output to STDOUT.
 
 AI assistants (Claude, Cursor, …) can query Glances directly through the
 :ref:`MCP (Model Context Protocol) server<api_mcp>`.
@@ -41,4 +39,3 @@ Table of Contents
    support
 
 .. _psutil: https://github.com/giampaolo/psutil
-
