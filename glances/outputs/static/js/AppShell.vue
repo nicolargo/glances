@@ -48,12 +48,11 @@
 				</button>
 				<!-- /docs only when [outputs] api_doc is on: that same key decides
 				whether FastAPI mounts Swagger UI at all (webserver.build_app),
-				so linking it unconditionally would offer a 404. Absolute, not
-				relative: the v5 server has no url_prefix and mounts /docs at the
-				root, next to the page itself. -->
+				so linking it unconditionally would offer a 404. Keep the link
+				relative so it also works with a configured URL prefix. -->
 				<template v-if="apiDoc">
 					<span class="gl-about-sep" aria-hidden="true">·</span>
-					<a href="/docs" target="_blank" rel="noopener noreferrer">API</a>
+					<a href="docs" target="_blank" rel="noopener noreferrer">API</a>
 				</template>
 			</div>
 			<div class="gl-muted gl-refresh">
