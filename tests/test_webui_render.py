@@ -4878,3 +4878,25 @@ def test_the_window_says_why_a_request_failed():
     assert texts[0] == "The request failed: api/5/llm_reporter/request: HTTP 500"
     assert "gl-level-warning" in window["lines"][0]["className"]
     assert texts[1:] == [_llm_heading("25 s"), "A new report can be requested in 35 s."]
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="node not available")
+def test_outputs_left_menu_orders_and_filters_the_left_sidebar():
+    """`[outputs] left_menu` controls which left-slot plugins render and in what order."""
+    payload = _run_render_probe("left-menu-custom")
+    assert payload["slots"]["left"] == ["sensors", "diskio", "fs", "network"]
+    assert "now" in payload["slots"]["header-right"]
+    assert "ports" not in payload["pluginNames"]
+
+    # Hotkey '2' still hides and restores the configured left sidebar cleanly.
+    hidden = _run_render_probe("left-menu-custom", "2")
+    assert "left" not in hidden["slots"]
+    restored = _run_render_probe("left-menu-custom", "2,2")
+    assert restored["slots"]["left"] == ["sensors", "diskio", "fs", "network"]
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="node not available")
+def test_outputs_left_menu_omits_left_slot_when_nothing_matches():
+    payload = _run_render_probe("left-menu-empty-match")
+    assert "left" not in payload["slots"]
+    assert "processlist" in payload["slots"]["right"]

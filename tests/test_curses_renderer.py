@@ -3027,3 +3027,77 @@ def test_a_hidden_process_block_costs_nothing_extra():
     plan = _plan(10, process_extra_rows=4, n_alerts=40, n_ongoing=10)
     if plan["processlist"] == 0:
         assert _cost(plan) <= 10
+
+
+# ------------------------------- [outputs] left_menu (#3910)
+
+
+def test_parse_left_menu_normalises_and_handles_empty():
+    from glances.outputs.curses_renderer import parse_left_menu
+
+    assert parse_left_menu(None) is None
+    assert parse_left_menu("") is None
+    assert parse_left_menu(" ,  , ") is None
+    assert parse_left_menu([]) is None
+    assert parse_left_menu(123) is None
+    assert parse_left_menu(" Sensors, diskio , , SENSORS, fs ") == ("sensors", "diskio", "fs")
+    assert parse_left_menu(["DiskIO", "network", "diskio", ""]) == ("diskio", "network")
+
+
+def test_build_frame_orders_and_filters_left_slot_by_left_menu():
+    snapshot = {
+        "system": {"hostname": "pi5", "hr_name": "Linux"},
+        "now": {"custom": "2026-12-10 12:00:00"},
+        "cpu": {"total": 12.0},
+        "network": {"data": [{"interface_name": "eth0", "bytes_recv_rate_per_sec": 0, "bytes_sent_rate_per_sec": 0}]},
+        "diskio": {"data": [{"disk_name": "nvme0n1", "read_bytes_rate_per_sec": 0, "write_bytes_rate_per_sec": 0}]},
+        "fs": {"data": [{"mnt_point": "/", "size": 100, "used": 50, "free": 50, "percent": 50.0}]},
+        "sensors": {"data": [{"label": "cpu_thermal", "value": 45, "unit": "C", "type": "temperature_core"}]},
+    }
+    fields = {name: {} for name in snapshot}
+    registry = [
+        ("system", False),
+        ("now", False),
+        ("cpu", False),
+        ("network", True),
+        ("diskio", True),
+        ("fs", True),
+        ("sensors", True),
+    ]
+
+    # v4 configs may still list `now` (moved to header in v5) or unknown names;
+    # non-left plugins stay in their own slots and are never duplicated in left.
+    frame = build_frame(
+        snapshot,
+        fields,
+        registry,
+        [],
+        view={"left_menu": "sensors, fs, network, now, cpu, unknown"},
+    )
+    assert [b.name for b in frame.left] == ["sensors", "fs", "network"]
+    assert [b.name for b in frame.header] == ["system", "now"]
+    assert [b.name for b in frame.top] == ["cpu"]
+
+
+def test_build_frame_left_menu_blank_falls_back_to_default_order():
+    snapshot = {
+        "network": {"data": [{"interface_name": "eth0", "bytes_recv_rate_per_sec": 0, "bytes_sent_rate_per_sec": 0}]},
+        "sensors": {"data": [{"label": "cpu_thermal", "value": 45, "unit": "C", "type": "temperature_core"}]},
+    }
+    fields = {name: {} for name in snapshot}
+    registry = [("sensors", True), ("network", True)]
+
+    frame = build_frame(snapshot, fields, registry, [], view={"left_menu": ""})
+    assert [b.name for b in frame.left] == ["network", "sensors"]
+
+
+def test_build_frame_left_menu_unmatched_names_yields_empty_left_slot():
+    snapshot = {
+        "network": {"data": [{"interface_name": "eth0", "bytes_recv_rate_per_sec": 0, "bytes_sent_rate_per_sec": 0}]},
+        "sensors": {"data": [{"label": "cpu_thermal", "value": 45, "unit": "C", "type": "temperature_core"}]},
+    }
+    fields = {name: {} for name in snapshot}
+    registry = [("network", True), ("sensors", True)]
+
+    frame = build_frame(snapshot, fields, registry, [], view={"left_menu": "nonexistent"})
+    assert frame.left == []

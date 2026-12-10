@@ -85,6 +85,7 @@ test("resolveConfig reads [global] refresh from the config fetch", async () => {
 		refreshSeconds: 5,
 		maxProcessesDisplay: null,
 		apiDoc: DEFAULT_API_DOC,
+		leftMenu: null,
 	});
 });
 
@@ -94,7 +95,22 @@ test("resolveConfig falls back to defaults when config is unreachable", async ()
 		refreshSeconds: DEFAULT_REFRESH_SECONDS,
 		maxProcessesDisplay: null,
 		apiDoc: DEFAULT_API_DOC,
+		leftMenu: null,
 	});
+});
+
+test("resolveConfig parses [outputs] left_menu as a normalised list", async () => {
+	stubFetch({ "api/5/config": { body: { outputs: { left_menu: " Sensors, diskio , , SENSORS, fs " } } } });
+	assert.deepEqual((await resolveConfig()).leftMenu, ["sensors", "diskio", "fs"]);
+	stubFetch({ "api/5/config": { body: { outputs: { left_menu: ["FS", "network", "fs"] } } } });
+	assert.deepEqual((await resolveConfig()).leftMenu, ["fs", "network"]);
+});
+
+test("resolveConfig treats absent, blank or non-string left_menu as default", async () => {
+	for (const body of [{}, { outputs: {} }, { outputs: { left_menu: "" } }, { outputs: { left_menu: " , " } }, { outputs: { left_menu: 42 } }]) {
+		stubFetch({ "api/5/config": { body } });
+		assert.equal((await resolveConfig()).leftMenu, null);
+	}
 });
 
 // Fix round 1, IMPORTANT 1: `[outputs] max_processes_display` is resolved

@@ -113,8 +113,8 @@ function requireFields(obj, required) {
 }
 
 export async function resolveConfig() {
-	// [global] refresh and [outputs] max_processes_display / api_doc, all via
-	// the SAME /api/5/config fetch. NOT /api/5/args: measured -- the v5
+	// [global] refresh and [outputs] max_processes_display / api_doc / left_menu,
+	// all via the SAME /api/5/config fetch. NOT /api/5/args: measured -- the v5
 	// argument namespace carries no refresh key at all. The theme is not here
 	// -- see resolveTheme().
 	let config;
@@ -129,6 +129,7 @@ export async function resolveConfig() {
 			refreshSeconds: DEFAULT_REFRESH_SECONDS,
 			maxProcessesDisplay: null,
 			apiDoc: DEFAULT_API_DOC,
+			leftMenu: null,
 		};
 	}
 	const refresh = config && config.global && config.global.refresh;
@@ -153,8 +154,31 @@ export async function resolveConfig() {
 	// link the Swagger UI only when it exists: a link to a 404 is worse than
 	// no link. Defaults to true, as GlancesConfig.DEFAULTS does.
 	const apiDoc = coerceBool(config && config.outputs && config.outputs.api_doc, DEFAULT_API_DOC);
+	const leftMenu = parseLeftMenu(config && config.outputs && config.outputs.left_menu);
 
-	return { refreshSeconds, maxProcessesDisplay, apiDoc };
+	return { refreshSeconds, maxProcessesDisplay, apiDoc, leftMenu };
+}
+
+function parseLeftMenu(raw) {
+	let items;
+	if (typeof raw === "string") {
+		items = raw.split(",");
+	} else if (Array.isArray(raw)) {
+		items = raw;
+	} else {
+		return null;
+	}
+	const names = [];
+	const seen = new Set();
+	for (const item of items) {
+		if (typeof item !== "string") continue;
+		const name = item.trim().toLowerCase();
+		if (name && !seen.has(name)) {
+			seen.add(name);
+			names.push(name);
+		}
+	}
+	return names.length ? names : null;
 }
 
 export async function resolveTheme() {

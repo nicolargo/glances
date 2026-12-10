@@ -669,6 +669,10 @@ const CONFIG_FIXTURES = {
 	// value read from glances.conf reaches /api/5/config (the DEFAULTS layer
 	// and the CLI overlay hold a real boolean instead).
 	"api-doc-off": { outputs: { api_doc: "false" } },
+	// `[outputs] left_menu`: custom order and subset of the left sidebar,
+	// plus v4's `now` (moved to header-right in v5) and an unknown entry.
+	"left-menu-custom": { outputs: { left_menu: "sensors, diskio, fs, network, now, unknown" } },
+	"left-menu-empty-match": { outputs: { left_menu: "unknown" } },
 };
 
 // Header plugin payloads, shaped like their model.py `_collect()` output.

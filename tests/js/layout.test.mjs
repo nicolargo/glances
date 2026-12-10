@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { visiblePlugins, groupBySlot } from "../../glances/outputs/static/js/layout.js";
+import { visiblePlugins, groupBySlot, applyLeftMenu } from "../../glances/outputs/static/js/layout.js";
 
 const REGISTRY = [
 	{ name: "system", slot: "header-left" },
@@ -52,4 +52,42 @@ test("groupBySlot keeps registry order inside a slot and omits unused slots", ()
 	assert.deepEqual(Object.keys(slots).sort(), ["header-left", "header-right", "left", "top"]);
 	assert.deepEqual(slots["header-right"].map((e) => e.name), ["uptime", "cloud", "now"]);
 	assert.equal(slots.right, undefined);
+});
+
+const FULL_LEFT_REGISTRY = [
+	{ name: "system", slot: "header-left" },
+	{ name: "now", slot: "header-right" },
+	{ name: "cpu", slot: "top" },
+	{ name: "network", slot: "left" },
+	{ name: "diskio", slot: "left" },
+	{ name: "fs", slot: "left" },
+	{ name: "sensors", slot: "left" },
+	{ name: "processlist", slot: "right" },
+];
+
+test("applyLeftMenu returns the entries unchanged when leftMenu is absent or empty", () => {
+	assert.equal(applyLeftMenu(FULL_LEFT_REGISTRY, null), FULL_LEFT_REGISTRY);
+	assert.equal(applyLeftMenu(FULL_LEFT_REGISTRY, []), FULL_LEFT_REGISTRY);
+	assert.equal(applyLeftMenu(FULL_LEFT_REGISTRY, ["  ", ""]), FULL_LEFT_REGISTRY);
+});
+
+test("applyLeftMenu filters and reorders only left-slot plugins, ignoring non-left and unknown names", () => {
+	const ordered = applyLeftMenu(FULL_LEFT_REGISTRY, ["sensors", "fs", "network", "now", "cpu", "unknown", "sensors"]);
+	assert.deepEqual(
+		ordered.map((e) => e.name),
+		["system", "now", "cpu", "sensors", "fs", "network", "processlist"],
+	);
+	const slots = groupBySlot(ordered);
+	assert.deepEqual(slots.left.map((e) => e.name), ["sensors", "fs", "network"]);
+	assert.deepEqual(slots["header-right"].map((e) => e.name), ["now"]);
+	assert.deepEqual(slots.top.map((e) => e.name), ["cpu"]);
+	assert.deepEqual(slots.right.map((e) => e.name), ["processlist"]);
+});
+
+test("applyLeftMenu hides the left slot when no listed name matches a left plugin", () => {
+	const ordered = applyLeftMenu(FULL_LEFT_REGISTRY, ["now", "unknown"]);
+	const slots = groupBySlot(ordered);
+	assert.equal(slots.left, undefined);
+	assert.deepEqual(slots["header-right"].map((e) => e.name), ["now"]);
+	assert.deepEqual(slots.right.map((e) => e.name), ["processlist"]);
 });
