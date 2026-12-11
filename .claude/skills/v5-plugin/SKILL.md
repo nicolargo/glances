@@ -1,3 +1,8 @@
+---
+name: v5-plugin
+description: "Glances v5 plugins built on GlancesPluginBase. Use when adding or changing a monitoring plugin."
+---
+
 # Skill: Glances v5 — Authoring a plugin (`GlancesPluginBase[T]`)
 
 Use the plugin base class (`glances.plugins.plugin.base.GlancesPluginBase`)

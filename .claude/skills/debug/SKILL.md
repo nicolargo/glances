@@ -1,3 +1,8 @@
+---
+name: debug
+description: "Diagnose and fix a Glances bug"
+---
+
 # Skill: Debug a Glances Issue
 
 Help diagnose and fix a bug in Glances.

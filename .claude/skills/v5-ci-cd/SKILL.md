@@ -1,3 +1,8 @@
+---
+name: v5-ci-cd
+description: "Glances v5 CI/CD pipelines and branch model. Use when changing workflows, releases or branches."
+---
+
 # Skill: Glances v5 — CI/CD and branch model
 
 Use this skill when working on GitHub Actions, branch strategy, release

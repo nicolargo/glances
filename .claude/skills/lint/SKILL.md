@@ -1,3 +1,8 @@
+---
+name: lint
+description: "Format and lint the codebase with Ruff"
+---
+
 # Skill: Lint and Format
 
 Run code formatting and linting on the Glances codebase.
