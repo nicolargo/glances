@@ -1,3 +1,8 @@
+---
+name: new-export
+description: "Scaffold a new Glances export module"
+---
+
 # Skill: Create a New Export Module
 
 Scaffold a new Glances export module following project conventions.
@@ -27,7 +32,7 @@ No registration needed — `discover_exporters()` (`glances/main.py`) imports
 
 The `export.py` module must follow this pattern (see
 `glances/exports/glances_statsd/export.py` for a complete short example and
-`SKILL-exporter.md` for the contract):
+`.claude/skills/v5-exporter/SKILL.md` for the contract):
 
 ```python
 #

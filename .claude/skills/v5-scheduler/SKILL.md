@@ -1,3 +1,8 @@
+---
+name: v5-scheduler
+description: "Glances v5 asyncio scheduler (AsyncScheduler). Use when changing how plugins are scheduled."
+---
+
 # Skill: Glances v5 — Asyncio scheduler (`AsyncScheduler`)
 
 The asyncio scheduler (`glances.scheduler.AsyncScheduler`) is the
@@ -10,7 +15,7 @@ discovers the plugins (`discover_plugins()`) and exporters
 (`discover_exporters()`) and registers each one. Exporters go through
 `scheduler.register_exporter(exporter)`: one export loop calls each
 exporter's `update()` in a worker thread at the `[export] refresh` cadence
-(see `SKILL-exporter.md`).
+(see `.claude/skills/v5-exporter/SKILL.md`).
 
 ## Lifecycle
 

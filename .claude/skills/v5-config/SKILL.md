@@ -1,3 +1,8 @@
+---
+name: v5-config
+description: "Glances v5 configuration through GlancesConfig. Use when reading or adding configuration options."
+---
+
 # Skill: Glances v5 — Configuration (`GlancesConfig`)
 
 Use the configuration loader (`glances.config.GlancesConfig`) for any

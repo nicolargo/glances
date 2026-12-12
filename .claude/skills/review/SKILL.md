@@ -1,3 +1,8 @@
+---
+name: review
+description: "Review code changes against project guidelines"
+---
+
 # Skill: Review Code Changes
 
 Review the current changes (staged or unstaged) against Glances project guidelines.

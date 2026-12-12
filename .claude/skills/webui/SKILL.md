@@ -1,3 +1,8 @@
+---
+name: webui
+description: "Build and work with the Vue.js WebUI"
+---
+
 # Skill: Build and Work with the WebUI
 
 Build, update, or troubleshoot the Glances Vue.js WebUI.
@@ -15,7 +20,7 @@ This runs `npm ci && npm run build` in `glances/outputs/static/`.
    `css/glances.css`, `templates/index.html` and `browser.html`)
 2. Built output goes to `glances/outputs/static/public/` (`glances.js`,
    `browser.js`; entries `js/app.js` and `js/browser_app.js`)
-3. Stack: Vue.js 3 + plain CSS (design tokens) — see `SKILL-webui.md`
+3. Stack: Vue.js 3 + plain CSS (design tokens) — see `.claude/skills/v5-webui/SKILL.md`
 4. Test: `make test-js` (JavaScript unit tests) and `make test-webui`
 
 ### Never commit the build artifacts

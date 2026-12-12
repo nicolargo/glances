@@ -1,3 +1,8 @@
+---
+name: v5-exporter
+description: "Glances v5 export modules built on GlancesExportBase. Use when adding or changing an exporter."
+---
+
 # Skill: Glances v5 — Authoring an export module (`GlancesExportBase`)
 
 Use the exporter base class (`glances.exports.export_base.GlancesExportBase`)
