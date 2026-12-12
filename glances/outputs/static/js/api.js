@@ -156,7 +156,12 @@ export async function resolveConfig() {
 	const apiDoc = coerceBool(config && config.outputs && config.outputs.api_doc, DEFAULT_API_DOC);
 	const leftMenu = parseLeftMenu(config && config.outputs && config.outputs.left_menu);
 
-	return { refreshSeconds, maxProcessesDisplay, apiDoc, leftMenu };
+	return {
+		refreshSeconds: refreshSeconds,
+		maxProcessesDisplay: maxProcessesDisplay,
+		apiDoc: apiDoc,
+		leftMenu: leftMenu,
+	};
 }
 
 function parseLeftMenu(raw) {
