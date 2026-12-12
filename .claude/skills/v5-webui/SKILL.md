@@ -1,3 +1,8 @@
+---
+name: v5-webui
+description: "Glances v5 web UI in Vue.js 3. Use when changing the web interface code."
+---
+
 # Skill: Glances v5 — Web UI (Vue.js 3)
 
 The v5 WebUI is a Vue.js 3 rewrite against the `/api/5/` payloads. This
@@ -43,7 +48,7 @@ leaves only the REST API.
 ## Security implications
 
 - **DNS rebinding** — `webui_allowed_hosts` (CVE-2026-32632) applies to
-  WebUI requests as well as API requests. See `SKILL-security.md`.
+  WebUI requests as well as API requests. See `.claude/skills/v5-security/SKILL.md`.
 - **CORS** — same defaults as the REST API: empty `cors_origins`,
   `allow_credentials = false`. WebUI calls go to its own origin, so CORS
   rarely matters, but third-party dashboards consuming `/api/5/*` are
@@ -104,6 +109,6 @@ glances/webserver.py                           # _wire_webui()
 
 ## Relationship with the `webui.md` skill
 
-`.claude/skills/webui.md` documents the WebUI contribution flow (build
+`.claude/skills/webui/SKILL.md` documents the WebUI contribution flow (build
 commands, npm scripts, pre-PR checks). This skill documents the design
 and the API contract; use both.

@@ -1,3 +1,8 @@
+---
+name: test
+description: "Run the appropriate test suite based on changed files"
+---
+
 # Skill: Run Tests
 
 Run the appropriate Glances test suite based on the current changes or user request.

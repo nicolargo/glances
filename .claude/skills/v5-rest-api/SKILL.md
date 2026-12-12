@@ -1,3 +1,8 @@
+---
+name: v5-rest-api
+description: "Glances v5 REST API on FastAPI. Use when adding or changing API routes."
+---
+
 # Skill: Glances v5 — REST API (FastAPI)
 
 Phase 1.5 wired the app skeleton + security middlewares. Phase 1.6
@@ -56,7 +61,7 @@ REST clients (UI / WebUI consumers) get the full store payload, including the `_
 
 ## Authentication & middlewares
 
-Architecture §4.3 / `SKILL-security.md` are authoritative. Summary:
+Architecture §4.3 / `.claude/skills/v5-security/SKILL.md` are authoritative. Summary:
 
 ```
 TrustedHostMiddleware    ← DNS rebinding (CVE-2026-32632)
@@ -76,7 +81,11 @@ Config keys in `[outputs]`: `password`, `username`, `jwt_secret_key`, `jwt_expir
 
 ## Sensitive endpoints
 
-- `/api/5/config` returns `config.as_dict_secure()` (secret-bearing keys redacted to `***`) when `[outputs] password` is set, and only `config.as_dict_public()` (the `PUBLIC_OPTIONS` keys) otherwise — a key-name redaction alone leaked secrets held in free-form values (security audit 2026-10-04, M1). See `SKILL-config.md`.
+- `/api/5/config` returns `config.as_dict_secure()` (secret-bearing keys
+  redacted to `***`) when `[outputs] password` is set, and only
+  `config.as_dict_public()` (the `PUBLIC_OPTIONS` keys) otherwise — a key-name
+  redaction alone leaked secrets held in free-form values (security audit
+  2026-10-04, M1). See `.claude/skills/v5-config/SKILL.md`.
 - `/api/5/args` — always redacted through `GlancesConfig._secure_value()` (`_redact_args()` in `glances/routes.py`).
 - `/api/5/serverslist` — CVE-2026-32633: `ServerEntry.as_dict()` never returns the `password` / `uri` fields.
 

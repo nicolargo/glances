@@ -1,3 +1,8 @@
+---
+name: v5-actions
+description: "Glances v5 alert actions built on GlancesActionBase. Use when adding or changing an alert action."
+---
+
 # Skill: Glances v5 — Authoring an alert action (`GlancesActionBase`)
 
 Use the v5 action base class (`glances.actions.GlancesActionBase`) to add
@@ -155,7 +160,7 @@ bytes_recv_warning_action=logger "bytes_recv only, any iface"
 wlan0_bytes_recv_warning_action=ifconfig wlan0 down
 ```
 
-The same precedence applies to thresholds (see SKILL-plugin.md).
+The same precedence applies to thresholds (see .claude/skills/v5-plugin/SKILL.md).
 
 ## Firing semantics
 

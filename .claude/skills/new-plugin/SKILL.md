@@ -1,3 +1,8 @@
+---
+name: new-plugin
+description: "Scaffold a new Glances monitoring plugin"
+---
+
 # Skill: Create a New Plugin
 
 Scaffold a new Glances monitoring plugin following project conventions.
@@ -28,8 +33,9 @@ and one entry in `glances/outputs/static/js/plugins/index.js`.
 
 ### Template
 
-`model.py` must follow this pattern (see `SKILL-plugin.md` for the full
-contract and `glances/plugins/uptime/model.py` for a short example):
+`model.py` must follow this pattern (see `.claude/skills/v5-plugin/SKILL.md`
+for the full contract and `glances/plugins/uptime/model.py` for a short
+example):
 
 ```python
 #

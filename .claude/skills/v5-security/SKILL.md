@@ -1,3 +1,8 @@
+---
+name: v5-security
+description: "Glances v5 security model and CVE checklist. Use when reviewing security-sensitive changes."
+---
+
 # Skill: Glances v5 — Security model and CVE checklist
 
 Glances is a wide-audience OSS project used in production. Security work
@@ -147,8 +152,9 @@ needed.
 Used by the REST API — CVE-2026-32609. Implemented in
 `glances/config.py`. `/api/5/config` serves `as_dict_secure()` when
 `[outputs] password` is set and only `as_dict_public()` otherwise
-(security audit 2026-10-04, M1). See `SKILL-config.md` for the full list
-of redacted key fragments and the conditional access pattern.
+(security audit 2026-10-04, M1). See `.claude/skills/v5-config/SKILL.md`
+for the full list of redacted key fragments and the conditional access
+pattern.
 
 Redaction is **value-level as well as key-level** (CVE-2026-68520):
 `as_dict_secure()` scrubs credentials embedded in URL values
@@ -249,7 +255,7 @@ conversation.
 Since the cutover, v4 and v5 live on separate branches and nothing
 propagates automatically. A security fix for v4 targets
 `support/glancesv4`; when the same flaw exists in v5, a separate PR
-targets `develop` (and conversely). See `SKILL-ci-cd.md`.
+targets `develop` (and conversely). See `.claude/skills/v5-ci-cd/SKILL.md`.
 
 ## v5 cybersecurity audit (release blocker)
 
