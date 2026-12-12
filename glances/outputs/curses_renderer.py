@@ -996,7 +996,7 @@ def plan_right_column(
     n_vms: int,
     n_containers: int,
     n_processes: int,
-    n_alerts: int,
+    n_alerts: int | None,
     n_ongoing: int = 0,
     process_extra_rows: int = 0,
 ) -> dict[str, int]:
@@ -1016,7 +1016,7 @@ def plan_right_column(
             payloads (`PluginBlock.data_count`).
         n_alerts: incident count available (`PluginBlock.data_count` of the
             synthesized `alert` block — one per incident, not one per raw
-            history event).
+            history event). Pass None when the block is hidden, 0 when visible but empty.
         process_extra_rows: rows the process block carries on top of its
             header and its data rows — currently only the `e` extended-stats
             block (2.X-b3), which is not modelled by the "one line per data
@@ -1062,7 +1062,7 @@ def plan_right_column(
     min_workloads = (1 if n_vms else 0) + (1 if n_containers else 0)
     state = {
         "workloads": n_vms + n_containers,
-        "alerts": min(n_alerts, _NOMINAL_ALERTS),
+        "alerts": min(n_alerts or 0, _NOMINAL_ALERTS),
         "processes": min(n_processes, _MIN_PROCESSES),
     }
 
@@ -1082,11 +1082,10 @@ def plan_right_column(
         # mirroring `_paint_sidebar`, which skips a block with no rows.
         if n_processes and candidate["processes"]:
             heights.append(process_extra_rows + 1 + min(n_processes, candidate["processes"]))
-        # The alert block is always emitted, if only as a header line. Its
-        # height is title + column-header + data rows, not title + data rows
-        # (`_alert_block_height` mirrors `render_alert_block`'s own collapse
-        # rules exactly — see design §5, §10).
-        heights.append(_alert_block_height(n_alerts, candidate["alerts"]))
+        # A visible but empty alert block still has a header. A user-hidden
+        # block needs neither the header nor the gap before it.
+        if n_alerts is not None:
+            heights.append(_alert_block_height(n_alerts, candidate["alerts"]))
         return sum(heights) + max(0, len(heights) - 1)
 
     def shrink(key: str, lowest: int) -> None:
@@ -1363,23 +1362,24 @@ def build_frame(
     # `render_alert_block`, so `data_count` — consumed by `plan_right_column`
     # as `n_alerts` — counts the very same list the block renders, never a
     # second, independently derived list that could drift from it.
-    alert_incidents = _derive_incidents(alerts_history, alerts_ongoing, alerts_ongoing_since, alerts_ongoing_top)
-    frame.right.append(
-        PluginBlock(
-            name="alert",
-            rows=render_alert_block(
-                alerts_history,
-                limit=row_budget(view, "alert", alerts_limit),
-                is_initializing=alerts_initializing,
-                ongoing=alerts_ongoing,
-                width=(view or {}).get("right_width"),
-                unicode_ok=bool((view or {}).get("unicode", True)),
-                incidents=alert_incidents,
-            ),
-            data_count=len(alert_incidents),
-            data_pinned=sum(1 for i in alert_incidents if i["ongoing"]),
+    if "alert" not in (view or {}).get("user_hidden", ()):
+        alert_incidents = _derive_incidents(alerts_history, alerts_ongoing, alerts_ongoing_since, alerts_ongoing_top)
+        frame.right.append(
+            PluginBlock(
+                name="alert",
+                rows=render_alert_block(
+                    alerts_history,
+                    limit=row_budget(view, "alert", alerts_limit),
+                    is_initializing=alerts_initializing,
+                    ongoing=alerts_ongoing,
+                    width=(view or {}).get("right_width"),
+                    unicode_ok=bool((view or {}).get("unicode", True)),
+                    incidents=alert_incidents,
+                ),
+                data_count=len(alert_incidents),
+                data_pinned=sum(1 for i in alert_incidents if i["ongoing"]),
+            )
         )
-    )
 
     # v4 fidelity: enforce the slot-declared order, not the discovery
     # order (which is alphabetical and would give cpu/load/mem instead

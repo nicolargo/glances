@@ -2290,6 +2290,27 @@ def test_alert_block_is_appended_exactly_once(make_tui_with_body):
     assert [b.name for b in frame.right].count("alert") == 1
 
 
+def test_alert_hotkey_hides_block_and_reclaims_rows(make_tui_with_body):
+    """Hiding active alerts frees the header and separator as well as incident rows."""
+    tui = make_tui_with_body()
+    tui.alerts.get_ongoing.return_value = {("cpu", "core0", "total"): "warning"}
+    tui.store.as_dict.return_value["processlist"]["data"] = [_proc(pid=i) for i in range(1, 51)]
+
+    shown = tui._build_fitted_frame(max_x=120, max_y=24)
+    assert shown.right[-1].name == "alert"
+    assert shown.right[-1].data_pinned == 1
+
+    tui._handle_key(ord("l"))
+    hidden = tui._build_fitted_frame(max_x=120, max_y=24)
+    assert [b.name for b in hidden.right] == ["processlist"]
+    assert hidden.right[0].height == tui._body_geometry(hidden, 24)[1]
+
+    tui._handle_key(ord("l"))
+    restored = tui._build_fitted_frame(max_x=120, max_y=24)
+    assert restored.right[-1].name == "alert"
+    assert restored.right[-1].data_pinned == 1
+
+
 def test_alert_block_never_overflows_the_right_column(make_tui_with_body):
     """No emitted row exceeds the painted block width, at any terminal size.
 
