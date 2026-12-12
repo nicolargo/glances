@@ -167,7 +167,7 @@ import { resolveAllLabels } from "./labels.js";
 import HistoryModal from "./HistoryModal.vue";
 import { resolveHistoryFields } from "./history.js";
 import { historyState } from "./history_state.js";
-import { visiblePlugins, groupBySlot } from "./layout.js";
+import { visiblePlugins, groupBySlot, applyLeftMenu } from "./layout.js";
 import { PLUGINS } from "./plugins/index.js";
 import { resolveDegrade, sameFlags, TOP_CASCADE, HEADER_CASCADE } from "./degrade.js";
 import { FULL_QUICKLOOK_HIDDEN } from "./full_quicklook.js";
@@ -320,6 +320,9 @@ export default {
 			// `[outputs] api_doc`: whether the server mounts /docs at all.
 			// Starts true, as the config default does.
 			apiDoc: true,
+			// `[outputs] left_menu`: custom left-sidebar plugin list and order,
+			// or null for the default registry order.
+			leftMenu: null,
 			timer: null,
 			ticking: false,
 			// The flags each zone resolved. {} = nothing degraded, which is also
@@ -391,7 +394,7 @@ export default {
 		// every vnode creation. A computed over the raw PLUGINS array returns
 		// raw entries.
 		plugins() {
-			return visiblePlugins(PLUGINS, this.pluginNames);
+			return applyLeftMenu(visiblePlugins(PLUGINS, this.pluginNames), this.leftMenu);
 		},
 		slots() {
 			const hidden = new Set(
@@ -530,18 +533,22 @@ export default {
 	},
 	async mounted() {
 		// The theme is applied in parallel with the config: no extra round-trip.
-		const [{ refreshSeconds, maxProcessesDisplay, apiDoc }] = await Promise.all([resolveConfig(), applyTheme()]);
+		const configPromise = resolveConfig();
+		const themePromise = applyTheme();
+		const config = await configPromise;
+		await themePromise;
 		// `?refresh=N`, then a cadence the viewer picked with the footer's -/+
 		// buttons, win over `[global] refresh`, which stays the value a first
 		// visit starts at.
-		this.refresh = initialRefresh(refreshSeconds);
-		this.apiDoc = apiDoc;
+		this.refresh = initialRefresh(config.refreshSeconds);
+		this.apiDoc = config.apiDoc;
+		this.leftMenu = config.leftMenu;
 		// Resolved from the SAME /api/5/config fetch as refresh above --
 		// no second round-trip. Provided to `processlist`/`programlist`
 		// (provide() above) before the first tick(), so their very first paint
 		// is already capped: the cap used to arrive after mount, one refresh
 		// tick too late.
-		this.maxProcessesDisplay = maxProcessesDisplay;
+		this.maxProcessesDisplay = config.maxProcessesDisplay;
 		// The schema and the server's CLI arguments never change while the
 		// server runs, so all three are resolved once here: three requests
 		// whatever the number of plugins. The plugin list specifically is read

@@ -52,7 +52,8 @@ logger = logging.getLogger(__name__)
 #
 # Mirrors v4's `_top`, `_left_sidebar`, `_right_sidebar` (see
 # `glances/outputs/glances_curses.py`). Plugin names not in any list
-# default to LEFT (same fallback as v4). Configurable via [outputs] later.
+# default to LEFT (same fallback as v4). LEFT can be overridden via
+# `[outputs] left_menu`.
 
 # The header slot is split in two alignment groups: the LEFT group is packed
 # from the left edge, the RIGHT group is painted right-aligned as a whole (see
@@ -111,6 +112,28 @@ def slot_for(plugin_name: str) -> str:
         return "right"
     # Default to left sidebar (matches v4: an unknown plugin lands there).
     return "left"
+
+
+def parse_left_menu(raw: Any) -> tuple[str, ...] | None:
+    """Parse `[outputs] left_menu` into deduplicated lower-case names, or None for default."""
+    if raw is None:
+        return None
+    if isinstance(raw, str):
+        items: list[Any] = raw.split(",")
+    elif isinstance(raw, (list, tuple)):
+        items = list(raw)
+    else:
+        return None
+    names: list[str] = []
+    seen: set[str] = set()
+    for item in items:
+        if not isinstance(item, str):
+            continue
+        name = item.strip().lower()
+        if name and name not in seen:
+            seen.add(name)
+            names.append(name)
+    return tuple(names) if names else None
 
 
 class ColorRole(Enum):
@@ -1265,7 +1288,11 @@ def build_frame(
     }
 
     frame = Frame()
+    left_menu = parse_left_menu((view or {}).get("left_menu"))
+    left_menu_set = frozenset(left_menu) if left_menu is not None else None
     for plugin_name, is_collection in registry:
+        if left_menu_set is not None and slot_for(plugin_name) == "left" and plugin_name not in left_menu_set:
+            continue
         if view and view.get("full_quicklook") and plugin_name in _FULL_QUICKLOOK_HIDDEN:
             continue
         # A block is hidden when EITHER authority says so — the union of:
@@ -1359,6 +1386,7 @@ def build_frame(
     # of cpu/mem/load in the top row).
     frame.header.sort(key=lambda b: HEADER_SLOT.index(b.name) if b.name in HEADER_SLOT else len(HEADER_SLOT))
     frame.top.sort(key=lambda b: TOP_SLOT.index(b.name) if b.name in TOP_SLOT else len(TOP_SLOT))
-    frame.left.sort(key=lambda b: LEFT_SLOT.index(b.name) if b.name in LEFT_SLOT else len(LEFT_SLOT))
+    left_order = left_menu if left_menu is not None else LEFT_SLOT
+    frame.left.sort(key=lambda b: left_order.index(b.name) if b.name in left_order else len(left_order))
     frame.right.sort(key=lambda b: RIGHT_SLOT.index(b.name) if b.name in RIGHT_SLOT else len(RIGHT_SLOT))
     return frame

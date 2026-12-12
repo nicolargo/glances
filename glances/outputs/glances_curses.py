@@ -49,7 +49,9 @@ from glances.outputs.curses_renderer import (
     PluginBlock,
     Row,
     build_frame,
+    parse_left_menu,
     plan_right_column,
+    slot_for,
     with_truncation_counter,
 )
 from glances.plugins.processlist.render_curses import process_extra_rows, summarise
@@ -659,10 +661,12 @@ class Tui(threading.Thread):
         self._view.diskio_iops = bool(diskio_iops)
         # -0 / --disable-irix seeds `0`.
         self._view.load_irix = bool(load_irix)
+        # `[outputs] left_menu`: custom left-sidebar plugin list and order (None = LEFT_SLOT).
+        self._left_menu = parse_left_menu(self.config.get("outputs", "left_menu", []))
         # -2 / -3 / -5 / --disable-process / --light: their keys, pressed once.
         for flag in startup_hidden_flags:
             for key in self._STARTUP_HIDE_KEYS.get(flag, ()):
-                self._view.hidden_plugins.update(self._HOTKEYS[key]["hide"])
+                self._view.hidden_plugins.update(self._hide_targets(self._HOTKEYS[key]["hide"]))
         # --disable-bold / --disable-bg (+ `[outputs] disable_bg`, v4
         # `glances_curses.py:226`): applied when the colours are initialised.
         # Each flag can only turn its feature OFF, whatever the file says.
@@ -730,6 +734,13 @@ class Tui(threading.Thread):
 
     # ----------------------------------------------------------- input
 
+    def _hide_targets(self, names: tuple[str, ...]) -> tuple[str, ...]:
+        if names is LEFT_SLOT and self._left_menu is not None:
+            registered_left = {name for name, _ in self.registry if slot_for(name) == "left"}
+            allowed = registered_left or frozenset(LEFT_SLOT)
+            return tuple(name for name in self._left_menu if name in allowed)
+        return names
+
     def _handle_key(self, key: int) -> str:
         """Dispatch a single keypress. Returns one of:
 
@@ -795,7 +806,9 @@ class Tui(threading.Thread):
             # its FIRST member, so a compound key (`f` → fs+folders) can never
             # land half-hidden however its members were toggled individually
             # beforehand.
-            names = action["hide"]
+            names = self._hide_targets(action["hide"])
+            if not names:
+                return "ignored"
             if names[0] in self._view.hidden_plugins:
                 self._view.hidden_plugins.difference_update(names)
             else:
@@ -2193,6 +2206,8 @@ class Tui(threading.Thread):
         # cannot be a back door onto the live ViewState (the fit loops copy
         # and mutate `view` freely).
         view["user_hidden"] = frozenset(self._view.hidden_plugins)
+        if self._left_menu is not None:
+            view["left_menu"] = self._left_menu
         # Full mode: bars span (almost) the whole width; compact: a column.
         view["quicklook_width"] = max(20, max_x - 8) if self._full_quicklook else self._QUICKLOOK_COMPACT_WIDTH
         view["row_budget"] = dict(self._PREFIT_ROW_BUDGET)

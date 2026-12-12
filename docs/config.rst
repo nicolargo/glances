@@ -95,6 +95,8 @@ than a second one concerning the user interface:
     #--------------------
     # Separator in the Curses interface (between top and others plugins)
     separator=True
+    # Set the Curses and WebUI interface left menu plugin list (comma-separated)
+    #left_menu=network,ports,wifi,connections,diskio,fs,irq,folders,raid,smart,sensors
     # Limit the number of processes to display (in the WebUI)
     max_processes_display=25
     # Plugin title colour in the Curses interface, tuned for your terminal
@@ -258,7 +260,7 @@ contains ``*``, which the CORS specification forbids.
 **Configuration endpoint.** ``/api/5/config`` serves the configuration. When
 no password is set, it only exposes the options the WebUI needs
 (``[global] refresh`` and ``[outputs] max_processes_display``,
-``api_doc``). The WebUI theme is served apart, by ``/api/5/theme``, because
+``api_doc``, ``left_menu``). The WebUI theme is served apart, by ``/api/5/theme``, because
 ``[outputs] theme`` can be a file path. With a password, authenticated clients get the whole
 configuration, with the options whose *name* designates a secret (passwords,
 tokens, keys...) and the credentials embedded in URL values redacted. A
