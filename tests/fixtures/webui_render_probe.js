@@ -878,7 +878,12 @@ function collect() {
 				if (tds.length) {
 					result.pluginTableCells[name] = tds.map((td) => {
 						const span = findDescendantTag(td, "SPAN");
-						return { cell: td.className, value: span ? span.className : null, text: td.textContent.trim() };
+						return {
+							cell: td.className,
+							value: span ? span.className : null,
+							valueText: span ? span.textContent.trim() : null,
+							text: td.textContent.trim(),
+						};
 					});
 				}
 				const groups = findAllByTag(article, "TBODY");

@@ -1410,6 +1410,21 @@ def test_gpu_summary_colours_from_the_first_card_not_from_the_mean():
     assert "gl-level-critical" in classes[0], f"the proc cell must take card 0's critical tier, got {classes[0]!r}"
 
 
+@pytest.mark.skipif(shutil.which("node") is None, reason="node not available")
+def test_gpu_multi_mode_mem_tier_lands_on_the_value_not_the_label():
+    """Like every other plugin (and the TUI's separate "mem" cell), the
+    alert tier decorates the memory VALUE only: the "mem" label written
+    before it in the same <td> stays outside the tier <span>.
+    """
+    payload = _run_render_probe("gpu-mem-level")
+    # Columns: name, proc, mem, temperature -> cell 2 is card 0's mem.
+    cell = payload["pluginTableCells"]["gpu"][2]
+    assert cell["text"] == "mem 40%", f"the cell still reads like the TUI: {cell!r}"
+    assert cell["valueText"] == "40%", f"the tier span holds the value only: {cell!r}"
+    assert _tier_classes(cell["value"]) == {"gl-level-critical"}, f"the value carries the tier: {cell!r}"
+    assert _tier_classes(cell["cell"]) == set(), f"the <td> itself carries no tier class: {cell!r}"
+
+
 # ------------------------------------------------------- header plugins (G9-5)
 
 

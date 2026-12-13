@@ -568,6 +568,14 @@ const GPU_FIRST_CARD_LEVELS = {
 	},
 };
 
+// Card 0's memory is critical: the tier must land on the value, never on the
+// "mem" label written before it in the same cell.
+const GPU_FIRST_CARD_MEM_LEVEL = {
+	_key: "gpu_id",
+	data: GPU_THREE_CARDS.data,
+	_levels: { 0: { mem: { level: "critical" } } },
+};
+
 // Per-scenario `/api/5/args` answers. `--meangpu` and `--fahrenheit` are
 // server-side CLI flags, so the ONLY way they reach the WebUI is this
 // endpoint; a scenario absent from here gets `{}`, i.e. no flag set.
@@ -1260,6 +1268,7 @@ const ALL_FIXTURES = {
 	// The first-card-levels cards WITHOUT --meangpu: the per-card table, where
 	// card 0's proc cell is critical.
 	"gpu-multi-levels": { gpu: GPU_FIRST_CARD_LEVELS },
+	"gpu-mem-level": { gpu: GPU_FIRST_CARD_MEM_LEVEL },
 	load: {
 		load: { min1: 0.86, min5: 0.72, min15: 0.8, cpucore: 4, _levels: {} },
 	},

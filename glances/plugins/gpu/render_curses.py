@@ -139,7 +139,9 @@ def _multi_rows(cards: list[dict[str, Any]], levels: dict[str, Any], fahrenheit:
         cells = [Cell(text=f"{name:<{name_width}}")]
         cells.append(Cell(text=_format_value(card.get("proc")), color=_level_role(levels, gpu_id, "proc")))
         if show_mem:
-            cells.append(Cell(text=f"mem {_format_value(card.get('mem'))}", color=_level_role(levels, gpu_id, "mem")))
+            # The "mem" label stays uncoloured: only the value carries the alert level.
+            cells.append(Cell(text="mem"))
+            cells.append(Cell(text=_format_value(card.get("mem")), color=_level_role(levels, gpu_id, "mem")))
         if show_temp:
             temp = card.get("temperature")
             if temp is not None and fahrenheit:
