@@ -903,8 +903,14 @@ def weighted(value):
     return -float('inf') if value is None else value
 
 
-def sort_by_these_keys(first, second):
-    return lambda process: (weighted(process.get(first)), weighted(process.get(second)))
+def sort_by_these_keys(first, second, reverse=True):
+    # A row without the first key sorts last in both directions. The flag is compared before
+    # the value, so None is never compared with a string like the user name.
+    def keys(process):
+        value = process.get(first)
+        return (value is None) != reverse, value, weighted(process.get(second))
+
+    return keys
 
 
 # A row whose value is missing sorts as zero rather than raising. sort_stats catches the
@@ -962,7 +968,7 @@ def sort_stats(stats, sorted_by='cpu_percent', sorted_by_secondary='memory_perce
     else:
         # Standard sort
         try:
-            stats = sorted(stats, key=sort_by_these_keys(sorted_by, sorted_by_secondary), reverse=reverse)
+            stats = sorted(stats, key=sort_by_these_keys(sorted_by, sorted_by_secondary, reverse), reverse=reverse)
         except (KeyError, TypeError) as e:
             # Fallback to name
             logger.debug(f'Error while sorting by {sorted_by}, fallback to name ({e})')
