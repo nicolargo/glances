@@ -2059,7 +2059,7 @@ class Tui(threading.Thread):
             n_vms=count("vms"),
             n_containers=count("containers"),
             n_processes=n_processes,
-            n_alerts=count("alert"),
+            n_alerts=count("alert") if "alert" in by_name else None,
             n_ongoing=by_name["alert"].data_pinned if "alert" in by_name else 0,
             # The `e` block and the filtered summary sit inside the process
             # block but cost rows the solver's "one line per data row" model
