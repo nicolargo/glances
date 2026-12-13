@@ -63,3 +63,18 @@ def test_one_row_without_io_counters_does_not_reorder_the_others():
     ordered = sort_stats(rows, sorted_by='io_counters', sorted_by_secondary='memory_percent')
 
     assert [row['name'] for row in ordered] == ['compiler', 'editor', 'idle']
+
+
+def test_one_row_without_username_does_not_reorder_the_others():
+    # 'zsh' has no username, which is what psutil gives when access is denied. A fallback
+    # to name puts the users in the order root, daemon, alice.
+    rows = [
+        {'name': 'login', 'username': 'alice', 'memory_percent': 1.0},
+        {'name': 'bash', 'username': 'root', 'memory_percent': 1.0},
+        {'name': 'cron', 'username': 'daemon', 'memory_percent': 1.0},
+        {'name': 'zsh', 'username': None, 'memory_percent': 1.0},
+    ]
+
+    ordered = sort_stats(rows, sorted_by='username', reverse=False)
+
+    assert [row['username'] for row in ordered] == ['alice', 'daemon', 'root', None]
