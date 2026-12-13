@@ -18,8 +18,10 @@ def zfs_enable(zfs_stats_path='/proc/spl/kstat/zfs'):
     return os.path.isdir(zfs_stats_path)
 
 
-def zfs_stats(zfs_stats_files=['/proc/spl/kstat/zfs/arcstats']):
+def zfs_stats(zfs_stats_files=None):
     """Get ZFS stats from /proc/spl/kstat/zfs files."""
+    if zfs_stats_files is None:
+        zfs_stats_files = ['/proc/spl/kstat/zfs/arcstats']
     stats = {}
     for zfs_stats_file in zfs_stats_files:
         try:
@@ -28,6 +30,8 @@ def zfs_stats(zfs_stats_files=['/proc/spl/kstat/zfs/arcstats']):
             namespace = os.path.basename(zfs_stats_file)
             for line in lines[2:]:  # Skip the first two header lines
                 parts = line.split()
+                if len(parts) < 3:
+                    continue
                 stats[namespace + '.' + parts[0]] = int(parts[2])
         except Exception as e:
             logger.error(f"Error reading ZFS stats in {zfs_stats_file}: {e}")
