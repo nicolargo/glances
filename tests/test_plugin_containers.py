@@ -572,3 +572,41 @@ def test_configured_podman_sock_still_wins(store_with, config_with, monkeypatch)
     p = _mk(store_with, config_with, {"podman_sock": "unix:///srv/podman.sock"})
     monkeypatch.setattr(model_mod.os, "geteuid", lambda: 0, raising=False)
     assert p._podman_sock() == "unix:///srv/podman.sock"
+
+
+def test_docker_get_image_handles_timeout_and_docker_error():
+    import docker.errors
+    import requests
+
+    m = _docker_monitor()
+
+    class _TimeoutContainer:
+        id = "timeout123456789"
+
+        @property
+        def image(self):
+            raise requests.exceptions.ReadTimeout("timed out")
+
+    c_timeout = _TimeoutContainer()
+    assert m._get_image(c_timeout) == ""
+    # Transient RequestException must not poison the cache permanently.
+    assert c_timeout.id not in m.image_cache
+
+    class _MissingImageContainer:
+        id = "missing123456789"
+
+        @property
+        def image(self):
+            raise docker.errors.ImageNotFound("image pruned")
+
+    c_missing = _MissingImageContainer()
+    assert m._get_image(c_missing) == ""
+    assert m.image_cache[c_missing.id] == ""
+
+
+def test_docker_generate_stats_handles_null_health():
+    m = _docker_monitor()
+    c = _docker_container("running")
+    c.attrs["State"]["Health"] = None
+    stats = m.generate_stats(c)
+    assert stats["status"] == "running"
