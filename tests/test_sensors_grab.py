@@ -51,3 +51,51 @@ class TestGlancesGrabSensors:
         except Exception as e:
             # May fail on systems without sensors
             print(f"Sensor init failed: {e}")
+
+
+def test_batpercent_queries_sensors_battery_once(monkeypatch):
+    """GlancesGrabBat.update should query sensors_battery() once per refresh."""
+    from types import SimpleNamespace
+    from unittest.mock import Mock
+
+    import glances.plugins.sensors.sensor.glances_batpercent as bat_mod
+
+    monkeypatch.setattr(bat_mod, 'batinfo_tag', False)
+    monkeypatch.setattr(bat_mod, 'psutil_tag', True)
+
+    fake_bat = SimpleNamespace(percent=85.7, power_plugged=True)
+    mock_psutil = SimpleNamespace(sensors_battery=Mock(return_value=fake_bat))
+
+    grab = bat_mod.GlancesGrabBat()
+    grab.bat = mock_psutil
+    grab.update()
+
+    mock_psutil.sensors_battery.assert_called_once()
+    assert grab.get() == [
+        {
+            'label': 'Battery',
+            'value': 85,
+            'unit': '%',
+            'status': 'Charging',
+        }
+    ]
+
+
+def test_batpercent_handles_none_battery(monkeypatch):
+    """GlancesGrabBat.update should handle sensors_battery() returning None."""
+    from types import SimpleNamespace
+    from unittest.mock import Mock
+
+    import glances.plugins.sensors.sensor.glances_batpercent as bat_mod
+
+    monkeypatch.setattr(bat_mod, 'batinfo_tag', False)
+    monkeypatch.setattr(bat_mod, 'psutil_tag', True)
+
+    mock_psutil = SimpleNamespace(sensors_battery=Mock(return_value=None))
+
+    grab = bat_mod.GlancesGrabBat()
+    grab.bat = mock_psutil
+    grab.update()
+
+    mock_psutil.sensors_battery.assert_called_once()
+    assert grab.get() == []

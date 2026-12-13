@@ -74,17 +74,19 @@ class GlancesGrabBat:
                         'status': b.status,
                     }
                 )
-        elif psutil_tag and hasattr(self.bat.sensors_battery(), 'percent'):
-            # Use psutil to grab the stats
-            # Give directly the battery percent
-            self.bat_list = [
-                {
-                    'label': 'Battery',
-                    'value': int(self.bat.sensors_battery().percent),
-                    'unit': '%',
-                    'status': 'Charging' if self.bat.sensors_battery().power_plugged else 'Discharging',
-                }
-            ]
+        elif psutil_tag:
+            bat = self.bat.sensors_battery()
+            if bat is not None and hasattr(bat, 'percent'):
+                # Use psutil to grab the stats
+                # Give directly the battery percent
+                self.bat_list = [
+                    {
+                        'label': 'Battery',
+                        'value': int(bat.percent),
+                        'unit': '%',
+                        'status': 'Charging' if bat.power_plugged else 'Discharging',
+                    }
+                ]
 
     def get(self):
         """Get the stats."""
