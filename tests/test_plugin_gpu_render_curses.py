@@ -101,8 +101,8 @@ def test_multi_mode_none_values_render_na():
     cards = [_card("nvidia0", "Tesla", proc=30, mem=40), _card("intel0", "Intel", proc=None, mem=None, temp=None)]
     rows = render(_payload(cards), FIELDS)
     assert "N/A" in _flat(rows)
-    # Every card row carries the same cell count: name + proc + mem + temperature.
-    assert [len(r.cells) for r in rows[1:]] == [4, 4]
+    # Every card row carries the same cell count: name + proc + "mem" + mem + temperature.
+    assert [len(r.cells) for r in rows[1:]] == [5, 5]
 
 
 def test_multi_mode_mem_column_hidden_when_no_card_reports_it():
@@ -131,6 +131,19 @@ def test_multi_mode_temperature_takes_its_own_level_colour():
     assert rows[2].cells[-1].color == ColorRole.DEFAULT
 
 
+def test_multi_mode_mem_level_colours_the_value_not_the_label():
+    # Like every other plugin, the alert level decorates the value only: the
+    # "mem" label stays in the default colour.
+    cards = [_card("nvidia0", "Tesla", mem=95), _card("nvidia1", "Tesla", mem=10)]
+    levels = {"nvidia0": {"mem": {"level": "critical"}}}
+    rows = render(_payload(cards, levels), FIELDS)
+    label, value = rows[1].cells[2], rows[1].cells[3]
+    assert label.text == "mem"
+    assert label.color == ColorRole.DEFAULT
+    assert value.text.strip() == "95%"
+    assert value.color == ColorRole.CRITICAL
+
+
 def test_multi_mode_fahrenheit_temperature():
     cards = [_card("nvidia0", "Tesla", temp=100), _card("nvidia1", "Tesla", temp=50)]
     rows = render(_payload(cards), FIELDS, view={"fahrenheit": True})
@@ -142,8 +155,8 @@ def test_multi_mode_temperature_column_hidden_when_no_card_reports_it():
     cards = [_card("arm0", "Mali", temp=None), _card("arm1", "Mali", temp=None)]
     rows = render(_payload(cards), FIELDS)
     assert "N/A" not in _flat(rows)
-    # name + proc + mem.
-    assert [len(r.cells) for r in rows[1:]] == [3, 3]
+    # name + proc + "mem" + mem.
+    assert [len(r.cells) for r in rows[1:]] == [4, 4]
 
 
 def test_schema_declares_the_tui_short_names():
