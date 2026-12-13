@@ -383,6 +383,14 @@ _STARTED_AT = 1791273600
 _ACTIVITY = {"cpu": {"total": 1.0}, "memory": {"usage": 100}, "io": {}, "network": {}}
 
 
+# glances.plugins.containers.engines.docker imports these together: if any is
+# missing the module is disabled and names such as `parser` are undefined.
+requires_docker_deps = pytest.mark.skipif(
+    any(importlib.util.find_spec(m) is None for m in ("docker", "requests", "dateutil")),
+    reason="docker, requests or dateutil is not installed (optional)",
+)
+
+
 def _docker_monitor():
     m = model_mod.DockerEngineMonitor.__new__(model_mod.DockerEngineMonitor)
     m.engine_url = None
@@ -436,7 +444,7 @@ def _lxd_instance(status, last_used_at="2026-10-06T08:00:00Z"):
     return i
 
 
-@pytest.mark.skipif(importlib.util.find_spec("dateutil") is None, reason="dateutil is not installed (optional)")
+@requires_docker_deps
 def test_docker_started_at_is_the_start_timestamp():
     stats = _docker_monitor().generate_stats(_docker_container("running"))
     assert stats["started_at"] == _STARTED_AT
@@ -447,7 +455,7 @@ def test_docker_started_at_is_none_when_not_running():
     assert stats["started_at"] is None
 
 
-@pytest.mark.skipif(importlib.util.find_spec("dateutil") is None, reason="dateutil is not installed (optional)")
+@requires_docker_deps
 @pytest.mark.parametrize("health", ["starting", "healthy", "unhealthy"])
 def test_docker_running_container_with_healthcheck_has_stats(health):
     stats = _docker_monitor().generate_stats(_docker_container("running", health))
@@ -538,7 +546,7 @@ def test_lxd_started_at_is_none_without_a_start(status, last_used_at):
     assert stats["started_at"] is None
 
 
-@pytest.mark.skipif(importlib.util.find_spec("dateutil") is None, reason="dateutil is not installed (optional)")
+@requires_docker_deps
 @pytest.mark.asyncio
 async def test_grab_publishes_started_at_and_no_uptime(store_with, config_with):
     m = _docker_monitor()
@@ -574,6 +582,7 @@ def test_configured_podman_sock_still_wins(store_with, config_with, monkeypatch)
     assert p._podman_sock() == "unix:///srv/podman.sock"
 
 
+@requires_docker_deps
 def test_docker_get_image_handles_timeout_and_docker_error():
     import docker.errors
     import requests
@@ -604,6 +613,7 @@ def test_docker_get_image_handles_timeout_and_docker_error():
     assert m.image_cache[c_missing.id] == ""
 
 
+@requires_docker_deps
 def test_docker_generate_stats_handles_null_health():
     m = _docker_monitor()
     c = _docker_container("running")
