@@ -390,9 +390,14 @@ class DockerEngineMonitor:
             # Access container.image only once (it triggers an inspect_image API call)
             tags = container.image.tags
             image = (','.join(tags if tags else []),)
-        except (requests.exceptions.HTTPError, docker.errors.NullResource):
+        except (requests.exceptions.HTTPError, docker.errors.DockerException):
             # Container plugin crashes with docker.errors.NullResource on Podman pod infra containers issue #3498
             image = ''
+        except requests.exceptions.RequestException as e:
+            # Transient HTTP/socket errors (e.g. ReadTimeout, issue #3410): do not cache '' permanently
+            ext_name = getattr(self, 'ext_name', 'containers (Docker)')
+            logger.debug(f"{ext_name} plugin - Can't get image for container {container.id[:12]} ({e})")
+            return ''
 
         self.image_cache[container.id] = image
         return image
@@ -401,7 +406,7 @@ class DockerEngineMonitor:
         # Init the stats for the current container
         state = container.attrs['State']
         # Manage healthy status (see issue #3402)
-        status = state.get('Health', state).get('Status', '')
+        status = (state.get('Health') or state).get('Status', '')
         stats = {
             'key': self.key,
             'engine': self.ENGINE,
