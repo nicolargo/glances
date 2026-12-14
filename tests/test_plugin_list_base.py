@@ -147,3 +147,23 @@ def test_matches_export_checks_name_and_cmdline(item, expected, store, config):
     plugin = ProcessModel(store, config)
     plugin._export_patterns = [re.compile("python")]
     assert plugin._matches_export(item) is expected
+
+
+@pytest.mark.parametrize(
+    ("item", "expected"),
+    [
+        ({"name": "bash", "pid": 1234, "username": "root"}, True),
+        ({"name": "bash", "pid": 12345, "username": "root"}, False),
+        ({"name": "bash", "pid": 1, "username": "nicolargo"}, True),
+        ({"name": "bash", "pid": 1, "username": "notme"}, False),
+        ({"name": "bash", "pid": 1, "username": None}, False),
+        ({"name": "bash", "pid": 1}, False),
+        ({"name": "firefox", "pid": 1}, True),
+    ],
+)
+def test_matches_export_key_filters(item, expected, tmp_path, monkeypatch, store):
+    # glances.conf documents `export=.*firefox.*,pid:1234`: a `key:regex`
+    # entry matches that field of the item, not its name or cmdline.
+    cfg = _config_with(tmp_path, monkeypatch, "[processlist]\nexport=.*firefox.*,pid:1234,username:nico.*\n")
+    plugin = ProcessModel(store, cfg)
+    assert plugin._matches_export(item) is expected
