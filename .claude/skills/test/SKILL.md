@@ -38,5 +38,5 @@ make memory-leak       # Memory leak profiling
 
 # Single test file or specific test:
 .venv-uv/bin/uv run pytest tests/test_core.py
-.venv-uv/bin/uv run pytest tests/test_core.py::TestGlances::test_016_subsample
+.venv-uv/bin/uv run pytest tests/test_core.py::test_subsample_returns_requested_number_of_points
 ```
