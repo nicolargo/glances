@@ -739,7 +739,8 @@ def split_esc(input_string, sep=None, maxsplit=-1, esc='\\'):
             elif sep is None and input_string[i].isspace():
                 # Consume as much whitespace as possible
                 n = _skip_whitespace(input_string, i)
-                ret.append('')
+                if ret[-1]:
+                    ret.append('')
                 i += n
             elif sep is not None and input_string[i : i + len(sep)] == sep:
                 # Consume the separator
