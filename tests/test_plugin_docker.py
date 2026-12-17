@@ -9,6 +9,8 @@
 
 """Tests for the Docker container engine (issue #3559 performance fix)."""
 
+from threading import Lock
+from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 
 import pytest
@@ -47,6 +49,41 @@ class FakeContainer:
     def reload(self):
         # reload() performs the per-container inspect in docker-py
         self.reload_count += 1
+
+
+def make_cpu_fetcher(system_delta):
+    """Build a stats fetcher from two Docker CPU snapshots without a daemon."""
+    fetcher = docker_engine.DockerStatsFetcher.__new__(docker_engine.DockerStatsFetcher)
+    fetcher._container = SimpleNamespace(id="test", attrs={"HostConfig": {}})
+    fetcher._streamer = SimpleNamespace(
+        stats={
+            "cpu_stats": {
+                "system_cpu_usage": 1000 + system_delta,
+                "cpu_usage": {"total_usage": 20, "percpu_usage": [10, 10]},
+                "online_cpus": 2,
+            },
+            "precpu_stats": {
+                "system_cpu_usage": 1000,
+                "cpu_usage": {"total_usage": 10},
+            },
+        },
+        result_lock=Lock(),
+    )
+    return fetcher
+
+
+def test_zero_system_cpu_delta_defaults_to_zero_usage():
+    fetcher = make_cpu_fetcher(0)
+    with (
+        patch.object(fetcher, "_get_io_stats", return_value=None),
+        patch.object(fetcher, "_get_memory_stats", return_value=None),
+        patch.object(fetcher, "_get_network_stats", return_value=None),
+    ):
+        assert fetcher._compute_activity_stats()["cpu"] == {"total": 0.0}
+
+
+def test_nonzero_system_cpu_delta_keeps_cpu_usage_and_limit():
+    assert make_cpu_fetcher(1000)._get_cpu_stats() == {"total": 2.0, "limit": 2.0}
 
 
 def make_monitor(containers, url=None):
