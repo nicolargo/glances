@@ -630,6 +630,12 @@ def test_remote_processlist_export_follows_the_export_filter():
     assert [p["pid"] for p in plugins["processlist"].get_export()] == [2]
 
 
+def test_remote_processlist_export_follows_a_key_filter():
+    config = _config(processlist={"export": "pid:1"})
+    plugins = {p.plugin_name: p for p in client.remote_plugins(_SCHEMA, _remote_store(), config, set())}
+    assert [p["pid"] for p in plugins["processlist"].get_export()] == [1]
+
+
 def test_client_exports_only_while_connected_and_exits_the_exporters():
     from glances.main import _client_exports
 
