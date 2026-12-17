@@ -23,6 +23,7 @@ Design: ``docs/superpowers/specs/2026-09-27-glances-v5-phase3-design.md`` §4.5
 
 from __future__ import annotations
 
+import ipaddress
 import logging
 import threading
 from dataclasses import dataclass, field
@@ -96,8 +97,10 @@ class ServerEntry:
 
     @property
     def target(self) -> str:
-        """What `-c` would take: `host:port`, or the configured URL."""
-        return self.name if "://" in self.name else f"{self.name}:{self.port}"
+        """What `-c` would take: `host:port` (`[v6]:port`), or the configured URL."""
+        if "://" in self.name:
+            return self.name
+        return f"[{self.name}]:{self.port}" if _is_ipv6(self.name) else f"{self.name}:{self.port}"
 
     @property
     def key(self) -> str:
@@ -117,6 +120,13 @@ class ServerEntry:
         }
 
 
+def _is_ipv6(name: str) -> bool:
+    try:
+        return ipaddress.ip_address(name).version == 6
+    except ValueError:
+        return False
+
+
 def load_static_servers(config: Any) -> list[ServerEntry]:
     """`[serverlist] server_N_name/port/alias`, N from 1 to 256 (v4's layout)."""
     servers = []
@@ -130,7 +140,7 @@ def load_static_servers(config: Any) -> list[ServerEntry]:
         raw_port = str(config.get(SECTION, f"server_{n}_port", "") or "").strip()
         try:
             port = int(raw_port) if raw_port else DEFAULT_PORT
-            parse_target(name if "://" in name else f"{name}:{port}")
+            parse_target(ServerEntry(name=name, port=port).target)
         except ValueError as e:
             logger.warning("[%s] server_%d skipped: %s", SECTION, n, e)
             continue
