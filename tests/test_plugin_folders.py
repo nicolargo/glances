@@ -348,3 +348,18 @@ def test_folder_size_does_not_follow_links_and_keeps_its_errno_contract(tmp_path
     size, err = folder_size(str(tmp_path / "missing"))
     assert size == 0
     assert err != 0
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="symbolic links need a privilege on Windows")
+def test_folder_size_counts_the_link_even_when_its_target_disappears(tmp_path):
+    from glances.globals import folder_size
+
+    target = tmp_path / "data"
+    target.write_bytes(b"\x00" * 4096)
+    link = tmp_path / "copy"
+    link.symlink_to(target.name)
+    link_size = link.lstat().st_size
+
+    assert folder_size(tmp_path) == (4096 + link_size, 0)
+    target.unlink()
+    assert folder_size(tmp_path) == (link_size, 0)
