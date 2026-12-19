@@ -31,6 +31,10 @@ ARM_TEST_DATA_ROOT = './tests-data/plugins/gpu/arm'
 ARM_DRM_ROOT = f'{ARM_TEST_DATA_ROOT}/sys/class/drm'
 ARM_PROC_ROOT = f'{ARM_TEST_DATA_ROOT}/proc'
 
+ARM_V3D_TEST_DATA_ROOT = './tests-data/plugins/gpu/arm-v3d'
+ARM_V3D_DRM_ROOT = f'{ARM_V3D_TEST_DATA_ROOT}/sys/class/drm'
+ARM_V3D_PROC_ROOT = f'{ARM_V3D_TEST_DATA_ROOT}/proc'
+
 TEGRA_TEST_DATA_ROOT = './tests-data/plugins/gpu/tegra'
 TEGRA_GPU_FOLDER = f'{TEGRA_TEST_DATA_ROOT}/sys/devices/platform/gpu.0'
 TEGRA_THERMAL_ROOT = f'{TEGRA_TEST_DATA_ROOT}/sys/class/thermal'
@@ -40,6 +44,16 @@ TEGRA_THERMAL_ROOT = f'{TEGRA_TEST_DATA_ROOT}/sys/class/thermal'
 def arm_backend():
     """Return an ArmGPU instance wired to the test fixtures."""
     return ArmGPU(drm_root_folder=ARM_DRM_ROOT, proc_root_folder=ARM_PROC_ROOT)
+
+
+@pytest.fixture
+def arm_v3d_backend():
+    """Return an ArmGPU instance wired to the v3d test fixtures."""
+    return ArmGPU(
+        drm_root_folder=ARM_V3D_DRM_ROOT,
+        proc_root_folder=ARM_V3D_PROC_ROOT,
+        thermal_root_folder='/this/path/does/not/exist',
+    )
 
 
 class TestArmFdinfoParser:
@@ -144,6 +158,21 @@ class TestArmMemCapacity:
         )
         assert get_mem_capacity_bytes(path) == 262144 * 1024
 
+    def test_v3d_skips_cma_total(self, tmp_path):
+        # v3d GEM buffers come from system RAM, not the CMA pool (#3943).
+        path = self._write_meminfo(
+            tmp_path,
+            "MemTotal:        8192000 kB\nCmaTotal:         262144 kB\n",
+        )
+        assert get_mem_capacity_bytes(path, driver='v3d') == 8192000 * 1024
+
+    def test_other_driver_keeps_cma_total(self, tmp_path):
+        path = self._write_meminfo(
+            tmp_path,
+            "MemTotal:        8192000 kB\nCmaTotal:         262144 kB\n",
+        )
+        assert get_mem_capacity_bytes(path, driver='panthor') == 262144 * 1024
+
     def test_cma_total_zero_falls_back_to_mem_total(self, tmp_path):
         path = self._write_meminfo(
             tmp_path,
@@ -246,6 +275,20 @@ class TestArmBackendDiscovery:
         stats = arm_backend.get_device_stats()
         assert isinstance(stats[0]['proc'], int)
         assert 0 <= stats[0]['proc'] <= 100
+
+
+@pytest.mark.skipif(not LINUX, reason="ARM GPU backend is Linux-only")
+class TestArmV3DBackend:
+    """v3d memory usage is a share of system RAM, not of the CMA pool (#3943)."""
+
+    def test_mem_percent_uses_memtotal_not_cmatotal(self, arm_v3d_backend):
+        # Numerator: 90496 + 67056 = 157552 KiB resident (the reporter's Pi 5).
+        # Denominator: MemTotal = 16603312 KiB, not CmaTotal = 65536 KiB.
+        # -> 157552 / 16603312 ~= 1% (CmaTotal would clamp the same usage to 100%).
+        stats = arm_v3d_backend.get_device_stats()
+        assert len(stats) == 1
+        assert stats[0]['name'] == 'VideoCore (v3d)'
+        assert stats[0]['mem'] == 1
 
 
 class TestArmBackendNoHardware:
