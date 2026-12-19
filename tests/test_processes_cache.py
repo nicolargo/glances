@@ -122,3 +122,49 @@ def test_process_iter_uses_no_more_cpu_than_psutil_process_iter(processes):
     # The margin and the 10 ms slack keep the test stable on loaded CI runners
     # while still catching a regression.
     assert helper_time <= native_time * 1.5 + 0.01, (helper_time, native_time)
+
+
+class _FakeProcess:
+    """A psutil.Process look-alike with a scripted `is_running()`."""
+
+    def __init__(self, pid, name, running=True, raises=None):
+        self.pid = pid
+        self.name = name
+        self._running = running
+        self._raises = raises
+
+    def as_dict(self, attrs, ad_value=None):
+        return {'pid': self.pid, 'name': self.name, 'status': 'sleeping', 'num_threads': 1, 'gids': None}
+
+    def is_running(self):
+        if self._raises is not None:
+            raise self._raises
+        return self._running
+
+
+def test_build_process_list_keeps_a_process_whose_is_running_raises_type_error(processes, monkeypatch):
+    procs = [
+        _FakeProcess(1, 'init'),
+        _FakeProcess(4242, 'uncheckable', raises=TypeError("__init__() should return None, not 'NoneType'")),
+        _FakeProcess(9, 'nginx'),
+    ]
+    monkeypatch.setattr(psutil, 'process_iter', lambda: iter(procs))
+    attrs = processes.get_sorted_attrs() + ['pid'] + processes.get_cached_attrs()
+    assert [proc['name'] for proc in processes.build_process_list(attrs)] == ['init', 'uncheckable', 'nginx']
+
+
+def test_build_process_list_keeps_every_process_when_is_running_always_raises_type_error(processes, monkeypatch):
+    procs = [
+        _FakeProcess(1, 'init', raises=TypeError("__init__() should return None, not 'NoneType'")),
+        _FakeProcess(2, 'nginx', raises=TypeError("__init__() should return None, not 'NoneType'")),
+    ]
+    monkeypatch.setattr(psutil, 'process_iter', lambda: iter(procs))
+    attrs = processes.get_sorted_attrs() + ['pid'] + processes.get_cached_attrs()
+    assert [proc['name'] for proc in processes.build_process_list(attrs)] == ['init', 'nginx']
+
+
+def test_build_process_list_drops_a_process_that_is_not_running(processes, monkeypatch):
+    procs = [_FakeProcess(1, 'init'), _FakeProcess(2, 'gone', running=False)]
+    monkeypatch.setattr(psutil, 'process_iter', lambda: iter(procs))
+    attrs = processes.get_sorted_attrs() + ['pid'] + processes.get_cached_attrs()
+    assert [proc['name'] for proc in processes.build_process_list(attrs)] == ['init']
