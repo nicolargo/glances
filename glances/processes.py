@@ -561,7 +561,23 @@ class GlancesProcesses:
         # Only get the info dict
         # PsUtil 6+ no longer check PID reused #2755 so use is_running in the loop
         # Note: not sure it is realy needed but CPU consumption look the same with or without it
-        return [info for p, info in processlist if p.is_running()]
+        running_processlist = []
+        for p, info in processlist:
+            try:
+                if p.is_running():
+                    running_processlist.append(info)
+            except (psutil.Error, SystemError, TypeError) as e:
+                logger.debug(f'Could not check process {p.pid}: {e}')
+                # is_running() had no guard here at all. psutil.Error and SystemError
+                # follow the same precedent as process_iter() above (psutil #3024);
+                # TypeError is the one in issue #3935, raised by
+                # psutil._psplatform.Process(pid) built by Process(self.pid) inside
+                # is_running() (639 -> 314 -> 341). A process that can not be checked
+                # stays in the list: dropping it would empty the list when the error
+                # hits every process
+                running_processlist.append(info)
+
+        return running_processlist
 
     def get_sorted_attrs(self):
         defaults = ['cpu_percent', 'cpu_times', 'memory_percent', 'name', 'status', 'num_threads']
