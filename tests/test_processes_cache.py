@@ -3,10 +3,12 @@
 import os
 import time
 import warnings
+from types import SimpleNamespace
 
 import psutil
 import pytest
 
+import glances.processes
 from glances.processes import GlancesProcesses
 
 
@@ -168,3 +170,91 @@ def test_build_process_list_drops_a_process_that_is_not_running(processes, monke
     monkeypatch.setattr(psutil, 'process_iter', lambda: iter(procs))
     attrs = processes.get_sorted_attrs() + ['pid'] + processes.get_cached_attrs()
     assert [proc['name'] for proc in processes.build_process_list(attrs)] == ['init']
+
+
+class _FakeListProcess:
+    """A psutil.Process look-alike with a scripted `as_dict()`."""
+
+    def __init__(self, pid, name, running=True, raises_as_dict=None, gids=None, without_gids_key=False):
+        self.pid = pid
+        self.name = name
+        self._running = running
+        self._raises_as_dict = raises_as_dict
+        self._gids = gids
+        self._without_gids_key = without_gids_key
+
+    def as_dict(self, attrs, ad_value=None):
+        if self._raises_as_dict is not None:
+            raise self._raises_as_dict
+        info = {'pid': self.pid, 'name': self.name, 'status': 'sleeping', 'num_threads': 1}
+        if not self._without_gids_key:
+            info['gids'] = self._gids
+        return info
+
+    def is_running(self):
+        return self._running
+
+
+def _fake_process_iter(monkeypatch, procs):
+    monkeypatch.setattr(psutil, 'process_iter', lambda: iter(procs))
+
+
+def _only_linux(monkeypatch):
+    monkeypatch.setattr(glances.processes, 'LINUX', True)
+    monkeypatch.setattr(glances.processes, 'BSD', False)
+    monkeypatch.setattr(glances.processes, 'WINDOWS', False)
+    monkeypatch.setattr(glances.processes, 'MACOS', False)
+
+
+def test_build_process_list_keeps_a_process_without_gids(processes, monkeypatch):
+    # gids is None when psutil could not read it (ad_value=None)
+    _only_linux(monkeypatch)
+    processes.no_kernel_threads = True
+    _fake_process_iter(
+        monkeypatch,
+        [
+            _FakeListProcess(1, 'init', gids=SimpleNamespace(real=1000)),
+            _FakeListProcess(4242, 'unknown-gids', gids=None),
+        ],
+    )
+    attrs = processes.get_sorted_attrs() + ['pid'] + processes.get_cached_attrs()
+    assert [proc['name'] for proc in processes.build_process_list(attrs)] == ['init', 'unknown-gids']
+
+
+def test_build_process_list_keeps_a_process_when_gids_is_not_collected(processes, monkeypatch):
+    # with disable_gids the attribute is not requested at all
+    _only_linux(monkeypatch)
+    processes.no_kernel_threads = True
+    _fake_process_iter(monkeypatch, [_FakeListProcess(1, 'init', without_gids_key=True)])
+    attrs = processes.get_sorted_attrs() + ['pid'] + processes.get_cached_attrs()
+    assert [proc['name'] for proc in processes.build_process_list(attrs)] == ['init']
+
+
+def test_build_process_list_drops_a_kernel_thread(processes, monkeypatch):
+    # control: a real kernel thread is still filtered out
+    _only_linux(monkeypatch)
+    processes.no_kernel_threads = True
+    _fake_process_iter(
+        monkeypatch,
+        [
+            _FakeListProcess(1, 'init', gids=SimpleNamespace(real=1000)),
+            _FakeListProcess(2, 'kthreadd', gids=SimpleNamespace(real=0)),
+        ],
+    )
+    attrs = processes.get_sorted_attrs() + ['pid'] + processes.get_cached_attrs()
+    assert [proc['name'] for proc in processes.build_process_list(attrs)] == ['init']
+
+
+def test_maybe_add_cached_stats_skips_a_process_raising_type_error(processes, monkeypatch):
+    pid = os.getpid()
+    real_as_dict = psutil.Process.as_dict
+
+    def as_dict(self, *args, **kwargs):
+        if self.pid == pid:
+            raise TypeError("__init__() should return None, not 'NoneType'")
+        return real_as_dict(self, *args, **kwargs)
+
+    monkeypatch.setattr(psutil.Process, 'as_dict', as_dict)
+    proc = processes.maybe_add_cached_stats(True, processes.get_cached_attrs(), {'pid': pid})
+    assert proc == {'pid': pid}
+    assert pid not in processes.processlist_cache

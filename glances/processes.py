@@ -535,7 +535,8 @@ class GlancesProcesses:
     @staticmethod
     def process_iter(attrs):
         # Same as psutil.process_iter(attrs=attrs, ad_value=None) but skip a process raising
-        # SystemError instead of aborting the whole list (see psutil issue #3024 and issue #3811)
+        # NoSuchProcess or SystemError instead of aborting the whole list (see psutil
+        # issue #3024 and issue #3811)
         # Yield (process, info) pairs: setting Process.info is deprecated since psutil 8.0
         for p in psutil.process_iter():
             try:
@@ -552,7 +553,9 @@ class GlancesProcesses:
                     not (BSD and p_info[1]['name'] == 'idle')
                     and not (WINDOWS and p_info[1]['name'] == 'System Idle Process')
                     and not (MACOS and p_info[1]['name'] == 'kernel_task')
-                    and not (self.no_kernel_threads and LINUX and p_info[1]['gids'].real == 0)
+                    # gids is None when psutil could not read it (ad_value=None), and
+                    # the key is missing when gids is not collected (disable_gids)
+                    and not (self.no_kernel_threads and LINUX and getattr(p_info[1].get('gids'), 'real', None) == 0)
                 ),
                 self.process_iter(sorted_attrs),
             )
@@ -659,9 +662,11 @@ class GlancesProcesses:
                     self.processlist_cache[proc['pid']] = psutil.Process(pid=proc['pid']).as_dict(
                         attrs=cached_attrs, ad_value=None
                     )
-                except (psutil.NoSuchProcess, SystemError):
+                except (psutil.NoSuchProcess, SystemError, TypeError) as e:
                     # SystemError: see psutil issue #3024
-                    pass
+                    # TypeError: psutil.Process(pid) for a process that is going away
+                    # raises it from _psplatform.Process(pid) -> __init__ -> _init
+                    logger.debug(f'Could not read cached stats for {proc["pid"]}: {e}')
             # Add cached value to current stat
             try:
                 proc.update(self.processlist_cache[proc['pid']])
