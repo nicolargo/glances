@@ -119,7 +119,7 @@ class DockerStatsFetcher:
             system_cpu_delta = cpu['system'] - precpu['system']
             # CPU usage % = (cpu_delta / system_cpu_delta) * number_cpus * 100.0
             stats['total'] = (cpu_delta / system_cpu_delta) * cpu['nb_core'] * 100.0
-        except TypeError as e:
+        except (TypeError, ZeroDivisionError) as e:
             self._log_debug("Can't compute CPU usage", e)
             return None
 
