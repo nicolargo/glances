@@ -280,7 +280,7 @@ def test_config_path_layers_over_the_defaults(conf):
 
 def test_plugins_builds_only_those_and_their_dependencies():
     with api.GlancesAPI(plugins=["processlist"]) as gl:
-        assert gl.plugins() == ["processcount", "processlist"]
+        assert gl.plugins() == ["gpu", "processcount", "processlist"]
         with pytest.raises(AttributeError):
             gl.cpu
 
@@ -308,7 +308,7 @@ def test_the_depends_on_declarations():
     from glances.plugins.processlist.model import PluginModel as ProcessList
     from glances.plugins.programlist.model import PluginModel as ProgramList
 
-    assert ProcessList.DEPENDS_ON == ("processcount",)
+    assert ProcessList.DEPENDS_ON == ("processcount", "gpu")
     assert ProgramList.DEPENDS_ON == ("processcount",)
 
 

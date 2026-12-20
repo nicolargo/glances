@@ -46,7 +46,9 @@ class PluginModel(ProcessListModelBase):
     plugin_name: ClassVar[str] = "processlist"
     IS_COLLECTION: ClassVar[bool] = True
     # Reads the process engine that `processcount` drives each cycle.
-    DEPENDS_ON: ClassVar[tuple[str, ...]] = ("processcount",)
+    DEPENDS_ON: ClassVar[tuple[str, ...]] = ("processcount", "gpu")
+    # The `gpu` plugin published per-process usage this cycle (see `_grab_stats`).
+    _gpu_columns: bool = False
     # Per-process thresholds drive the TUI colouring (high-CPU procs in
     # warning/critical) but must NOT page or pile up events: v4 never raised
     # alerts on individual processes, only on aggregate signals (CPU%, MEM%,
@@ -114,6 +116,22 @@ class PluginModel(ProcessListModelBase):
             "prominent": False,
             "default_thresholds": _DEFAULT_MEM_THRESHOLDS,
         },
+        "gpu_percent": {
+            "description": "Process GPU consumption (busiest GPU when the process uses several).",
+            "unit": "percent",
+            "watched": True,
+            "watch_direction": "high",
+            "prominent": False,
+            "default_thresholds": _DEFAULT_CPU_THRESHOLDS,
+        },
+        "gpu_memory_percent": {
+            "description": "Process GPU memory consumption as a percentage of the card memory.",
+            "unit": "percent",
+            "watched": True,
+            "watch_direction": "high",
+            "prominent": False,
+            "default_thresholds": _DEFAULT_MEM_THRESHOLDS,
+        },
         "cmdline": {
             "description": "Command line of the process (list of argv tokens).",
             "unit": "list",
@@ -159,6 +177,11 @@ class PluginModel(ProcessListModelBase):
         "cpucore": {
             "description": "Number of logical CPU cores (divisor of the Irix-mode CPU%).",
             "unit": "number",
+            "internal": True,
+        },
+        "gpu_columns": {
+            "description": "Show the GPU% and GMEM% columns (a GPU is present, `[gpu] disable_processes` is off).",
+            "unit": "boolean",
             "internal": True,
         },
         # `[processlist] disable_virtual_memory` (v4 parity), published so the
@@ -224,6 +247,7 @@ class PluginModel(ProcessListModelBase):
         the signal.
         """
         super()._add_metadata()
+        self._metadata["gpu_columns"] = self._gpu_columns
         payload = getattr(glances_processes, "extended_process", None)
         pinned = getattr(glances_processes, "extended_pid", None)
         # The pid guard covers the cycle right after a pin, where the engine
@@ -236,3 +260,21 @@ class PluginModel(ProcessListModelBase):
 
     def _get_engine_list(self) -> Any:
         return glances_processes.get_list()
+
+    async def _grab_stats(self) -> list:
+        """Add each process' GPU usage, read from the `gpu` plugin's published stats."""
+        items = await super()._grab_stats()
+        payload = self.store.get("gpu")
+        processes = payload.get("processes") if isinstance(payload, dict) else None
+        # Columns only when a GPU is there and `[gpu] disable_processes` is off.
+        self._gpu_columns = bool(processes is not None and payload.get("data"))
+        if self._gpu_columns:
+            for item in items:
+                usage = processes.get(item.get("pid"))
+                if usage:
+                    item["gpu_percent"] = usage["proc"]
+                    item["gpu_memory_percent"] = usage["mem"]
+                elif payload.get("processes_complete"):
+                    # Every process was inspected and this one is not on the GPU: it uses none.
+                    item["gpu_percent"] = item["gpu_memory_percent"] = 0.0
+        return items
