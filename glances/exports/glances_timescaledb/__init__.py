@@ -33,6 +33,18 @@ convert_types = {
 }
 
 
+def _identifier(name):
+    """Return sql.Identifier(name) with `%` doubled.
+
+    psycopg reads `%` placeholders in the whole statement text, quoted
+    identifiers included, whenever parameters are passed. A field name such as
+    `load%` would otherwise make every export of its plugin fail. Statements
+    built with this helper must be executed WITH a parameter sequence (even an
+    empty one) so that psycopg turns `%%` back into `%`.
+    """
+    return sql.Identifier(name.replace('%', '%%'))
+
+
 class Export(GlancesExport):
     """This class manages the TimescaleDB export module."""
 
@@ -120,17 +132,17 @@ class Export(GlancesExport):
             else:
                 continue
 
-            creation_list = []  # List used to create the TimescaleDB table
+            creation_list = []  # List of (column name, column type) used to create the TimescaleDB table
             segmented_by = []  # List of columns used to segment the data
             values_list = []  # List of values to insert (list of lists, one list per row)
             if isinstance(plugin_stats, dict):
                 # Stats is a dict
                 # Create the list used to create the TimescaleDB table
-                creation_list.append('time TIMESTAMPTZ NOT NULL')
-                creation_list.append('hostname_id TEXT NOT NULL')
+                creation_list.append(('time', 'TIMESTAMPTZ NOT NULL'))
+                creation_list.append(('hostname_id', 'TEXT NOT NULL'))
                 segmented_by.extend(['hostname_id'])  # Segment by hostname
                 for key, value in plugin_stats.items():
-                    creation_list.append(f"{key} {convert_types[type(value).__name__]} NULL")
+                    creation_list.append((key, f"{convert_types[type(value).__name__]} NULL"))
                 values_list.append(datetime.now(timezone.utc))  # Add the current time (insertion time)
                 values_list.append(self.hostname)  # Add the hostname
                 values_list.extend([self.normalize(value) for value in plugin_stats.values()])
@@ -138,15 +150,15 @@ class Export(GlancesExport):
             elif isinstance(plugin_stats, list) and len(plugin_stats) > 0 and 'key' in plugin_stats[0]:
                 # Stats is a list
                 # Create the list used to create the TimescaleDB table
-                creation_list.append('time TIMESTAMPTZ NOT NULL')
-                creation_list.append('hostname_id TEXT NOT NULL')
-                creation_list.append('key_id TEXT NOT NULL')
+                creation_list.append(('time', 'TIMESTAMPTZ NOT NULL'))
+                creation_list.append(('hostname_id', 'TEXT NOT NULL'))
+                creation_list.append(('key_id', 'TEXT NOT NULL'))
                 segmented_by.extend(['hostname_id', 'key_id'])  # Segment by hostname and key
                 for key, value in plugin_stats[0].items():
                     # The 'key' field is already exported as key_id, do not duplicate it
                     if key == 'key':
                         continue
-                    creation_list.append(f"{key} {convert_types[type(value).__name__]} NULL")
+                    creation_list.append((key, f"{convert_types[type(value).__name__]} NULL"))
                 # Create the values list (it is a list of list to have a single datamodel for all the plugins)
                 for plugin_item in plugin_stats:
                     item_list = []
@@ -188,12 +200,12 @@ class Export(GlancesExport):
                             # Create the table if it does not exist
                             # https://github.com/timescale/timescaledb/blob/main/README.md#create-a-hypertable
                             # Build CREATE TABLE using sql.Identifier for column names (prevents injection)
-                            # Each item in creation_list is "colname TYPE [NULL|NOT NULL]"
+                            # Each item in creation_list is a (colname, "TYPE [NULL|NOT NULL]") pair: the
+                            # name comes from the stats (untrusted in client mode) and is always quoted,
+                            # the type comes from convert_types and is the only raw SQL fragment.
                             fields = sql.SQL(', ').join(
-                                sql.SQL("{} {}").format(
-                                    sql.Identifier(item.split(' ')[0]), sql.SQL(' '.join(item.split(' ')[1:]))
-                                )
-                                for item in creation_list
+                                sql.SQL("{} {}").format(_identifier(name), sql.SQL(kind))
+                                for name, kind in creation_list
                             )
                             create_query = sql.SQL(
                                 "CREATE TABLE {table} ({fields}) WITH ("
@@ -201,21 +213,22 @@ class Export(GlancesExport):
                                 "timescaledb.partition_column='time', "
                                 "timescaledb.segmentby = {segmentby});"
                             ).format(
-                                table=sql.Identifier(plugin),
+                                table=_identifier(plugin),
                                 fields=fields,
                                 segmentby=sql.Literal(', '.join(segmented_by)),
                             )
                             logger.debug(f"Create table: {create_query}")
-                            cur.execute(create_query)
+                            # Empty parameters, not None: psycopg then undoubles `%%`
+                            cur.execute(create_query, ())
 
                         operation = 'insert data into table'
                         # Insert the data using parameterized queries (prevents injection)
                         # https://github.com/timescale/timescaledb/blob/main/README.md#insert-and-query-data
-                        col_names = [item.split(' ')[0] for item in creation_list]
-                        cols = sql.SQL(', ').join(sql.Identifier(c) for c in col_names)
+                        col_names = [name for name, _ in creation_list]
+                        cols = sql.SQL(', ').join(_identifier(c) for c in col_names)
                         placeholders = sql.SQL(', ').join(sql.Placeholder() for _ in col_names)
                         insert_query = sql.SQL("INSERT INTO {table} ({cols}) VALUES ({vals})").format(
-                            table=sql.Identifier(plugin),
+                            table=_identifier(plugin),
                             cols=cols,
                             vals=placeholders,
                         )

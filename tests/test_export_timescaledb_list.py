@@ -14,8 +14,11 @@ Tests cover:
 - The 'key' field is exported once, as key_id
 - No stat field is dropped from the exported row
 - Failed database writes are rolled back before the next export
+- A field name containing a space stays one quoted identifier (GHSA-vg86-hh3p-88wj)
+- A field name containing a `%` is exported unchanged
 """
 
+import re
 import threading
 
 import pytest
@@ -145,19 +148,19 @@ class TestTimescaleDBListPlugin:
 
     def test_columns_and_values_count_match(self, captured):
         """Every row must provide exactly one value per generated column (issue #3592)."""
-        columns = [item.split(' ')[0] for item in captured['creation_list']]
+        columns = [name for name, _ in captured['creation_list']]
         for row in captured['values_list']:
             assert len(row) == len(columns)
 
     def test_key_field_exported_once_as_key_id(self, captured):
         """The 'key' field is stored as key_id and must not be duplicated as a column."""
-        columns = [item.split(' ')[0] for item in captured['creation_list']]
+        columns = [name for name, _ in captured['creation_list']]
         assert 'key_id' in columns
         assert 'key' not in columns
 
     def test_no_stat_field_is_dropped(self, captured):
         """The last stat field must still be exported, with the right value."""
-        columns = [item.split(' ')[0] for item in captured['creation_list']]
+        columns = [name for name, _ in captured['creation_list']]
         assert 'bytes_sent' in columns
         row = dict(zip(columns, captured['values_list'][0]))
         assert row['key_id'] == 'interface_name'
@@ -174,7 +177,7 @@ def test_failed_insert_is_rolled_back_before_next_export():
     export._client_lock = threading.Lock()
     export_args = (
         'cpu',
-        ['time TIMESTAMPTZ NOT NULL', 'hostname_id TEXT NOT NULL', 'value BIGINT NULL'],
+        [('time', 'TIMESTAMPTZ NOT NULL'), ('hostname_id', 'TEXT NOT NULL'), ('value', 'BIGINT NULL')],
         ['hostname_id'],
         [[object(), 'testhost', 1]],
     )
@@ -194,3 +197,86 @@ def test_failed_insert_is_rolled_back_before_next_export():
         pytest.fail(f'Expected one commit, got {connection.commit_count}')
     if connection.insert_count != 1:
         pytest.fail(f'Expected one inserted row, got {connection.insert_count}')
+
+
+def as_sent(query, parameters):
+    """Return the statement text as psycopg sends it to PostgreSQL.
+
+    psycopg reads `%` placeholders only when a parameter sequence is given:
+    then `%%` becomes `%`, each `%s` takes one parameter and any other `%x`
+    is an error. Without parameters the text is sent untouched.
+    """
+    text = query if isinstance(query, str) else query.as_string(None)
+    if parameters is None:
+        return text
+    tokens = re.findall(r'%.', text, flags=re.DOTALL)
+    if any(t not in ('%%', '%s') for t in tokens) or tokens.count('%s') != len(parameters):
+        raise RuntimeError(f'placeholder mismatch in {text!r}')
+    return text.replace('%%', '%')
+
+
+class RecordingCursor(FakeCursor):
+    """Record every statement as sent and report that the table does not exist yet."""
+
+    def execute(self, query, parameters=None):
+        """Keep the statement text psycopg would send."""
+        self.connection.queries.append(as_sent(query, parameters))
+
+    def fetchone(self):
+        """Force the CREATE TABLE branch."""
+        return (False,)
+
+    def executemany(self, query, values):
+        """Keep the INSERT statement text, checked against every row."""
+        for row in values:
+            sent = as_sent(query, row)
+        self.connection.queries.append(sent)
+
+
+class RecordingConnection(FakeConnection):
+    """Collect the statements sent by the exporter."""
+
+    def __init__(self):
+        """Start with no recorded statement."""
+        super().__init__()
+        self.queries = []
+
+    def cursor(self):
+        """Return a recording cursor."""
+        return RecordingCursor(self)
+
+
+def export_field(field):
+    """Export one network item carrying `field` through the real export() method."""
+    stats = FakeStats()
+    stats.getAllExportsAsDict = lambda plugin_list=None: {
+        'network': [{'key': 'interface_name', 'interface_name': 'eth0', field: 1}]
+    }
+    connection = RecordingConnection()
+    export = build_export({})
+    del export.export  # use the real export() method
+    export.client = connection
+    export._client_lock = threading.Lock()
+    results = []
+    export.export = lambda *args: results.append(Export.export(export, *args))
+    export.update(stats)
+    return results[0], connection.queries[1:]
+
+
+def test_field_name_with_space_cannot_inject_sql():
+    """A field name sent by a hostile server must stay one quoted identifier (GHSA-vg86-hh3p-88wj)."""
+    result, (create, insert) = export_field("zz BIGINT NULL); DROP TABLE victim; --")
+    quoted = '"zz BIGINT NULL); DROP TABLE victim; --"'
+    assert result is True
+    assert f'{quoted} BIGINT NULL' in create
+    assert create.count('DROP TABLE') == 1  # only inside the quoted identifier
+    assert quoted in insert
+
+
+@pytest.mark.parametrize('field', ['load%', 'a%sb', '100%%'])
+def test_field_name_with_percent_is_exported(field):
+    """A `%` in a field name must neither break the statements nor be altered."""
+    result, (create, insert) = export_field(field)
+    assert result is True
+    assert f'"{field}" BIGINT NULL' in create
+    assert f'"{field}"' in insert
