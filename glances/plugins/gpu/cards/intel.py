@@ -41,6 +41,7 @@ import time
 from glances.globals import LINUX
 from glances.logger import logger
 from glances.plugins.gpu.cards.arm import _parse_meminfo, _parse_memory
+from glances.plugins.gpu.cards.fdinfo import Device, ProcessSampler
 
 DRM_ROOT_FOLDER: str = '/sys/class/drm'
 PROC_ROOT_FOLDER: str = '/proc'
@@ -84,9 +85,32 @@ class IntelGPU:
             self.device_folders = get_device_list(drm_root_folder)
         # State for delta-based proc% computation
         self._last_sample: dict[str, tuple[int, int]] = {}
+        self._sampler = ProcessSampler(
+            [
+                Device(
+                    gpu_id=f'intel{index}',
+                    driver=driver,
+                    pdev=pdev,
+                    mem_percent=functools.partial(
+                        get_process_mem_percent, device, os.path.join(proc_root_folder, 'meminfo')
+                    ),
+                )
+                for index, (device, driver, pdev) in enumerate(self.device_folders)
+            ],
+            proc_root_folder,
+        )
 
     def exit(self):
         """Close Intel GPU class."""
+
+    @property
+    def process_view_complete(self):
+        """False when the last per-process scan could not read every process."""
+        return self._sampler.complete
+
+    def get_process_stats(self):
+        """Get the per-process GPU usage (from the DRM fdinfo of each process)."""
+        return self._sampler.get_process_stats()
 
     def get_device_stats(self):
         """Get Intel GPU stats."""
@@ -245,6 +269,15 @@ def get_mem(device_folder: str, snapshot: dict | None, meminfo_path: str = '/pro
     if not capacity or used > capacity:
         return None
     return round(used / capacity * 100)
+
+
+def get_process_mem_percent(device_folder: str, meminfo_path: str, local_bytes: int, system_bytes: int) -> float | None:
+    """Return the memory of a process in % of the card memory (same rules as get_mem)."""
+    if local_bytes > 0:
+        capacity, used = get_local_mem_capacity(device_folder), local_bytes
+    else:
+        capacity, used = get_system_mem_capacity(meminfo_path), system_bytes
+    return min(100.0, used / capacity * 100) if capacity else None
 
 
 def get_system_mem_capacity(meminfo_path: str = '/proc/meminfo') -> int | None:

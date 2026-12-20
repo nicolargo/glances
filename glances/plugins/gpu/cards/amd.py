@@ -44,6 +44,8 @@ import glob
 import os
 import re
 
+from glances.plugins.gpu.cards.fdinfo import PROC_ROOT_FOLDER, Device, ProcessSampler
+
 DRM_ROOT_FOLDER: str = '/sys/class/drm'
 DEVICE_FOLDER_PATTERN: str = 'card[0-9]*/device'
 # Looked up in order, first match wins. The distribution list comes first so that an already
@@ -68,13 +70,34 @@ class AmdGPU:
     # (psutil.sensors_temperatures()). Source here: the amdgpu driver's hwmon node.
     TEMPERATURE_IN_SENSORS = True
 
-    def __init__(self, drm_root_folder: str = DRM_ROOT_FOLDER):
+    def __init__(self, drm_root_folder: str = DRM_ROOT_FOLDER, proc_root_folder: str = PROC_ROOT_FOLDER):
         """Init AMD  GPU card class."""
         self.drm_root_folder = drm_root_folder
         self.device_folders = get_device_list(drm_root_folder)
+        self._sampler = ProcessSampler(
+            [
+                Device(
+                    gpu_id=f'amd{index}',
+                    driver='amdgpu',
+                    pdev=os.path.basename(os.path.realpath(device)),
+                    mem_percent=functools.partial(get_process_mem_percent, device),
+                )
+                for index, device in enumerate(self.device_folders)
+            ],
+            proc_root_folder,
+        )
 
     def exit(self):
         """Close AMD GPU class."""
+
+    @property
+    def process_view_complete(self):
+        """False when the last per-process scan could not read every process."""
+        return self._sampler.complete
+
+    def get_process_stats(self):
+        """Get the per-process GPU usage (from the DRM fdinfo of each process)."""
+        return self._sampler.get_process_stats()
 
     def get_device_stats(self):
         """Get AMD GPU stats."""
@@ -191,3 +214,14 @@ def get_temperature(device_folder: str) -> int | None:
 def get_fan_speed(device_folder: str) -> int | None:
     """Return the fan speed in %."""
     return None
+
+
+def get_process_mem_percent(device_folder: str, local_bytes: int, system_bytes: int) -> float | None:
+    """Return the memory of a process in % of the card memory (VRAM, plus GTT on an APU)."""
+    total = int(read_file(device_folder, GPU_MEM_TOTAL) or 0)
+    used = local_bytes
+    # Integrated GPU: VRAM and GTT come from the same system memory (see get_mem).
+    if total and glob.glob(HWMON_NORTHBRIDGE_VOLTAGE_PATTERN, root_dir=device_folder):
+        total += int(read_file(device_folder, GTT_MEM_TOTAL) or 0)
+        used += system_bytes
+    return used / total * 100 if total else None

@@ -124,6 +124,10 @@ class PluginModel(GlancesPluginBase[list]):
         self._backends = _build_backends()
         # Unset (default): only the cards whose temperature the sensors plugin
         # already shows hide it. True: every card hides it. False: none does.
+        # [gpu] disable_processes: skip the per-process collection and hide its columns.
+        self._disable_processes: bool = self.config.get("gpu", "disable_processes", False)
+        self._processes: dict[int, dict[str, float | None]] = {}
+        self._processes_complete: bool = True
         self._hide_temperature: bool | None = None
         if self.config.get_value("gpu", "hide_temperature") is not None:
             self._hide_temperature = self.config.get("gpu", "hide_temperature", False)
@@ -146,8 +150,42 @@ class PluginModel(GlancesPluginBase[list]):
                 out.extend(cards)
         return out
 
+    def _collect_processes(self) -> dict[int, dict[str, float | None]]:
+        """Return {pid: {"proc": %, "mem": %}} over every GPU."""
+        # A process using several GPUs reports its busiest one: both figures are
+        # percentages of a single card, so adding them across cards would
+        # exceed 100 for no reason the reader could act on.
+        merged: dict[int, dict[str, float | None]] = {}
+        for backend in self._backends:
+            get_process_stats = getattr(backend, "get_process_stats", None)
+            if get_process_stats is None:
+                continue
+            try:
+                entries = get_process_stats()
+            except Exception as exc:  # noqa: BLE001 — one bad GPU must not drop others
+                logger.debug("gpu: %s process collect failed: %s", type(backend).__name__, exc)
+                continue
+            for entry in entries:
+                process = merged.setdefault(entry["pid"], {"proc": None, "mem": None})
+                for key in ("proc", "mem"):
+                    if entry[key] is not None:
+                        process[key] = max(entry[key], process[key] or 0.0)
+        return merged
+
     async def _grab_stats(self) -> list:
+        if not self._disable_processes:
+            self._processes = await asyncio.to_thread(self._collect_processes)
+            # NVML lists every process; the DRM fdinfo of other users' processes needs root.
+            self._processes_complete = all(getattr(b, "process_view_complete", True) for b in self._backends)
         return await asyncio.to_thread(self._collect)
+
+    def _add_metadata(self) -> None:
+        super()._add_metadata()
+        # Read by the processlist plugin (GPU columns). Absent when disabled, so
+        # that plugin shows no column.
+        if not self._disable_processes:
+            self._metadata["processes"] = self._processes
+            self._metadata["processes_complete"] = self._processes_complete
 
     def stop(self) -> None:
         # v4 `exit()`: close each card API (nvmlShutdown...); one failing keeps the others closing.
