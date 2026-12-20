@@ -9,7 +9,7 @@ annotated-types==0.8.0
 anyio==4.16.0
     # via
     #   fastapi
-    #   httpx2
+    #   httpx
     #   mcp
     #   sse-starlette
     #   starlette
@@ -18,13 +18,18 @@ attrs==26.1.0
     #   jsonschema
     #   referencing
 certifi==2026.11.20
-    # via requests
+    # via
+    #   httpcore
+    #   httpx
+    #   requests
 cffi==2.1.1 ; platform_python_implementation != 'PyPy'
     # via cryptography
 charset-normalizer==3.5.3
     # via requests
-click==8.5.1
+click==8.4.2
     # via uvicorn
+colorama==0.4.6 ; sys_platform == 'win32'
+    # via click
 cryptography==51.0.1
     # via
     #   pyjwt
@@ -37,43 +42,35 @@ exceptiongroup==1.2.2 ; python_full_version < '3.11'
     # via anyio
 fastapi==0.162.5 ; python_full_version < '3.11'
     # via glances
-fastapi==0.165.1 ; python_full_version >= '3.11'
+fastapi==0.168.3 ; python_full_version >= '3.11'
     # via glances
 h11==0.16.0
     # via
-    #   httpcore2
+    #   httpcore
     #   uvicorn
-httpcore2==2.14.0 ; python_full_version < '3.11' and sys_platform != 'emscripten'
-    # via httpx2
-httpcore2==2.18.0 ; python_full_version >= '3.11' and sys_platform != 'emscripten'
-    # via httpx2
-httpx2==2.14.0 ; python_full_version < '3.11'
+httpcore==1.0.9
+    # via httpx
+httpx==0.29.0
     # via mcp
-httpx2==2.18.0 ; python_full_version >= '3.11'
+httpx-sse==0.4.3
     # via mcp
-httpx2-jsfetch==1.0 ; python_full_version >= '3.12' and sys_platform == 'emscripten'
-    # via httpx2
-idna==3.21
+idna==3.22
     # via
     #   anyio
-    #   httpx2
+    #   httpx
     #   requests
 jinja2==3.1.6
     # via glances
-jsonschema==4.26.0
+jsonschema==4.25.1
     # via mcp
 jsonschema-specifications==2025.9.1
     # via jsonschema
 markupsafe==3.0.4
     # via jinja2
-mcp==2.3.0
+mcp==1.29.0
     # via glances
-mcp-types==2.3.0
-    # via mcp
-opentelemetry-api==1.46.1
-    # via
-    #   fastapi
-    #   mcp
+opentelemetry-api==1.45.3
+    # via fastapi
 packaging==26.4
     # via glances
 podman==5.8.0
@@ -88,9 +85,13 @@ pydantic==2.14.4
     # via
     #   fastapi
     #   mcp
-    #   mcp-types
+    #   pydantic-settings
 pydantic-core==2.50.5
     # via pydantic
+pydantic-settings==2.15.0 ; python_full_version < '3.11'
+    # via mcp
+pydantic-settings==2.16.4 ; python_full_version >= '3.11'
+    # via mcp
 pyjwt==2.15.1
     # via
     #   glances
@@ -105,9 +106,11 @@ python-dateutil==3.0.0 ; python_full_version >= '3.11'
     # via
     #   glances
     #   pylxd
+python-dotenv==1.2.4
+    # via pydantic-settings
 python-multipart==0.0.32 ; python_full_version < '3.11'
     # via mcp
-python-multipart==0.0.34 ; python_full_version >= '3.11'
+python-multipart==0.0.37 ; python_full_version >= '3.11'
     # via mcp
 pywin32==312 ; sys_platform == 'win32'
     # via
@@ -134,7 +137,7 @@ rpds-py==2026.9.1 ; python_full_version >= '3.11'
     # via
     #   jsonschema
     #   referencing
-shtab==1.14.1 ; sys_platform != 'win32'
+shtab==1.14.2 ; sys_platform != 'win32'
     # via glances
 six==1.17.0
     # via
@@ -142,35 +145,30 @@ six==1.17.0
     #   python-dateutil
 sse-starlette==3.5.1 ; python_full_version < '3.11'
     # via mcp
-sse-starlette==3.7.1 ; python_full_version >= '3.11'
+sse-starlette==4.0.1 ; python_full_version >= '3.11'
     # via mcp
 starlette==1.7.0 ; python_full_version < '3.11'
     # via
     #   fastapi
     #   mcp
     #   sse-starlette
-starlette==1.10.0 ; python_full_version >= '3.11'
+starlette==1.11.2 ; python_full_version >= '3.11'
     # via
     #   fastapi
     #   mcp
     #   sse-starlette
-tomli==2.0.2 ; python_full_version < '3.11'
+tomli==2.4.1 ; python_full_version < '3.11'
     # via podman
-truststore==0.10.5 ; sys_platform != 'emscripten'
-    # via
-    #   httpcore2
-    #   httpx2
 typing-extensions==4.16.0
     # via
     #   anyio
     #   cryptography
     #   fastapi
-    #   httpx2
     #   mcp
-    #   mcp-types
     #   opentelemetry-api
     #   pydantic
     #   pydantic-core
+    #   pydantic-settings
     #   pyjwt
     #   referencing
     #   starlette
@@ -181,9 +179,10 @@ typing-inspection==0.4.5
     #   fastapi
     #   mcp
     #   pydantic
+    #   pydantic-settings
 tzdata==2026.6 ; python_full_version >= '3.11'
     # via python-dateutil
-urllib3==2.8.0
+urllib3==2.8.1
     # via
     #   docker
     #   podman
@@ -192,7 +191,7 @@ uvicorn==0.54.0 ; python_full_version < '3.11'
     # via
     #   glances
     #   mcp
-uvicorn==0.55.0 ; python_full_version >= '3.11'
+uvicorn==0.58.0 ; python_full_version >= '3.11'
     # via
     #   glances
     #   mcp
