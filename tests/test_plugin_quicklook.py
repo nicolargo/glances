@@ -155,6 +155,24 @@ def test_cpu_name_falls_back_on_oserror(monkeypatch):
     assert _cpu_name() == "FallbackCPU"
 
 
+@pytest.mark.parametrize(
+    "arc, expected",
+    [
+        ({"arcstats.size": 5, "arcstats.c_min": 1}, 50.0),
+        ({"arcstats.size": 1, "arcstats.c_min": 2}, 75.0),
+        ({"arcstats.size": 15, "arcstats.c_min": 1}, 0.0),
+        ({}, 75.0),
+    ],
+)
+def test_collect_sync_reclaimable_arc(monkeypatch, arc, expected):
+    import glances.plugins.quicklook.model as mod
+
+    monkeypatch.setattr(mod.psutil, "virtual_memory", lambda: SimpleNamespace(total=16, available=4))
+    monkeypatch.setattr(mod, "zfs_enable", lambda: True)
+    monkeypatch.setattr(mod, "zfs_stats", lambda: arc)
+    assert _collect_sync()["mem"] == expected
+
+
 def test_collect_sync_smoke():
     out = _collect_sync()
     assert isinstance(out, dict)
