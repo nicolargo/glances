@@ -9,7 +9,7 @@
 
 """Glances process filter on numeric keys."""
 
-from glances.filter import GlancesFilter
+from glances.filter import GlancesFilter, GlancesFilterList
 
 
 def _filter(value):
@@ -26,3 +26,11 @@ def test_filter_matches_numeric_key():
 
 def test_filter_none_value_is_not_matched():
     assert not _filter('username:.*').is_filtered({'username': None})
+
+
+def test_filter_list_matches_float_or_username():
+    filters = GlancesFilterList()
+    filters.filter = r'cpu_percent:12\.5,username:alice'
+    assert filters.is_filtered({'cpu_percent': 12.5})
+    assert filters.is_filtered({'username': 'alice'})
+    assert not filters.is_filtered({'cpu_percent': 125})
