@@ -47,45 +47,57 @@
 def test_plan_workloads_are_never_capped_on_a_tall_terminal():
     assert _plan(100) == P(4, 30, 46, 10)
 
+
 def test_plan_processes_shrink_first_down_to_three():
     assert _plan(60) == P(4, 30, 6, 10)
     assert _plan(48)["processlist"] == 3
 
+
 def test_plan_resolved_alerts_yield_before_workloads():
     assert _plan(48) == P(4, 30, 3, 1)
+
 
 def test_plan_workloads_are_truncated_once_alerts_are_a_header():
     assert _plan(40) == P(4, 24, 3, 0)
     assert _plan(24) == P(4, 8, 3, 0)
 
+
 def test_plan_workloads_keep_one_row_per_present_block():
-    assert _plan(10) == P(1, 1, 3, 0)          # overflows: accepted, curses clips
+    assert _plan(10) == P(1, 1, 3, 0)  # overflows: accepted, curses clips
+
 
 def test_plan_ongoing_alerts_are_kept_while_workloads_shrink():
     assert _plan(24, n_ongoing=2) == P(4, 5, 3, 2)
 
+
 def test_plan_active_alert_hides_processes_after_workloads_reach_one_row():
     assert _plan(14, n_ongoing=2) == P(1, 1, 0, 2)
+
 
 def test_plan_step_n_hides_workloads_before_active_alerts_yield():
     assert _plan(10, n_ongoing=2) == P(1, 0, 0, 2)
     assert _plan(8, n_ongoing=2) == P(0, 0, 0, 2)
 
+
 def test_plan_step_m_active_alerts_yield_last():
     assert _plan(4, n_ongoing=2)["alert"] == 0
+
 
 def test_plan_never_truncates_amps():
     assert _plan(30, amps_height=9) == P(4, 4, 3, 0)
     assert all("amps" not in _plan(h, amps_height=9) for h in range(1, 121))
 
+
 def test_plan_without_active_alert_never_hides_processes():
     assert all(_plan(h)["processlist"] >= 3 for h in range(1, 121))
+
 
 def test_plan_fits_whenever_the_floors_allow():
     for h in range(14, 121):
         assert _cost(_plan(h)) <= h, h
 
-def test_plan_cascade_is_monotonic():      # rewrite the existing test
+
+def test_plan_cascade_is_monotonic():  # rewrite the existing test
     # `processlist` is deliberately NOT in the list: when the last resolved
     # alert row goes (alert 1 -> 0), the block loses 3 rows at once
     # (title + column header + row -> title), and the refund hands the
@@ -93,6 +105,7 @@ def test_plan_cascade_is_monotonic():      # rewrite the existing test
     for key in ("vms", "containers", "alert"):
         values = [_plan(h)[key] for h in range(1, 121)]
         assert values == sorted(values), key
+
 
 def test_plan_split_is_fair_when_vms_are_few():
     assert _plan(200, n_vms=2) == P(2, 30, 148, 10)

@@ -16,8 +16,8 @@
 import base64
 import errno
 import functools
-import importlib
 import ipaddress
+import json
 import multiprocessing
 import os
 import platform
@@ -38,35 +38,19 @@ from urllib.request import Request, urlopen
 
 import psutil
 
-# Prefer faster libs for JSON (de)serialization
-# Preference Order: orjson > ujson > json (builtin)
-try:
-    import orjson as json
-
-    json.dumps = functools.partial(json.dumps, option=json.OPT_NON_STR_KEYS)
-except ImportError:
-    # Need to log info but importing logger will cause cyclic imports
-    pass
-
-if 'json' not in globals():
-    try:
-        # Note: ujson is not officially supported
-        # Available as a fallback to allow orjson's unsupported platforms to use a faster serialization lib
-        import ujson as json
-    except ImportError:
-        import json
-
-    # To allow ujson & json dumps to serialize datetime
-    def _json_default(v: Any) -> Any:
-        if isinstance(v, datetime):
-            return v.isoformat()
-        return v
-
-    json.dumps = functools.partial(json.dumps, default=_json_default)
-
 ##############
 # GLOBALS VARS
 ##############
+
+
+# To allow ujson & json dumps to serialize datetime
+def _json_default(v: Any) -> Any:
+    if isinstance(v, datetime):
+        return v.isoformat()
+    return v
+
+
+json.dumps = functools.partial(json.dumps, default=_json_default)
 
 # OS constants (some libraries/features are OS-dependent)
 BSD = sys.platform.find('bsd') != -1
