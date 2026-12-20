@@ -578,7 +578,8 @@ class GlancesProcesses:
     def maybe_add_cached_stats(self, is_cached, cached_attrs, proc):
         if is_cached:
             # Grab cached values (in case of a new incoming process)
-            if proc['pid'] not in self.processlist_cache:
+            # cached_attrs can be empty (all disabled): psutil's as_dict(attrs=[]) returns every field
+            if cached_attrs and proc['pid'] not in self.processlist_cache:
                 try:
                     self.processlist_cache[proc['pid']] = psutil.Process(pid=proc['pid']).as_dict(
                         attrs=cached_attrs, ad_value=None
@@ -617,7 +618,8 @@ class GlancesProcesses:
 
         # The following attributes are cached and only retrieve every self.cache_timeout seconds
         # Warning: 'name' can not be cached because it is used for filtering
-        cached_attrs = self.get_cached_attrs()
+        # Attributes disabled by the user must never be grabbed, cached or not (GHSA-hc9m-hfrw-vxm9)
+        cached_attrs = [i for i in self.get_cached_attrs() if i not in self.disable_stats]
 
         is_cached, sorted_attrs = self.maybe_add_cached_attrs(sorted_attrs, cached_attrs)
 

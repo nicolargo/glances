@@ -49,3 +49,61 @@ def test_io_old_stays_bounded_across_cycles_of_short_lived_pids(processes):
         processes.get_io_counters(proc)
         processes.remove_non_running_procs([proc])
     assert set(processes.io_old) == {199}
+
+
+# GHSA-hc9m-hfrw-vxm9: [processlist] disable_stats must also apply to the
+# cached attributes (cmdline, username), on every refresh, not only the first.
+
+
+@pytest.fixture
+def secret_proc():
+    import subprocess
+    import sys
+
+    p = subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(60)', '--password=FAKE_SECRET'])
+    yield p
+    p.kill()
+    p.wait()
+
+
+def _refresh_twice(processes):
+    # First refresh fills the cache, the second one goes through the cached path
+    processes.update()
+    return {p['pid']: p for p in processes.update()}
+
+
+@pytest.mark.parametrize('disabled', [['cmdline'], ['username'], ['cmdline', 'username']])
+def test_disabled_cached_stats_never_collected(processes, secret_proc, disabled):
+    processes.disable_stats = disabled
+    procs = _refresh_twice(processes)
+    assert secret_proc.pid in procs
+    for stat in disabled:
+        assert all(stat not in p for p in procs.values()), stat
+        assert all(stat not in c for c in processes.processlist_cache.values()), stat
+    # psutil's as_dict(attrs=[]) returns every field: environ must never leak
+    assert all('environ' not in p for p in procs.values())
+
+
+def test_enabled_cached_stats_still_collected(processes, secret_proc):
+    procs = _refresh_twice(processes)
+    assert 'FAKE_SECRET' in ' '.join(procs[secret_proc.pid]['cmdline'])
+    assert 'username' in procs[secret_proc.pid]
+
+
+def test_all_cached_stats_disabled_new_process_leaks_nothing(processes):
+    # A process born between two refreshes goes through the cached path with an
+    # empty attrs list: psutil's as_dict(attrs=[]) would return environ, cmdline...
+    import subprocess
+    import sys
+
+    processes.disable_stats = ['cmdline', 'username']
+    processes.update()
+    p = subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(60)', '--password=FAKE_SECRET'])
+    try:
+        procs = {i['pid']: i for i in processes.update()}
+    finally:
+        p.kill()
+        p.wait()
+    assert p.pid in procs
+    for leaked in ('environ', 'cmdline', 'username'):
+        assert leaked not in procs[p.pid]
