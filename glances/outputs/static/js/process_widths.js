@@ -26,6 +26,8 @@ export const PROCESS_COL_WIDTHS = {
 	// test_webui_width_drift.py stays green with no allowlist.
 	"CPU%": 7,
 	"MEM%": 5,
+	"GPU%": 5,
+	"GMEM%": 5,
 	"VIRT": 5,
 	"RES": 5,
 	"PID": 7,
@@ -70,6 +72,8 @@ export const COL_SEPARATOR = 2;
 export const WEBUI_COL_WIDTHS = {
 	"CPU%": 7, // 9999.9%
 	"MEM%": 6, // 100.0% -- one more than `_W_MEM`, for the `%` the TUI omits
+	"GPU%": 6, // as MEM%
+	"GMEM%": 6,
 	"VIRT": 5, // 1023G / 99.9T
 	"RES": 5,
 	"PID": 7, // 4194304, Linux's `pid_max` ceiling of 2**22
@@ -90,6 +94,8 @@ export const WEBUI_COL_WIDTHS = {
 export const FIXED_COL_KEYS = [
 	"CPU%",
 	"MEM%",
+	"GPU%",
+	"GMEM%",
 	"VIRT",
 	"RES",
 	"PID",

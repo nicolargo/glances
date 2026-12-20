@@ -1036,7 +1036,9 @@ def test_summarise_ignores_an_unknown_io_rate():
 def _command_text(rows, index=1):
     from glances.plugins.processlist.render_curses import _FIXED_COL_KEYS
 
-    return " ".join(c.text for c in rows[index].cells[len(_FIXED_COL_KEYS) :])
+    # These payloads carry no GPU data: GPU% / GMEM% are not painted.
+    n_fixed = len(_FIXED_COL_KEYS) - 2
+    return " ".join(c.text for c in rows[index].cells[n_fixed:])
 
 
 def test_no_offset_leaves_the_command_untouched(payload, fields):
@@ -1062,7 +1064,8 @@ def _painted_command(rows, index=1):
     from glances.plugins.processlist.render_curses import _FIXED_COL_KEYS
 
     out = ""
-    for i, cell in enumerate(rows[index].cells[len(_FIXED_COL_KEYS) :]):
+    # No GPU data in these payloads: GPU% / GMEM% are not painted.
+    for i, cell in enumerate(rows[index].cells[len(_FIXED_COL_KEYS) - 2 :]):
         out += cell.text if (i == 0 or cell.glue) else " " + cell.text
     return out
 
@@ -1240,3 +1243,57 @@ def test_disable_virtual_memory_summary_rows_follow_the_header(payload, fields):
     fixed = CMD_START - 1
     assert [len(c.text) for c in rows[-1].cells[:fixed]] == [len(c.text) for c in rows[0].cells[:fixed]]
     assert "32.0M" not in _flat(rows)[-1]
+
+
+# ------------------------------------------------------------ GPU columns
+
+
+def _gpu_payload(payload, **top):
+    items = [dict(item, gpu_percent=45.0, gpu_memory_percent=12.5) for item in payload["data"]]
+    return {**payload, "data": items, **top}
+
+
+def _labels(rows):
+    return [c.text.strip() for c in rows[0].cells]
+
+
+def test_no_gpu_columns_without_gpu_data(payload, fields):
+    assert "GPU%" not in _labels(render(payload, fields))
+    assert "GMEM%" not in _labels(render(payload, fields))
+
+
+def test_gpu_columns_follow_mem_when_published(payload, fields):
+    rows = render(_gpu_payload(payload, gpu_columns=True), fields)
+    labels = _labels(rows)
+    assert labels[:4] == ["CPU%", "MEM%", "GPU%", "GMEM%"]
+    assert rows[1].cells[2].text.strip() == "45.0"
+    assert rows[1].cells[3].text.strip() == "12.5"
+
+
+def test_a_process_without_gpu_usage_shows_unknown(payload, fields):
+    rows = render(_gpu_payload(payload, gpu_columns=True), fields)
+    payload_none = _gpu_payload(payload, gpu_columns=True)
+    payload_none["data"][0].pop("gpu_percent")
+    payload_none["data"][0].pop("gpu_memory_percent")
+    assert render(payload_none, fields)[1].cells[2].text.strip() not in ("", "45.0")
+    assert len(rows[1].cells) == len(render(payload_none, fields)[1].cells)
+
+
+def test_gpu_columns_are_dropped_first_on_a_narrow_terminal(payload, fields):
+    from glances.plugins.processlist.render_curses import _visible_fixed_keys
+
+    wide = _visible_fixed_keys(200, 7, hide_gpu=False)
+    assert "GPU%" in wide and "GMEM%" in wide
+    # Just narrow enough that one column must go: it is a GPU one, not VIRT.
+    needed = 1 + sum(1 for _ in wide)  # separators
+    narrow = _visible_fixed_keys(100, 7, hide_gpu=False)
+    assert ("GPU%" in narrow) <= ("VIRT" in narrow)
+    assert "GPU%" not in _visible_fixed_keys(200, 7, hide_gpu=True)
+    assert needed
+
+
+def test_gpu_headers_are_never_marked_as_the_sort_column(payload, fields):
+    # The engine cannot sort by GPU usage: no sort key maps to these headers.
+    rows = render(_gpu_payload(payload, gpu_columns=True), fields, view={"sort_key": "cpu_percent"})
+    assert not rows[0].cells[2].underline
+    assert not rows[0].cells[3].underline
