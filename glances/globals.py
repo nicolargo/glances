@@ -554,7 +554,7 @@ def folder_size(path, errno=0):
                         visited.add((st.st_dev, st.st_ino))
                         stack.append(f.path)
                 else:
-                    ret_size += f.stat().st_size
+                    ret_size += f.stat(follow_symlinks=False).st_size
             except OSError as e:
                 ret_err = e.errno
     return ret_size, ret_err
