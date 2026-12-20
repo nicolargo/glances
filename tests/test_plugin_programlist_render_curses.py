@@ -240,3 +240,19 @@ def test_disable_virtual_memory_hides_virt_in_programlist(payload, fields):
     assert {len(r.cells) for r in rows} == {len(full[0].cells) - 1}
     # Absent or False: unchanged.
     assert render({**payload, "disable_virtual_memory": False}, fields) == full
+
+
+# ------------------------------------ `[processlist] disable_stats`
+
+
+def test_disable_stats_hides_its_columns_in_programlist(payload, fields):
+    full = [c.text.strip() for c in render(payload, fields)[0].cells]
+    rows = render({**payload, "disable_stats": ["username", "io_counters"]}, fields)
+    assert [c.text.strip() for c in rows[0].cells] == [c for c in full if c not in {"USER", "R/s", "W/s"}]
+    assert {len(r.cells) for r in rows} == {len(full) - 3}
+
+
+def test_disable_stats_cmdline_shows_the_program_name(payload, fields):
+    data = [{k: v for k, v in item.items() if k != "cmdline"} for item in payload["data"]]
+    rows = render({**payload, "data": data, "disable_stats": ["cmdline"]}, fields)
+    assert [(r.cells[-1].text, r.cells[-1].bold) for r in rows[1:]] == [(p["name"], True) for p in data]

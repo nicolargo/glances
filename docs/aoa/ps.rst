@@ -184,6 +184,31 @@ the exports:
     [processlist]
     disable_virtual_memory=True
 
+Other stats can be disabled with the ``disable_stats`` key (comma-separated
+list, empty by default). For example, to hide the command lines, whose arguments
+can hold passwords:
+
+.. code-block:: ini
+
+    [processlist]
+    disable_stats=cmdline
+
+A disabled stat is not collected at all: its columns are hidden in the processes
+and in the programs lists, and it is absent from the API, the MCP server and the
+exports. With ``cmdline``, the ``COMMAND`` column shows the process name.
+
+The available values are ``cpu_percent``, ``memory_info`` (``VIRT`` and
+``RES``), ``memory_percent``, ``username``, ``cpu_times`` (``TIME+``),
+``num_threads``, ``nice``, ``status``, ``io_counters`` (``R/s`` and ``W/s``),
+``cmdline`` and ``cpu_num``. The process ID and the name can not be disabled.
+Any other value is ignored, with a warning in the log.
+
+.. note::
+
+    Glances can not use a stat it does not collect. Without ``cmdline``, the
+    process filters, the ``export`` and ``focus`` options and the AMPs only match
+    the process name.
+
 Process filtering
 -----------------
 

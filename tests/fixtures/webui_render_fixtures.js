@@ -1606,6 +1606,19 @@ ALL_FIXTURES["processlist-sorted-live"] = {
 };
 ALL_FIXTURES["processlist-cap"] = { processlist: PROCESSLIST_ORDER_FIXTURE };
 ALL_FIXTURES["processlist-narrow"] = { processlist: PROCESSLIST_FIXTURE };
+// `[processlist] disable_stats=cmdline`: the model names the stat and drops it
+// from every process (list_base.py `_grab_stats`).
+ALL_FIXTURES["processlist-disable-cmdline"] = {
+	processlist: {
+		...PROCESSLIST_FIXTURE,
+		disable_stats: ["cmdline"],
+		data: PROCESSLIST_FIXTURE.data.map((item) => {
+			const copy = { ...item };
+			delete copy.cmdline;
+			return copy;
+		}),
+	},
+};
 
 // Task 8: `PROCESSLIST_FIXTURE`'s own usernames ("alice", null) are both
 // <= 10 characters formatted, so neither exercises `formatUsername`'s crop --

@@ -13,7 +13,8 @@ loses first; js/processlist_columns.js keeps a copy, because the browser
 cannot import Python. A silent divergence there means the WebUI hides a
 DIFFERENT column than the terminal, so this test makes drift a failure --
 as tests/test_webui_containers_drop_order_drift.py does for the
-container block.
+container block. The columns `[processlist] disable_stats` hides
+(`_STAT_COLUMNS`) are a second copy in the same file, compared here too.
 """
 
 from __future__ import annotations
@@ -25,7 +26,7 @@ from pathlib import Path
 
 import pytest
 
-from glances.plugins.processlist.render_curses import _DROP_ORDER, _FIXED_COL_KEYS
+from glances.plugins.processlist.render_curses import _DROP_ORDER, _FIXED_COL_KEYS, _STAT_COLUMNS
 
 _DROP_ORDER_JS = (
     Path(__file__).resolve().parent.parent / "glances" / "outputs" / "static" / "js" / "processlist_columns.js"
@@ -34,11 +35,10 @@ _DROP_ORDER_JS = (
 pytestmark = pytest.mark.skipif(shutil.which("node") is None, reason="node not available")
 
 
-def _js_order() -> list[str]:
-    """Import processlist_columns.js under node and return its array as data."""
+def _js_export(name: str):
+    """Import processlist_columns.js under node and return one export as data."""
     script = (
-        f"import({json.dumps(_DROP_ORDER_JS.as_uri())})"
-        ".then((m) => process.stdout.write(JSON.stringify(m.PROCESSLIST_DROP_ORDER)))"
+        f"import({json.dumps(_DROP_ORDER_JS.as_uri())}).then((m) => process.stdout.write(JSON.stringify(m.{name})))"
     )
     result = subprocess.run(
         ["node", "--no-warnings", "--input-type=module", "-e", script],
@@ -49,6 +49,10 @@ def _js_order() -> list[str]:
     )
     assert result.returncode == 0, result.stdout + result.stderr
     return json.loads(result.stdout)
+
+
+def _js_order() -> list[str]:
+    return _js_export("PROCESSLIST_DROP_ORDER")
 
 
 def test_the_js_copy_is_the_tui_order():
@@ -81,3 +85,11 @@ def test_order_and_membership_match_exactly():
     """A same-membership, different-order drift (e.g. the maintainer
     reordering one side only) would slip past a set comparison alone."""
     assert _js_order() == list(_DROP_ORDER), "order AND membership must match, not just membership"
+
+
+def test_the_js_copy_of_the_disable_stats_columns_is_the_tui_map():
+    assert _js_export("STAT_COLUMNS") == _STAT_COLUMNS
+
+
+def test_disable_stats_hides_only_known_columns():
+    assert {c for columns in _STAT_COLUMNS.values() for c in columns} <= set(_FIXED_COL_KEYS)

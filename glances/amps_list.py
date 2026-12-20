@@ -229,7 +229,12 @@ class AmpsList:
         """
         try:
             return [
-                {"pid": p["pid"], "cpu_percent": p["cpu_percent"], "memory_percent": p["memory_percent"]}
+                # 0.0: the stat is not collected (`[processlist] disable_stats`)
+                {
+                    "pid": p["pid"],
+                    "cpu_percent": p.get("cpu_percent", 0.0),
+                    "memory_percent": p.get("memory_percent", 0.0),
+                }
                 for p in processlist
                 if pattern.search(p["name"]) or ((cmdline := p.get("cmdline")) and pattern.search(" ".join(cmdline)))
             ]

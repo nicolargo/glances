@@ -342,6 +342,36 @@ def test_top_process_leaves_out_this_process_and_kernel_threads(gl):
     assert cpu == sorted(cpu, reverse=True)
 
 
+def test_top_process_leaves_out_a_process_whose_command_line_was_not_read(gl, monkeypatch):
+    # A process can end before its command line is read: without the option, left out as before.
+    entry = {"pid": 1, "name": "gone", "cpu_percent": 99.0, "memory_percent": 1.0}
+    monkeypatch.setattr(gl._plugins["processlist"], "get_api_payload", lambda: {"data": [entry]})
+    assert gl.top_process() == []
+
+
+def test_top_process_follows_its_own_disable_stats(conf, monkeypatch):
+    # The engine is shared by every GlancesAPI of a process: the last one built sets it.
+    from glances.processes import glances_processes
+
+    monkeypatch.setattr(glances_processes, "_disable_stats", [])
+    with api.GlancesAPI(config_path=conf("[processlist]\ndisable_stats=cmdline\n"), plugins=["processlist"]) as hidden:
+        with api.GlancesAPI(plugins=["processlist"]):
+            assert hidden.top_process()
+
+
+def test_top_process_works_without_the_command_lines(tmp_path, monkeypatch):
+    """`[processlist] disable_stats=cmdline`: not collected is not "no command line"."""
+    from glances.processes import glances_processes
+
+    monkeypatch.setattr(glances_processes, "_disable_stats", [])
+    conf = tmp_path / "glances.conf"
+    conf.write_text("[processlist]\ndisable_stats=cmdline\n")
+    with api.GlancesAPI(config_path=str(conf), plugins=["processlist"]) as gl:
+        top = gl.top_process(limit=1000)
+    assert top
+    assert all("cmdline" not in p for p in top)
+
+
 # ------------------------------------------------------------- §5.7 docs
 
 

@@ -58,3 +58,20 @@ test("the config's VIRT and the cascade's flags are unioned", () => {
 	// A column the config hid cannot come back through a cascade flag set.
 	assert.ok(hiddenColumns({ drop_VIRT: false }, true).has("VIRT"));
 });
+
+test("disable_stats hides every column of a stat", () => {
+	assert.deepEqual(hiddenColumns({}, false, ["username"]), new Set(["USER"]));
+	assert.deepEqual(hiddenColumns({}, false, ["memory_info", "io_counters"]), new Set(["VIRT", "RES", "R/s", "W/s"]));
+});
+
+test("disable_stats never hides Command, which then shows the process name", () => {
+	assert.deepEqual(hiddenColumns({}, false, ["cmdline"]), new Set());
+});
+
+test("disable_stats ignores a name it does not know", () => {
+	assert.deepEqual(hiddenColumns({}, false, ["nope", "nice"]), new Set(["NI"]));
+});
+
+test("disable_stats is unioned with disable_virtual_memory and the cascade", () => {
+	assert.deepEqual(hiddenColumns({ "drop_TIME+": true }, true, ["nice"]), new Set(["VIRT", "TIME+", "NI"]));
+});

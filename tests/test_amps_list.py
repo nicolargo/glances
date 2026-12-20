@@ -301,6 +301,16 @@ async def test_count_reflects_the_matching_processes(cfg, procs):
     assert amps._amps["python"].count() == 1
 
 
+@pytest.mark.parametrize("disabled", ["cpu_percent", "memory_percent", "cmdline"])
+async def test_a_stat_left_out_by_disable_stats_does_not_hide_the_process(cfg, procs, disabled):
+    """An AMP must not report a running service as missing because a stat is not collected."""
+    procs([{k: v for k, v in _PROC_PYTHON.items() if k != disabled}])
+    amps = AmpsList(cfg("[amp_python]\nenable=true\nregex=.*python.*\nrefresh=3\n"))
+    await amps.update()
+    await _settle(amps)
+    assert amps._amps["python"].count() == 1
+
+
 async def test_cmdline_is_searched_too(cfg, procs):
     procs(
         [{"pid": 1, "name": "sh", "cmdline": ["/usr/bin/foo", "--daemon"], "cpu_percent": 0.0, "memory_percent": 0.0}]
@@ -458,7 +468,7 @@ async def test_a_malformed_process_entry_yields_no_match(cfg, procs):
     """v4's _build_amps_list assigns `ret` inside a try that catches
     KeyError, then returns it — turning a caught KeyError into an
     UnboundLocalError (glances/amps_list.py:123-140)."""
-    procs([{"pid": 1, "name": "python3"}])  # no cpu_percent / memory_percent
+    procs([{"name": "python3", "cpu_percent": 0.0, "memory_percent": 0.0}])  # no pid
     amps = AmpsList(cfg("[amp_python]\nenable=true\nregex=.*python.*\nrefresh=3\n"))
     await amps.update()  # must not raise
     await _settle(amps)

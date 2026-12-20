@@ -1,6 +1,8 @@
 """Tests for the GlancesProcesses internal cache eviction."""
 
 import os
+import subprocess  # nosec B404 - the tests start a child Python process
+import sys
 import time
 import warnings
 from types import SimpleNamespace
@@ -303,3 +305,75 @@ def test_build_process_list_calls_is_running_once_for_a_process_that_raises(proc
 
     assert [proc['pid'] for proc in processes.build_process_list(attrs)] == [1, 2, 3, 4, 5]
     assert [p.calls for p in procs] == [1, 1, 1, 1, 1]
+
+
+# ------------------------------------------------ `[processlist] disable_stats`
+
+
+@pytest.fixture
+def start_child():
+    """Start processes with a recognisable argument, killed at the end of the test."""
+    children = []
+
+    def start():
+        child = subprocess.Popen(  # nosec B603 - fixed command, no outside input
+            [sys.executable, '-c', 'import time; time.sleep(60)', '--password=FAKE_SECRET']
+        )
+        children.append(child)
+        return child.pid
+
+    yield start
+    for child in children:
+        child.kill()
+        child.wait()
+
+
+@pytest.fixture(params=['running_at_first_refresh', 'started_between_refreshes'])
+def refresh_twice(request, processes, start_child):
+    """Refresh twice, the second time from the cache; return every process and the child's pid."""
+    # A process running at the first refresh and one started after it reach the cache by different paths.
+
+    def run(disable_stats):
+        processes.disable_stats = disable_stats
+        if request.param == 'running_at_first_refresh':
+            pid = start_child()
+            processes.update()
+        else:
+            processes.update()
+            pid = start_child()
+        return {p['pid']: p for p in processes.update()}, pid
+
+    return run
+
+
+@pytest.mark.parametrize('disabled', [['cmdline'], ['username'], ['cmdline', 'username']])
+def test_a_disabled_cached_stat_is_never_collected(processes, refresh_twice, disabled):
+    procs, pid = refresh_twice(disabled)
+    assert pid in procs
+    for stat in disabled:
+        assert all(stat not in p for p in procs.values()), stat
+        assert all(stat not in c for c in processes.processlist_cache.values()), stat
+    # Nothing left to cache must fetch nothing: psutil's as_dict(attrs=[]) returns every field.
+    assert all('environ' not in p for p in procs.values())
+
+
+def test_the_other_cached_stat_is_still_collected(refresh_twice):
+    procs, pid = refresh_twice(['cmdline'])
+    assert procs[pid]['username'] == psutil.Process(pid).username()
+
+
+def test_cached_stats_are_collected_by_default(refresh_twice):
+    procs, pid = refresh_twice([])
+    assert '--password=FAKE_SECRET' in procs[pid]['cmdline']
+    assert procs[pid]['username'] == psutil.Process(pid).username()
+
+
+def test_disabling_a_stat_forgets_the_values_already_cached(processes, start_child):
+    # The engine is shared by every GlancesAPI object of a Python process: a first one, without the
+    # option, may have filled the cache.
+    pid = start_child()
+    processes.update()
+    processes.disable_stats = ['cmdline']
+    procs = {p['pid']: p for p in processes.update()}
+    assert 'cmdline' not in procs[pid]
+    assert 'username' in procs[pid]

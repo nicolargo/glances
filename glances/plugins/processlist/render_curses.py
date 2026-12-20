@@ -115,6 +115,23 @@ _HEADER_SORT_KEY: dict[str, str] = {
     "Command": "name",
 }
 
+# ``[processlist] disable_stats`` entry → the columns it hides, in both process
+# views. No ``cmdline``: ``Command`` stays and shows the process name. Copied by
+# the WebUI (``STAT_COLUMNS``, processlist_columns.js), compared by
+# tests/test_webui_processlist_drop_order_drift.py.
+_STAT_COLUMNS: dict[str, list[str]] = {
+    "cpu_percent": ["CPU%"],
+    "memory_percent": ["MEM%"],
+    "memory_info": ["VIRT", "RES"],
+    "username": ["USER"],
+    "num_threads": ["THR"],
+    "nice": ["NI"],
+    "status": ["S"],
+    "cpu_times": ["TIME+"],
+    "io_counters": ["R/s", "W/s"],
+    "cpu_num": ["CPU"],
+}
+
 
 # ----------------------------------------------------------- value formatting
 
@@ -347,7 +364,9 @@ def _io_cell(value: Any, is_unknown: bool, width: int) -> Cell:
     return Cell(text=_format_bytes(value, width))
 
 
-def _command_cells(item: dict[str, Any], short_name: bool = True, offset: int = 0) -> list[Cell]:
+def _command_cells(
+    item: dict[str, Any], short_name: bool = True, offset: int = 0, name_only: bool = False
+) -> list[Cell]:
     """Render the command as bold cmd + plain args.
 
     - ``short_name=True`` (default, v4 short view): the ``/path/to/``
@@ -366,8 +385,11 @@ def _command_cells(item: dict[str, Any], short_name: bool = True, offset: int = 
     (``processlist/__init__.py:566-567``).
 
     Empty / missing cmdline falls back to the kernel-thread convention
-    ``[name]`` (no bold) — kthreads have no cmdline in ``/proc``.
+    ``[name]`` (no bold) — kthreads have no cmdline in ``/proc``. ``name_only``
+    (``cmdline_not_collected``): the bold name, whatever the process.
     """
+    if name_only:
+        return [Cell(text=str(item.get("name") or ""), bold=True)]
     cmdline = item.get("cmdline")
     if not isinstance(cmdline, list) or not cmdline:
         name = str(item.get("name") or "")
@@ -663,7 +685,22 @@ def _pid_width(items: list[dict[str, Any]]) -> int:
     return max(width, 4)
 
 
-def _visible_fixed_keys(available_width: int, pid_width: int, hide_virt: bool = False) -> list[str]:
+def config_hidden_columns(payload: Any) -> set[str]:
+    """The columns the ``[processlist]`` options hide, in both process views."""
+    if not isinstance(payload, dict):
+        return set()
+    hidden = {column for stat in payload.get("disable_stats") or [] for column in _STAT_COLUMNS.get(stat, [])}
+    if payload.get("disable_virtual_memory"):
+        hidden.add("VIRT")
+    return hidden
+
+
+def cmdline_not_collected(payload: Any) -> bool:
+    """``[processlist] disable_stats=cmdline``: ``Command`` shows the process name."""
+    return isinstance(payload, dict) and "cmdline" in (payload.get("disable_stats") or [])
+
+
+def _visible_fixed_keys(available_width: int, pid_width: int, hidden: set[str]) -> list[str]:
     """Return the fixed-column keys that fit at ``available_width``.
 
     Drops columns in ``_DROP_ORDER`` (a→h) until the flexible ``Command``
@@ -671,8 +708,8 @@ def _visible_fixed_keys(available_width: int, pid_width: int, hide_virt: bool = 
     columns are gone). ``available_width`` is the painted processlist width
     (``view["right_width"]``); ``pid_width`` is the dynamic PID column
     width. ``CPU%``/``MEM%``/``R/s``/``W/s`` are never dropped.
-    ``hide_virt`` (``[processlist] disable_virtual_memory``) removes ``VIRT``
-    BEFORE the cascade, so the width it frees goes to ``Command``.
+    ``hidden`` (``config_hidden_columns``) is removed BEFORE the cascade, so
+    the width it frees goes to ``Command``.
     """
     widths = {
         "CPU%": _W_CPU,
@@ -689,7 +726,7 @@ def _visible_fixed_keys(available_width: int, pid_width: int, hide_virt: bool = 
         "W/s": _W_IO,
         "CPU": _W_CPU_NUM,
     }
-    active = [k for k in _FIXED_COL_KEYS if not (hide_virt and k == "VIRT")]
+    active = [k for k in _FIXED_COL_KEYS if k not in hidden]
 
     def command_space() -> int:
         used = sum(widths[k] for k in active)
@@ -767,15 +804,16 @@ def render(
     raw_levels = payload.get("_levels") if isinstance(payload, dict) else None
     levels_index = raw_levels if isinstance(raw_levels, dict) else {}
 
-    # Responsive columns: which of the 13 fixed columns are visible (minus VIRT
-    # when `disable_virtual_memory` is set). Absent
+    # Responsive columns: which of the 13 fixed columns are visible (minus the
+    # ones the config hides). Absent
     # ``right_width`` (export / tests / non-int) → keep all 13 (byte-identical
     # to the historical output, locked by ``test_no_width_keeps_all_columns``).
-    hide_virt = bool(payload.get("disable_virtual_memory")) if isinstance(payload, dict) else False
+    hidden = config_hidden_columns(payload)
+    name_only = cmdline_not_collected(payload)
     if isinstance(available, int):
-        active = _visible_fixed_keys(available, pid_width, hide_virt)
+        active = _visible_fixed_keys(available, pid_width, hidden)
     else:
-        active = [k for k in _FIXED_COL_KEYS if not (hide_virt and k == "VIRT")]
+        active = [k for k in _FIXED_COL_KEYS if k not in hidden]
     active_set = set(active)
 
     def _filter_fixed(cells: list[Cell]) -> list[Cell]:
@@ -834,7 +872,7 @@ def render(
             _io_cell(w_rate, w_unknown, _W_IO),
             Cell(text=_format_cpu_num(item.get("cpu_num"))),
         ]
-        command_cells = _command_cells(item, short_name, command_offset)
+        command_cells = _command_cells(item, short_name, command_offset, name_only)
         if cursor == position:
             command_cells = _select(command_cells)
         rows.append(Row(cells=_filter_fixed(fixed_cells) + command_cells))

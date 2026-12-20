@@ -1240,3 +1240,63 @@ def test_disable_virtual_memory_summary_rows_follow_the_header(payload, fields):
     fixed = CMD_START - 1
     assert [len(c.text) for c in rows[-1].cells[:fixed]] == [len(c.text) for c in rows[0].cells[:fixed]]
     assert "32.0M" not in _flat(rows)[-1]
+
+
+# ------------------------------------ `[processlist] disable_stats`
+
+
+def _without(payload, *stats):
+    """What the model publishes: the disabled stats are named, and absent from the data."""
+    data = [{k: v for k, v in item.items() if k not in stats} for item in payload["data"]]
+    return {**payload, "data": data, "disable_stats": list(stats)}
+
+
+def test_disable_stats_empty_is_byte_identical(payload, fields):
+    assert render({**payload, "disable_stats": []}, fields) == render(payload, fields)
+
+
+@pytest.mark.parametrize(
+    ("stat", "columns"),
+    [
+        ("cpu_percent", {"CPU%"}),
+        ("memory_percent", {"MEM%"}),
+        ("memory_info", {"VIRT", "RES"}),
+        ("username", {"USER"}),
+        ("num_threads", {"THR"}),
+        ("nice", {"NI"}),
+        ("status", {"S"}),
+        ("cpu_times", {"TIME+"}),
+        ("io_counters", {"R/s", "W/s"}),
+        ("cpu_num", {"CPU"}),
+    ],
+)
+@pytest.mark.parametrize("view", [None, {"right_width": 400}])
+def test_disable_stats_hides_the_columns_of_the_stat(payload, fields, stat, columns, view):
+    full = [c.text.strip() for c in render(payload, fields, view=view)[0].cells]
+    rows = render(_without(payload, stat), fields, view=view)
+    assert [c.text.strip() for c in rows[0].cells] == [label for label in full if label not in columns]
+    # The header and the data rows paint the same fixed columns, same widths.
+    fixed = CMD_START - len(columns)
+    assert {tuple(len(c.text) for c in r.cells[:fixed]) for r in rows[1:]} == {
+        tuple(len(c.text) for c in rows[0].cells[:fixed])
+    }
+
+
+def test_disable_stats_cmdline_shows_the_process_name(payload, fields):
+    rows = render(_without(payload, "cmdline"), fields)
+    assert _has_col(rows, "Command")
+    # The plain name: `[name]` is the kernel-thread convention.
+    assert [[c.text for c in r.cells[CMD_START:]] for r in rows[1:]] == [["hot"], ["med"], ["sshd"]]
+    assert all(r.cells[CMD_START].bold for r in rows[1:])
+
+
+def test_a_missing_cmdline_without_disable_stats_keeps_the_kernel_thread_form(payload, fields):
+    # A process can end before its command line is read: only the option shows the plain name.
+    rows = render({**_without(payload, "cmdline"), "disable_stats": []}, fields)
+    assert [[c.text for c in r.cells[CMD_START:]] for r in rows[1:]] == [["[hot]"], ["[med]"], ["[sshd]"]]
+
+
+def test_disable_stats_adds_to_disable_virtual_memory(payload, fields):
+    rows = render(_no_virt(_without(payload, "nice")), fields)
+    assert not _has_col(rows, "VIRT") and not _has_col(rows, "NI")
+    assert _has_col(rows, "RES")

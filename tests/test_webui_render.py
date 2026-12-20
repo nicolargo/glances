@@ -3570,6 +3570,14 @@ def test_processlist_shows_the_placeholder_for_every_missing_value_and_the_kerne
 
 
 @pytest.mark.skipif(shutil.which("node") is None, reason="node not available")
+def test_processlist_disable_stats_cmdline_shows_the_process_names():
+    """`[processlist] disable_stats=cmdline` reaches the browser as payload
+    metadata: Command shows each name, not the kernel-thread `[name]` form."""
+    payload = _run_render_probe("processlist-disable-cmdline")
+    assert [row[13] for row in _table_rows(payload, "processlist", 14)] == ["python3", "kthread0"]
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="node not available")
 def test_processlist_colours_cpu_and_mem_from_levels():
     """`_levels` is keyed by `pid` (processlist/render_curses.py
     `levels_index.get(pid)`); row 0's pid (12345) carries a warning CPU%

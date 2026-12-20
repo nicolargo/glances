@@ -326,8 +326,12 @@ class GlancesAPI:
         process itself, which is the one reading its own load. v4 matched
         "glances" as a whole argument instead, which missed `/usr/bin/glances`.
         """
+        view = self.processlist
         own = os.getpid()
-        processes = [p for p in self.processlist.raw if p.get("cmdline") and p.get("pid") != own]
+        # Not collected (`[processlist] disable_stats=cmdline`) is not a kernel thread. This
+        # object's own setting: the engine is shared by every GlancesAPI of a process.
+        not_collected = "cmdline" in view._plugin._disable_stats
+        processes = [p for p in view.raw if (not_collected or p.get("cmdline")) and p.get("pid") != own]
         return sort_stats(processes, sorted_by=sorted_by, sorted_by_secondary=sorted_by_secondary)[:limit]
 
     # ------------------------------------------------------------ lifecycle

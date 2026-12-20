@@ -79,7 +79,10 @@ export function splitCmdline(item) {
 // `cmdline[0]` carried one. The two disagree only for a `cmdline[0]` that
 // looks like a path but is not one -- `./foo/bar` from a deleted tree, say --
 // where the browser prints the prefix and the terminal does not.
-export function commandText(item, shortName = true) {
+//
+// `nameOnly` (`cmdlineNotCollected`): the process name, whatever the process.
+export function commandText(item, shortName = true, nameOnly = false) {
+	if (nameOnly) return String((item && item.name) || "");
 	const cmdline = item && item.cmdline;
 	if (!Array.isArray(cmdline) || cmdline.length === 0) {
 		// Kernel threads have no cmdline in /proc: the `[name]` convention.
@@ -90,4 +93,10 @@ export function commandText(item, shortName = true) {
 	// No space between the path and the exe name -- "/usr/bin/python3".
 	const command = !shortName && path ? `${path}/${cmd}` : cmd;
 	return args ? `${command} ${args}` : command;
+}
+
+// `[processlist] disable_stats=cmdline`: Command shows the process name
+// (render_curses.py `cmdline_not_collected`).
+export function cmdlineNotCollected(payload) {
+	return Array.isArray(payload?.disable_stats) && payload.disable_stats.includes("cmdline");
 }
