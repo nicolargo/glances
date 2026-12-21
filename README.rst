@@ -684,6 +684,12 @@ There is also a chat dedicated to the Glances developers:
 .. image:: https://badges.gitter.im/Join%20Chat.svg
         :target: https://gitter.im/nicolargo/glances?utm_source=badge&utm_medium=badge&utm_campaign=pr-badge&utm_content=badge
 
+Code quality 🤝
+===============
+
+Glances uses `Codacy`_ to analyse every pull request for code quality and security issues. The current grade is shown by the badge
+at the top of this page.
+
 Project sponsorship 🙌
 ======================
 
@@ -741,3 +747,4 @@ Glances is distributed under the LGPL version 3 license. See ``COPYING`` for mor
 .. _contributors: https://github.com/nicolargo/glances/graphs/contributors
 .. _launcher: https://github.com/yottajunaid/glances-launcher
 .. _opencode: https://opencode.ai
+.. _Codacy: https://www.codacy.com/
