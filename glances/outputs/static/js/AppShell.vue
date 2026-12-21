@@ -531,6 +531,11 @@ export default {
 			return this.refresh !== null && this.refresh < REFRESH_STEPS[REFRESH_STEPS.length - 1];
 		},
 	},
+	watch: {
+		"results.system.hostname"(hostname) {
+			document.title = hostname ? hostname + " - Glances" : "Glances";
+		},
+	},
 	async mounted() {
 		// The theme is applied in parallel with the config: no extra round-trip.
 		const configPromise = resolveConfig();
