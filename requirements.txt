@@ -146,9 +146,9 @@ charset-normalizer==3.5.3 \
     --hash=sha256:fcb17f1d40c38912a2cdb56ea47aadac3527cd0b06fe24f3a0c4896febbea063 \
     --hash=sha256:fd0341b9dea133d187d7c5a2cd7e21ae6449a7b68ea8c2454f9cf77def11ec1b
     # via requests
-idna==3.21 \
-    --hash=sha256:13c8b14853c5c336eaab526f3390817e9c8fcd8fa175abdd1a7480a5c94f99cb \
-    --hash=sha256:387ab0bbea1ee7a196ea5b24eb007bad0242cc3127fe96713939942bc9e720d7
+idna==3.22 \
+    --hash=sha256:136575f565152762663bf6bd8c7f11b78fc2e31c9b7bc2305c5a7bc61b7788ed \
+    --hash=sha256:31a31af1332d71003834bba75d6ace36b5c68932a27e803d745d3fb0e78988e4
     # via requests
 jinja2==3.1.6 \
     --hash=sha256:0137fb05990d35f1275a587e9aee6d56da821fc83491a0fb838183be43f66d6d \
@@ -304,13 +304,13 @@ requests==2.34.2 \
     --hash=sha256:2a0d60c172f83ac6ab31e4554906c0f3b3588d37b5cb939b1c061f4907e278e0 \
     --hash=sha256:f288924cae4e29463698d6d60bc6a4da69c89185ad1e0bcc4104f584e960b9ed
     # via glances
-shtab==1.14.1 ; sys_platform != 'win32' \
-    --hash=sha256:5cf3e392728bce92f09ff508ca37d7ef3d0e22dc91301bb5c1bf72339acd4177 \
-    --hash=sha256:b05d36b83f4ac8887efae49c722f4feaa5b5529c700c365646ed78975cedd17b
+shtab==1.14.2 ; sys_platform != 'win32' \
+    --hash=sha256:05459b3dcfbae82b2d0ea18bf557e7547a3ac2f42e69d4ca6575ea2ae7383d6d \
+    --hash=sha256:6e08308e8506a01c94aae409315c3267db9a070c479c911f0f8b3c4eb4ffaa4d
     # via glances
-urllib3==2.8.0 \
-    --hash=sha256:0cf3cae568d36aa9576b28dfb35f11328f1cb974ca7647d9475ebb86c75ac6e3 \
-    --hash=sha256:63bf2ead4c879426ebf22ef2a781eeb4aa3b4ae798a0435506f8687fd5bb9b63
+urllib3==2.8.1 \
+    --hash=sha256:12e17a1ecf5a4b92c85b50e43c624b039033bf0ffadb98f77cd8e53fa57b0435 \
+    --hash=sha256:e7d3300530d62cdca7358781619e2d9ec169098e948ec0a2c5bef45b652f6b95
     # via requests
 windows-curses==2.4.2 ; sys_platform == 'win32' \
     --hash=sha256:03c4ef0095ab8212ed964236d51b4d8c815f302c5a7de94831dae468f05ce333 \

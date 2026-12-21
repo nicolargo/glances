@@ -83,6 +83,8 @@ def format_seconds(value: Any) -> str:
 def format_number(value: Any) -> str:
     if value is None:
         return ""
+    if isinstance(value, int):
+        return str(int(value))
     try:
         f = float(value)
     except (TypeError, ValueError):

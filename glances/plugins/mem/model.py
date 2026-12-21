@@ -19,7 +19,7 @@ from typing import Any, ClassVar
 
 import psutil
 
-from glances.plugins.fs.zfs import zfs_enable, zfs_stats
+from glances.plugins.fs.zfs import reclaimable_arc, zfs_enable, zfs_stats
 from glances.plugins.plugin.base import GlancesPluginBase
 
 
@@ -125,9 +125,8 @@ class PluginModel(GlancesPluginBase[dict]):
         if self.zfs_enabled:
             arc = await asyncio.to_thread(zfs_stats)
             zfs_size = arc.get("arcstats.size", 0)
-            zfs_shrink = max(0, zfs_size - arc.get("arcstats.c_min", 0)) if "arcstats.size" in arc else 0
             stats["cached"] = stats.get("cached", 0) + zfs_size
-            stats["available"] += zfs_shrink
+            stats["available"] += reclaimable_arc(arc)
             stats["percent"] = round((stats["total"] - stats["available"]) / stats["total"] * 100, 1)
 
         # In LXC/cgroup-v2 containers the kernel may report `available` >

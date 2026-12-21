@@ -134,22 +134,28 @@ class CsvRenderer:
 
     def __init__(self, selection: list[tuple[str, str | None]]) -> None:
         self.selection = selection
-        self._header_done = False
+        self._layout: list[tuple[str, str | None, int]] | None = None
         self._keys: dict[str, list[str]] = {}
         self._fields: dict[str, dict[str, list[str]]] = {}
         self._dict_keys: dict[str, list[str]] = {}
 
     def render(self, exports: dict[str, Any], primary_keys: dict[str, str | None]) -> str:
         cells: list[str] = []
-        for plugin, attribute in self.selection:
-            if plugin not in exports:
-                continue
-            stat = exports[plugin]
-            if self._header_done:
-                cells.extend(self._data(plugin, attribute, stat, primary_keys.get(plugin)))
-            else:
-                cells.extend(self._header(plugin, attribute, stat, primary_keys.get(plugin)))
-        self._header_done = True
+        if self._layout is None:
+            self._layout = []
+            for plugin, attribute in self.selection:
+                if plugin not in exports:
+                    continue
+                header = self._header(plugin, attribute, exports[plugin], primary_keys.get(plugin))
+                self._layout.append((plugin, attribute, len(header)))
+                cells.extend(header)
+        else:
+            for plugin, attribute, width in self._layout:
+                if plugin in exports:
+                    cells.extend(self._data(plugin, attribute, exports[plugin], primary_keys.get(plugin)))
+                else:
+                    # A failed export must not shift later values into this plugin's columns.
+                    cells.extend([_NA] * width)
         return _csv_line(cells)
 
     def _header(self, plugin: str, attribute: str | None, stat: Any, pk: str | None) -> list[str]:

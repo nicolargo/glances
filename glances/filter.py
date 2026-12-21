@@ -181,6 +181,8 @@ class GlancesFilter:
                 value = process[key][0]
             elif isinstance(process[key], list):
                 value = ' '.join(process[key])
+            elif isinstance(process[key], (int, float)):
+                value = str(process[key])
             else:
                 value = process[key]
         except KeyError:

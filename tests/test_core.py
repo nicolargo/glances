@@ -146,6 +146,7 @@ class TestGlances(unittest.TestCase):
         self.assertEqual(split_esc(r'abcd efg'), [r'abcd', r'efg'])
         self.assertEqual(split_esc('abcd      \n\t\f efg'), [r'abcd', r'efg'])
         self.assertEqual(split_esc(r'abcd\ efg'), [r'abcd efg'])
+        self.assertEqual(split_esc('  abcd efg', maxsplit=1), [r'abcd', r'efg'])
         self.assertEqual(split_esc(r'', ':'), [''])
         self.assertEqual(split_esc(r'abcd', ':'), [r'abcd'])
         self.assertEqual(split_esc(r'abcd:efg', ':'), [r'abcd', r'efg'])
