@@ -92,8 +92,12 @@ class ArmGPU:
             self.device_folders = get_device_list(drm_root_folder)
         # State for delta-based proc% computation
         self._last_sample: dict[str, tuple[int, int]] = {}
-        # Denominator for GPU mem% -- static system property, read once. See #3611.
-        self._mem_capacity_bytes = get_mem_capacity_bytes(os.path.join(proc_root_folder, 'meminfo'))
+        # Denominator for GPU mem% -- static system property, read once per driver. See #3611/#3943.
+        meminfo_path = os.path.join(proc_root_folder, 'meminfo')
+        drivers = {driver for _device, driver, _pdev in self.device_folders}
+        self._mem_capacity_bytes_by_driver = {
+            driver: get_mem_capacity_bytes(meminfo_path, driver) for driver in drivers
+        }
 
     def exit(self):
         """Close ARM GPU class."""
@@ -112,7 +116,7 @@ class ArmGPU:
                 'key': 'gpu_id',
                 'gpu_id': f'arm{index}',
                 'name': get_device_name(driver),
-                'mem': compute_mem_percent(snapshot, self._mem_capacity_bytes),
+                'mem': compute_mem_percent(snapshot, self._mem_capacity_bytes_by_driver.get(driver)),
                 'proc': self._compute_proc_percent(device, snapshot),
                 'temperature': get_temperature(device, self.thermal_root_folder),
                 'fan_speed': None,
@@ -410,18 +414,20 @@ def _parse_meminfo(text: str) -> dict[str, int]:
     return fields
 
 
-def get_mem_capacity_bytes(meminfo_path: str = '/proc/meminfo') -> int | None:
+def get_mem_capacity_bytes(meminfo_path: str = '/proc/meminfo', driver: str | None = None) -> int | None:
     """Denominator for ARM/v3d GPU memory %, or None to keep legacy behaviour.
 
     WHY NOT drm-total-memory: on Raspberry Pi 5 (BCM2712, DRM/V3D), the fdinfo
     field ``drm-total-memory`` reports the firmware CMA reservation (``gpu_mem``
     in config.txt, often 4 MiB headless) -- NOT a GPU capacity. The Pi 5 uses
-    unified memory: v3d buffers are allocated on demand from system RAM through
-    DRM/CMA, so used/drm-total pins near 93% while idle. Do NOT revert the
-    denominator to drm-total-memory. See issue #3611.
+    unified memory: v3d buffers are allocated on demand from system RAM, so
+    used/drm-total pins near 93% while idle. Do NOT revert the denominator to
+    drm-total-memory. See issue #3611.
 
     Cascade:
-      1. CmaTotal (the pool the DRM/CMA allocator draws from), if present and > 0
+      1. CmaTotal (the pool the DRM/CMA allocator draws from), if present and > 0,
+         except for v3d: its GEM buffers are drm_gem_shmem system-RAM allocations,
+         not CMA allocations (#3943)
       2. MemTotal (kernel without CMA / GPU not on the CMA path; unified memory)
       3. None -> caller falls back to drm-total-memory (legacy, pre-#3611 output)
     """
@@ -429,7 +435,7 @@ def get_mem_capacity_bytes(meminfo_path: str = '/proc/meminfo') -> int | None:
     if text is None:
         return None
     fields = _parse_meminfo(text)
-    if fields.get('CmaTotal', 0) > 0:
+    if driver != 'v3d' and fields.get('CmaTotal', 0) > 0:
         return fields['CmaTotal']
     if fields.get('MemTotal', 0) > 0:
         return fields['MemTotal']

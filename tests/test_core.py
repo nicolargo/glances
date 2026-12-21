@@ -190,6 +190,10 @@ def test_split_esc_splits_on_unescaped_whitespace_by_default(text, expected):
     assert split_esc(text) == expected
 
 
+def test_split_esc_leading_whitespace_does_not_count_toward_maxsplit():
+    assert split_esc('  abcd efg', maxsplit=1) == ['abcd', 'efg']
+
+
 @pytest.mark.parametrize(
     'text, separator, expected',
     [

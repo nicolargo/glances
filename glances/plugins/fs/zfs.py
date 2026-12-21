@@ -18,6 +18,11 @@ def zfs_enable(zfs_stats_path='/proc/spl/kstat/zfs'):
     return os.path.isdir(zfs_stats_path)
 
 
+def reclaimable_arc(arc):
+    """Return ARC bytes that can be released without going below c_min."""
+    return max(0, arc.get("arcstats.size", 0) - arc.get("arcstats.c_min", 0))
+
+
 def zfs_stats(zfs_stats_files=None):
     """Get ZFS stats from /proc/spl/kstat/zfs files."""
     if zfs_stats_files is None:

@@ -16,8 +16,8 @@
 import base64
 import errno
 import functools
-import importlib
 import ipaddress
+import json
 import multiprocessing
 import os
 import platform
@@ -38,35 +38,19 @@ from urllib.request import Request, urlopen
 
 import psutil
 
-# Prefer faster libs for JSON (de)serialization
-# Preference Order: orjson > ujson > json (builtin)
-try:
-    import orjson as json
-
-    json.dumps = functools.partial(json.dumps, option=json.OPT_NON_STR_KEYS)
-except ImportError:
-    # Need to log info but importing logger will cause cyclic imports
-    pass
-
-if 'json' not in globals():
-    try:
-        # Note: ujson is not officially supported
-        # Available as a fallback to allow orjson's unsupported platforms to use a faster serialization lib
-        import ujson as json
-    except ImportError:
-        import json
-
-    # To allow ujson & json dumps to serialize datetime
-    def _json_default(v: Any) -> Any:
-        if isinstance(v, datetime):
-            return v.isoformat()
-        return v
-
-    json.dumps = functools.partial(json.dumps, default=_json_default)
-
 ##############
 # GLOBALS VARS
 ##############
+
+
+# To allow ujson & json dumps to serialize datetime
+def _json_default(v: Any) -> Any:
+    if isinstance(v, datetime):
+        return v.isoformat()
+    return v
+
+
+json.dumps = functools.partial(json.dumps, default=_json_default)
 
 # OS constants (some libraries/features are OS-dependent)
 BSD = sys.platform.find('bsd') != -1
@@ -570,7 +554,7 @@ def folder_size(path, errno=0):
                         visited.add((st.st_dev, st.st_ino))
                         stack.append(f.path)
                 else:
-                    ret_size += f.stat().st_size
+                    ret_size += f.stat(follow_symlinks=False).st_size
             except OSError as e:
                 ret_err = e.errno
     return ret_size, ret_err
@@ -739,7 +723,8 @@ def split_esc(input_string, sep=None, maxsplit=-1, esc='\\'):
             elif sep is None and input_string[i].isspace():
                 # Consume as much whitespace as possible
                 n = _skip_whitespace(input_string, i)
-                ret.append('')
+                if ret[-1]:
+                    ret.append('')
                 i += n
             elif sep is not None and input_string[i : i + len(sep)] == sep:
                 # Consume the separator

@@ -82,6 +82,11 @@ def test_format_string_passthrough():
     assert format_string(None) == ""
 
 
+def test_format_number_preserves_large_integers():
+    assert format_value(2**53 + 1, {"unit": "number"}) == "9007199254740993"
+    assert format_number(2**64 - 1) == "18446744073709551615"
+
+
 def test_format_number_integer_when_round():
     assert format_number(42) == "42"
     assert format_number(42.0) == "42"

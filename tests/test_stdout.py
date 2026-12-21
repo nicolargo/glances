@@ -14,6 +14,7 @@ from __future__ import annotations
 import csv as csv_module
 import io
 import json
+from unittest.mock import patch
 
 from glances.outputs.stdout import CsvRenderer, Stdout, parse_selection, render_json, render_plain
 
@@ -149,6 +150,30 @@ def test_csv_dict_plugin_locks_columns_when_keys_change():
     assert csv.render(grown, {"ip": None}) == "192.168.1.5,255.255.255.0"
     shrunk = {"ip": {"address": "192.168.1.5"}}
     assert csv.render(shrunk, {"ip": None}) == "192.168.1.5,N/A"
+
+
+def test_csv_keeps_columns_when_a_plugin_fails_for_one_refresh():
+    cpu, network = _plugins()
+    written = []
+    printer = Stdout(
+        plugins=[cpu, network], refresh_interval=1, stdout_csv="cpu,network.bytes_recv", write=written.append
+    )
+    printer.output_once()
+    with patch.object(cpu, "get_export", side_effect=RuntimeError("no sample")):
+        printer.output_once()
+    printer.output_once()
+
+    assert written == [
+        "cpu.total,cpu.user,network.eth0.bytes_recv,network.lo.bytes_recv",
+        "N/A,N/A,100,1",
+        "12.5,8.0,100,1",
+    ]
+
+
+def test_csv_ignores_a_plugin_missing_from_the_header():
+    renderer = CsvRenderer([("mem", "used"), ("cpu", "total")])
+    assert renderer.render(EXPORTS, PKS) == "cpu.total"
+    assert renderer.render({**EXPORTS, "mem": {"used": 42}}, PKS) == "12.5"
 
 
 def test_csv_quotes_a_cell_holding_a_comma():

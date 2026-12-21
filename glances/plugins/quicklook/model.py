@@ -17,7 +17,6 @@ top-of-screen block.
 v5 differences vs v4 (see the G2 plan, scope decisions):
 - **No GPU** section (deferred to G4A with the gpu plugin).
 - **No sparkline** (no v5 history store yet) — bars only.
-- **No ZFS** arc adjustment on `mem` — plain (total-available)/total.
 
 Collection uses the v5-native shared sampler (`glances/cpu_sampler.py`)
 for CPU aggregate + per-core, exactly like the `cpu`/`percpu` plugins —
@@ -39,6 +38,7 @@ import psutil
 
 from glances.cpu_sampler import sampler
 from glances.logger import logger
+from glances.plugins.fs.zfs import reclaimable_arc, zfs_enable, zfs_stats
 from glances.plugins.plugin.base import GlancesPluginBase
 from glances.plugins.plugin.thresholds import compute_level
 
@@ -74,7 +74,11 @@ def _collect_sync() -> dict[str, Any]:
     try:
         vm = psutil.virtual_memory()
         if vm.total:
-            out["mem"] = round((vm.total - vm.available) / vm.total * 100.0, 1)
+            available = vm.available
+            if zfs_enable():
+                available += reclaimable_arc(zfs_stats())
+            used = max(0, vm.total - available)
+            out["mem"] = round(used / vm.total * 100.0, 1)
     except (OSError, RuntimeError, AttributeError):
         pass
 

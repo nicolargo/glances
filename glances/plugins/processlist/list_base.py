@@ -15,6 +15,7 @@
 
 from __future__ import annotations
 
+import functools
 import logging
 import re
 from typing import Any
@@ -30,6 +31,32 @@ logger = logging.getLogger(__name__)
 # The Irix-mode divisor (v4 `nb_log_core`). Read once: the core count of a
 # running host does not change under Glances.
 _LOGICAL_CORES: int = psutil.cpu_count(logical=True) or 1
+
+
+# A `key:regex` Glances filter entry: the key is a field name, the regex is
+# everything after the first colon (as in `glances.filter.GlancesFilter`).
+_KEYED_FILTER = re.compile(r"(\w+):(.*)", re.DOTALL)
+
+
+@functools.cache
+def _key_pattern(pattern: re.Pattern[str]) -> tuple[str, re.Pattern[str]] | None:
+    """The (key, regex) of a `key:regex` export entry, None for a plain regex."""
+    m = _KEYED_FILTER.fullmatch(pattern.pattern)
+    if m is None:
+        return None
+    try:
+        return m.group(1), re.compile(m.group(2), pattern.flags)
+    except re.error:
+        return None
+
+
+def _matches_key(item: dict[str, Any], key: str, pattern: re.Pattern[str]) -> bool:
+    """Whole-value match of `item[key]`, like a v4 `key:regex` filter."""
+    value = item.get(key)
+    if value is None:
+        return False
+    text = " ".join(str(v) for v in value) if isinstance(value, list) else str(value)
+    return pattern.fullmatch(text) is not None
 
 
 class ProcessListModelBase(GlancesPluginBase[list]):
@@ -66,7 +93,15 @@ class ProcessListModelBase(GlancesPluginBase[list]):
         name = str(item.get("name", ""))
         cmdline = item.get("cmdline")
         cmdline_str = " ".join(cmdline) if isinstance(cmdline, list) else str(cmdline or "")
-        return any(p.search(name) or p.search(cmdline_str) for p in self._export_patterns)
+        for p in self._export_patterns:
+            if p.search(name) or p.search(cmdline_str):
+                return True
+            # A `key:regex` entry (the Glances filter syntax glances.conf
+            # documents for this option, e.g. `pid:1234`) matches that field.
+            keyed = _key_pattern(p)
+            if keyed is not None and _matches_key(item, *keyed):
+                return True
+        return False
 
     def _get_engine_list(self) -> Any:
         """The engine's current list for this view."""
