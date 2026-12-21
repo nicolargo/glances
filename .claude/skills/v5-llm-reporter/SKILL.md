@@ -99,8 +99,8 @@ command line reaches the prompt.
 ## Module path
 
 ```text
-glances/plugins/llm_reporter/model.py         # PluginModel: state machine, request_report()
-glances/plugins/llm_reporter/prompt.py        # prompt construction, status parsing
+glances/plugins/llm_reporter/model.py         # PluginModel, request_report()
+glances/plugins/llm_reporter/prompt.py        # prompt, status parsing
 glances/plugins/llm_reporter/llm_reporter.py  # LLMConfig, provider factory
 glances/routes.py                             # POST /api/5/llm_reporter/request
 glances/outputs/glances_curses.py             # TUI report window (H key)

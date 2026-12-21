@@ -18,7 +18,7 @@ Help diagnose and fix a bug in Glances.
      else XDG user file, else `/etc/glances/glances.conf` — check which one with
      `-d`)
 
-2. **Locate the code path**: Based on the mode and plugin involved:
+1. **Locate the code path**: Based on the mode and plugin involved:
    - Startup / CLI: `glances/main.py`
    - Standalone TUI: `glances/outputs/glances_curses.py` (`Tui`) →
      `glances/outputs/curses_renderer.py`
@@ -39,19 +39,19 @@ Help diagnose and fix a bug in Glances.
    - Process list: `glances/processes.py`
    - Configuration: `glances/config.py`
 
-3. **Run Glances in debug mode** to get detailed logs:
+1. **Run Glances in debug mode** to get detailed logs:
 
    ```bash
    .venv-uv/bin/uv run python -m glances -d 2>&1 | tail -100
    ```
 
-4. **Reproduce with tests** when possible:
+1. **Reproduce with tests** when possible:
 
    ```bash
    .venv-uv/bin/uv run pytest tests/test_plugin_<name>.py -v -k "test_name" 2>&1
    ```
 
-5. **Fix and verify**:
+1. **Fix and verify**:
    - Apply surgical, atomic edits
    - Run the relevant test suite
    - Run `make format && make lint`

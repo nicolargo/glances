@@ -144,8 +144,8 @@ collections) plus four built-in variables:
 most-specific to least-specific and firing the **first non-empty** value:
 
 1. `<pk_value>_<field>_<level>_<action_name>[_repeat]` (collection items only)
-2. `<field>_<level>_<action_name>[_repeat]`
-3. `<level>_<action_name>[_repeat]`
+1. `<field>_<level>_<action_name>[_repeat]`
+1. `<level>_<action_name>[_repeat]`
 
 Example for the `network` plugin (pk = `interface_name`):
 

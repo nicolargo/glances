@@ -51,11 +51,11 @@ When you call `scheduler.register(plugin, refresh_time=...)` the resolved
 interval comes from the first match in this order:
 
 1. Explicit `refresh_time=` argument
-2. `[<plugin_name>] refresh` (v4 key) or `refresh_time` (alias) from
+1. `[<plugin_name>] refresh` (v4 key) or `refresh_time` (alias) from
    `glances.conf`
-3. `plugin.DEFAULT_REFRESH_TIME` (the plugin's own intended cadence)
-4. `[global] refresh` (v4 key) or `refresh_time` (alias) from `glances.conf`
-5. Hardcoded fallback: `2.0` seconds (matches v4 default)
+1. `plugin.DEFAULT_REFRESH_TIME` (the plugin's own intended cadence)
+1. `[global] refresh` (v4 key) or `refresh_time` (alias) from `glances.conf`
+1. Hardcoded fallback: `2.0` seconds (matches v4 default)
 
 A plugin with `SCHEDULE_AT_GLOBAL_REFRESH = True` (e.g. `llm_reporter`) is
 always published at the global cadence: its own `refresh` key only throttles its

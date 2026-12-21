@@ -100,15 +100,15 @@ Every exporter in `glances/exports/glances_<name>/export.py` follows the same
 shape (see `glances_statsd/export.py` for a short one):
 
 1. `class Export(GlancesExportBase)` with `export_name = "<name>"`.
-2. In `__init__`, read the `[<name>]` section with
+1. In `__init__`, read the `[<name>]` section with
    `self.load_conf("<name>", mandatories=(...), options=(...))` — keep the
    `glances.conf` keys v4 used, to avoid breaking user setups. A missing section
    or mandatory key is fatal (`sys.exit(2)`).
-3. Import the client library lazily (when the exporter starts), so the module
+1. Import the client library lazily (when the exporter starts), so the module
    stays importable without it.
-4. Implement `export(name, columns, points)`; never read the store — `update()`
+1. Implement `export(name, columns, points)`; never read the store — `update()`
    already went through `plugin.get_export()`.
-5. Add unit tests (`pytest`) covering the round-trip `plugin.get_export()` →
+1. Add unit tests (`pytest`) covering the round-trip `plugin.get_export()` →
    exporter formatting → fake client.
 
 ## Security — CVE-2026-32611 / CVE-2026-30930 / CVE-2026-35588 / GHSA-2hvx-g9v6-w29h

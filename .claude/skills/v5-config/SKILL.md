@@ -14,13 +14,13 @@ v5 reads **exactly one** `glances.conf` (same model as v4, first existing file
 wins — there is no cross-file merging):
 
 1. `GlancesConfig.DEFAULTS` (class attribute) — Hardcoded baseline.
-2. **One** file: `-C <path>` if given, otherwise the first existing of
+1. **One** file: `-C <path>` if given, otherwise the first existing of
    `$XDG_CONFIG_HOME/glances/glances.conf` (or `~/.config/glances/glances.conf`)
    then `/etc/glances/glances.conf` — A missing `-C` path logs a WARNING and
    keeps the DEFAULTS. A chosen file that cannot be read or parsed raises
    `ConfigFileError` (fail closed). As root, a user file not owned by root or
    writable by others is ignored with a WARNING (`trusted_by_root()`).
-3. `GLANCES_<SECTION>__<KEY>=value` env vars — **Highest priority.**
+1. `GLANCES_<SECTION>__<KEY>=value` env vars — **Highest priority.**
    Container/Kubernetes overlay.
 
 `config.loaded_sources` lists the (at most one) file actually read. Keys keep
@@ -138,7 +138,7 @@ same PR that introduces code reading the key, and document it (commented out) in
 1. **Every key read by the codebase must have a default** — either in
    `DEFAULTS`, or passed explicitly via `default=` to `get()`. Never rely on the
    value being present in some external config file.
-2. **No silent type drift.** If a key starts as `int`, all callers must pass an
+1. **No silent type drift.** If a key starts as `int`, all callers must pass an
    `int` default. Mixing types across call sites breaks the type inference
    contract.
 

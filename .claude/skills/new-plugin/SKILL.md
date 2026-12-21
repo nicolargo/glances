@@ -12,8 +12,8 @@ Scaffold a new Glances monitoring plugin following project conventions.
 Ask the user for:
 
 1. **Plugin name** (lowercase, e.g., `battery`)
-2. **What it monitors** (brief description)
-3. **Data source** (psutil, sysfs, external library, etc.)
+1. **What it monitors** (brief description)
+1. **Data source** (psutil, sysfs, external library, etc.)
 
 Then create the plugin following this structure:
 
@@ -78,7 +78,7 @@ class PluginModel(GlancesPluginBase[dict]):
     }
 
     async def _grab_stats(self) -> dict:
-        """Collect the raw stats. Blocking calls go through asyncio.to_thread()."""
+        """Collect the raw stats (blocking calls via asyncio.to_thread())."""
         value = await asyncio.to_thread(psutil.cpu_percent)
         return {"field_name": value}
 ```
@@ -99,9 +99,9 @@ class PluginModel(GlancesPluginBase[dict]):
 
 1. Create a test file: `tests/test_plugin_<name>.py` (and
    `tests/test_plugin_<name>_render_curses.py` with a `render_curses.py`)
-2. Add the WebUI component (`Plugin<Name>.vue` + registry entry), then
+1. Add the WebUI component (`Plugin<Name>.vue` + registry entry), then
    `make webui` and commit the rebuilt bundle with it
-3. Add a `[<name>]` section in `conf/glances.conf` (`disable=` and every key,
+1. Add a `[<name>]` section in `conf/glances.conf` (`disable=` and every key,
    commented out); set `DISABLED_BY_DEFAULT = True` for an opt-in plugin
-4. Run `make test-plugins` to verify, then `make pre-commit`
-5. Add a `NEWS.rst` entry
+1. Run `make test-plugins` to verify, then `make pre-commit`
+1. Add a `NEWS.rst` entry

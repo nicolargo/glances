@@ -12,7 +12,7 @@ request.
 
 1. First, check which files have been modified using `git diff --name-only`
    (staged + unstaged).
-2. Determine which test suite(s) to run based on the changed files:
+1. Determine which test suite(s) to run based on the changed files:
    - Changes in `glances/plugins/` → `make test-plugins` and/or specific
      `pytest tests/test_plugin_<name>.py`
    - Changes in `glances/webserver.py` or `glances/routes.py` →
@@ -34,11 +34,11 @@ request.
    - Changes in core files (`glances/*.py`) → the matching
      `tests/test_<module>.py`, then `make test`
    - If unsure or broad changes → `make test` (runs all tests)
-3. If the user specifies a test target (e.g., "run core tests"), use that
+1. If the user specifies a test target (e.g., "run core tests"), use that
    directly.
-4. Run the tests using the Makefile targets. The virtualenv must already exist
+1. Run the tests using the Makefile targets. The virtualenv must already exist
    (`.venv-uv/`).
-5. If tests fail, analyze the output and suggest fixes.
+1. If tests fail, analyze the output and suggest fixes.
 
 ## Available test commands
 

@@ -291,9 +291,9 @@ and uses the primary key to:
 1. **Index `_raw_previous`** — `{pk_value: {field: counter}}` snapshots indexed
    by the primary key value, used by `_transform_gauge` to match items across
    cycles.
-2. **Index `_levels`** — `{pk_value: {field: {level, prominent}}}` — each item
+1. **Index `_levels`** — `{pk_value: {field: {level, prominent}}}` — each item
    has its own per-field level entry.
-3. **Filter items via `show` / `hide`** — see below.
+1. **Filter items via `show` / `hide`** — see below.
 
 ### `show` / `hide` filters
 

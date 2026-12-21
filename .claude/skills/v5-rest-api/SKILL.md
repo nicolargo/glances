@@ -73,9 +73,9 @@ is set; otherwise open.
 
 1. Operator sets `[outputs] password=<pbkdf2>` (and optionally `jwt_secret_key`)
    in `glances.conf`.
-2. Client `POST /api/5/token` with HTTP Basic Auth → receives
+1. Client `POST /api/5/token` with HTTP Basic Auth → receives
    `{"access_token": "...", "token_type": "bearer", "expires_in": <seconds>}`.
-3. Subsequent calls use `Authorization: Bearer <jwt>`.
+1. Subsequent calls use `Authorization: Bearer <jwt>`.
 
 `/api/5/token` is **exempt from the global Auth middleware** (listed in
 `UNAUTH_PATHS` alongside the probes). Otherwise the middleware would 401 before

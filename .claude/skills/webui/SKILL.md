@@ -21,11 +21,11 @@ This runs `npm ci && npm run build` in `glances/outputs/static/`.
 
 1. Source files are in `glances/outputs/static/` (`js/*.vue`, `js/*.js`,
    `css/glances.css`, `templates/index.html` and `browser.html`)
-2. Built output goes to `glances/outputs/static/public/` (`glances.js`,
+1. Built output goes to `glances/outputs/static/public/` (`glances.js`,
    `browser.js`; entries `js/app.js` and `js/browser_app.js`)
-3. Stack: Vue.js 3 + plain CSS (design tokens) — see
+1. Stack: Vue.js 3 + plain CSS (design tokens) — see
    `.claude/skills/v5-webui/SKILL.md`
-4. Test: `make test-js` (JavaScript unit tests) and `make test-webui`
+1. Test: `make test-js` (JavaScript unit tests) and `make test-webui`
 
 ### Commit the rebuilt bundle with the sources
 

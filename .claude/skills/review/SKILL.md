@@ -15,7 +15,7 @@ guidelines.
    - Otherwise, use `git diff` (unstaged) and `git diff --cached` (staged)
    - If a branch is specified, use `git diff <base>...<branch>`
 
-2. Check each item on this checklist:
+1. Check each item on this checklist:
 
 ### Correctness
 

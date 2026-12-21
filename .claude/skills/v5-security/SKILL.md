@@ -13,11 +13,11 @@ of users with zero configuration, who are the majority.
 
 1. **Do not change default behaviour** unless the vulnerability is critical and
    exploitable without user action.
-2. **Add a startup WARNING** when running in the exposed/insecure mode — visible
+1. **Add a startup WARNING** when running in the exposed/insecure mode — visible
    but never fatal.
-3. **Offer optional config keys** for advanced deployments — commented out by
+1. **Offer optional config keys** for advanced deployments — commented out by
    default so the default behaviour is unchanged.
-4. **Document the risk and the hardening recommendation** in the official docs.
+1. **Document the risk and the hardening recommendation** in the official docs.
 
 Pattern for a new optional protection:
 
@@ -98,9 +98,9 @@ read. **Not byte-compatible** with v4 (which applies an extra
 
 1. Operator sets `[outputs] password=<pbkdf2>` (and optionally `jwt_secret_key`)
    in `glances.conf`.
-2. Client `POST /api/5/token` with HTTP Basic auth → receives
+1. Client `POST /api/5/token` with HTTP Basic auth → receives
    `{"access_token": "...", "token_type": "bearer", "expires_in": <seconds>}`.
-3. Subsequent calls use `Authorization: Bearer <jwt>` until expiry.
+1. Subsequent calls use `Authorization: Bearer <jwt>` until expiry.
 
 JWT Bearer is **only enabled when Basic Auth is configured** — otherwise there
 is no way to mint a token. Matches v4 behaviour.
@@ -420,12 +420,12 @@ configuration, ask:
 Structure for the public response (architecture / global CLAUDE.md):
 
 1. Acknowledgement of the report and confirmation of the bug
-2. Impact analysis per user profile (default vs. configured)
-3. Maintainer's position on the default behaviour (justified)
-4. What will be done / what will not be done (and why)
-5. Diff or pseudo-code of the proposed fix
-6. Timeline
-7. Thanks to the reporter
+1. Impact analysis per user profile (default vs. configured)
+1. Maintainer's position on the default behaviour (justified)
+1. What will be done / what will not be done (and why)
+1. Diff or pseudo-code of the proposed fix
+1. Timeline
+1. Thanks to the reporter
 
 Internal security reports and remediation plans are **confidential documents** —
 produced as downloadable `.md` files, never inline in a conversation.
