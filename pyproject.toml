@@ -50,7 +50,6 @@ dev = [
   "pytest-asyncio",
   "rstcheck",
   "ruff",
-  "semgrep",
   "sphinx",
   "sphinx_rtd_theme",
 ]
