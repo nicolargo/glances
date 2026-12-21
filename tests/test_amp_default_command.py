@@ -11,5 +11,6 @@ def test_a_command_that_cannot_start_sets_the_error_as_result():
 
     result = amp.update([])
 
-    assert 'glances-no-such-command' in result
+    # Windows reports [WinError 2] and leaves the command name out
+    assert result.startswith(('[Errno 2]', '[WinError 2]'))
     assert amp.result() == result
