@@ -94,5 +94,9 @@ class PluginModel(GlancesPluginBase[dict]):
 
 1. Create a test file: `tests/test_plugin_<name>.py` (and
    `tests/test_plugin_<name>_render_curses.py` with a `render_curses.py`)
-2. Run `make test-plugins` to verify
-3. Add configuration section in `conf/glances.conf` if needed
+2. Add the WebUI component (`Plugin<Name>.vue` + registry entry), then
+   `make webui` and commit the rebuilt bundle with it
+3. Add a `[<name>]` section in `conf/glances.conf` (`disable=` and every
+   key, commented out); set `DISABLED_BY_DEFAULT = True` for an opt-in plugin
+4. Run `make test-plugins` to verify, then `make pre-commit`
+5. Add a `NEWS.rst` entry

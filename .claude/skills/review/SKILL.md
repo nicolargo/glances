@@ -25,6 +25,7 @@ Review the current changes (staged or unstaged) against Glances project guidelin
 
 ### Security
 - [ ] No credentials/secrets exposed in plain text
+- [ ] Security-sensitive change checked against `.claude/skills/v5-security/SKILL.md`
 - [ ] No new endpoints without considering auth implications
 - [ ] Sensitive config keys filtered from API responses
 - [ ] No command injection, XSS, or SQL injection vectors
@@ -39,6 +40,8 @@ Review the current changes (staged or unstaged) against Glances project guidelin
 - [ ] Code passes `make pre-commit` (supersedes `make format && make lint`)
 - [ ] No unnecessary comments, docstrings, or type annotations on unchanged code
 - [ ] Plugin/export conventions followed (class naming, auto-discovery, fields_description)
+- [ ] A WebUI source change ships the rebuilt bundle (`make webui`); no bundle change without a source change
+- [ ] New behaviour covered by pytest tests; `NEWS.rst` entry for a user-visible change
 
 3. Report findings grouped by severity:
    - **Blocking** — must fix before merge

@@ -7,8 +7,9 @@
 
 - **Standalone** -- curses TUI (`Tui` in `glances/outputs/glances_curses.py`),
   no TCP socket bound
-- **Server** -- `-s` / `-w`: FastAPI REST API + Vue.js WebUI + optional MCP
-  (`glances/webserver.py`); headless, `--disable-webui` for REST only
+- **Server** -- `-s` (`-w` is an alias): FastAPI REST API + Vue.js WebUI +
+  optional MCP (`glances/webserver.py`) on port 61208, bound to `127.0.0.1`
+  by default; headless, `--disable-webui` for REST only
 - **Client** -- `-c <server>`: the TUI fed by a remote v5 server over
   `/api/5/all` (`glances/client.py`); there is no XML-RPC any more
 - **Browser** -- `--browser`: server list in the TUI
@@ -18,7 +19,10 @@
 
 - **`AsyncScheduler`** (`glances/scheduler.py`) -- one asyncio task per
   plugin, each calling `plugin.update()` at its own `refresh_time`; also runs
-  the alerts ingest and the export loop
+  the alerts ingest and the export loop; idle mode slows the loops down in
+  server mode when no client is polling
+- **`HistoryStore`** (`glances/history.py`) -- bounded in-memory time series
+  of the fields declared `history: True` (`[global] history_size`)
 - **`StatsStore`** (`glances/stats_store.py`) -- latest payload per plugin;
   writes serialised, reads lockless (TUI thread, REST API, exporters)
 - **`GlancesAlerts`** (`glances/alerts.py`) -- level transitions, history,
@@ -37,8 +41,15 @@
   rates, primary key, exportable)
 - **Auto-discovery:** `discover_plugins()` in `glances/main.py` imports every
   `glances.plugins.<name>.model` -- no central registration needed
-- **~34 plugins:** cpu, mem, memswap, network, diskio, fs, containers, gpu,
-  sensors, processlist, etc.
+- **35 plugins:** cpu, mem, memswap, network, diskio, fs, containers, gpu,
+  npu, sensors, processlist, vms, llm_reporter, etc.
+
+## LLM health report (`glances/plugins/llm_reporter/`)
+
+Opt-in plugin (`[llm_reporter] disable=False`) that asks an LLM for a
+health report on demand (`H` key, WebUI "AI report" button,
+`POST /api/5/llm_reporter/request`). Providers: litellm, anthropic,
+openai, ollama, each an optional extra (`glances[llm-<provider>]`).
 
 ## Export System (`glances/exports/`)
 
@@ -47,9 +58,9 @@
   class named `Export`
 - **Auto-discovery:** `discover_exporters()` in `glances/main.py`, enabled by
   `--export <name>` -- no central registration needed
-- **Non-exportable plugins** (`EXPORTABLE = False`): psutilversion,
-  quicklook, version
-- **~24 exporters:** CSV, JSON, InfluxDB (v1/v2/v3), Prometheus, Elasticsearch,
+- **Non-exportable plugins** (`EXPORTABLE = False`): llm_reporter,
+  psutilversion, quicklook, version
+- **24 exporters:** CSV, JSON, InfluxDB (v1/v2/v3), Prometheus, Elasticsearch,
   Kafka, MQTT, etc.
 
 ## REST API (`glances/webserver.py` + `glances/routes.py`)
@@ -64,9 +75,11 @@ flag) -- follow the `cors_origins` pattern.
 
 ## MCP Server (`glances/outputs/glances_mcp.py`)
 
-FastMCP-based, mounted as ASGI in the FastAPI app (`attach_mcp()` in
-`glances/webserver.py`). Provides resources (plugin stats, limits, history)
-and prompts (system health, alerts analysis).
+MCP Python SDK (1.x `FastMCP` and 2.x `MCPServer` both supported), mounted
+as ASGI in the FastAPI app (`attach_mcp()` in `glances/webserver.py`) with
+`-s --enable-mcp`, at `[outputs] mcp_path` (default `/mcp`). Provides
+resources (plugin stats, limits, info, history, alert incidents), tools and
+prompts (system health, alert analysis, top processes, storage health).
 
 ## WebUI (`glances/outputs/static/`)
 
@@ -81,8 +94,8 @@ filtering. Used by the `processlist` plugin.
 
 ## Configuration (`glances/config.py`)
 
-`GlancesConfig`: INI format, layered overlay of `/etc/glances/glances.conf`,
-`~/.config/glances/glances.conf`, `$GLANCES_CONFIG_FILE`, `-C <path>`, then
-`GLANCES_<SECTION>__<KEY>` env vars. Per-plugin sections with thresholds and
-options. Sensitive keys (passwords, tokens, API keys) are filtered from public
-API responses.
+`GlancesConfig`: INI format, **one** file -- `-C <path>`, else the first
+existing of `~/.config/glances/glances.conf` (XDG) and
+`/etc/glances/glances.conf` -- then `GLANCES_<SECTION>__<KEY>` env vars on
+top. Per-plugin sections with thresholds and options. Sensitive keys
+(passwords, tokens, API keys) are filtered from public API responses.

@@ -28,7 +28,9 @@ from glances.stats_store import StatsStore
 store = StatsStore()
 config = GlancesConfig()
 
-scheduler = AsyncScheduler(store, config)
+# alerts= is optional: when set, alerts.ingest_plugin(plugin) runs after
+# every plugin update (main.py passes its GlancesAlerts).
+scheduler = AsyncScheduler(store, config, alerts=alerts)
 scheduler.register(MemPlugin(store, config))
 scheduler.register(NetworkPlugin(store, config), refresh_time=5.0)
 
@@ -50,9 +52,14 @@ When you call `scheduler.register(plugin, refresh_time=...)` the resolved
 interval comes from the first match in this order:
 
 1. Explicit `refresh_time=` argument
-2. `[<plugin_name>] refresh_time = …` from `glances.conf`
-3. `[global] refresh_time = …` from `glances.conf`
-4. Hardcoded fallback: `2.0` seconds (matches v4 default)
+2. `[<plugin_name>] refresh` (v4 key) or `refresh_time` (alias) from `glances.conf`
+3. `plugin.DEFAULT_REFRESH_TIME` (the plugin's own intended cadence)
+4. `[global] refresh` (v4 key) or `refresh_time` (alias) from `glances.conf`
+5. Hardcoded fallback: `2.0` seconds (matches v4 default)
+
+A plugin with `SCHEDULE_AT_GLOBAL_REFRESH = True` (e.g. `llm_reporter`)
+is always published at the global cadence: its own `refresh` key only
+throttles its background source.
 
 Negative or zero values raise `ValueError` — the scheduler refuses
 intervals that would busy-loop or block forever.
@@ -70,6 +77,14 @@ The scheduler is the second safety net for plugin failures:
 In other words: **a single misbehaving plugin can never crash the
 scheduler**. It can only stop producing fresh data for itself; every other
 plugin keeps refreshing on its own cadence.
+
+## Idle mode (server)
+
+In server mode `main.py` calls `scheduler.enable_idle_mode()`: after 30 s
+without client activity (`scheduler.touch()`, called by the web server
+for every authenticated, non-probe request) each plugin sleeps
+`refresh_time * [global] idle_refresh_factor` (default `5`, `<= 1`
+disables). The next request wakes every loop at once.
 
 ## Cancellation
 
@@ -89,7 +104,7 @@ termination via `asyncio.gather(..., return_exceptions=True)` — the
 ## What's deferred
 
 - **Drift / phase compensation** (subtract update duration from sleep) — only if needed
-- **Hot reload of `refresh_time`** — Phase 4 (architecture §1.2 / §2)
+- **Hot reload of `refresh_time`** — not implemented (a restart is needed)
 - **Per-plugin task supervision** beyond the gather safety net — only if real-world failure modes warrant
 
 ## Testing the scheduler

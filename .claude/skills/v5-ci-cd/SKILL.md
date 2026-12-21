@@ -12,10 +12,15 @@ tagging, or any infrastructure that affects how `develop` (Glances v5) and
 ## Branch model (architecture §10)
 
 ```
-master             ──────────────────────────────────────────► tagged stable releases
+master             ──── v5.0.0 (2026-12-05) → v5.0.0.1 ──────► tagged stable releases
 support/glancesv4  ──────────────────────────────────────────► v4 maintenance (4.5.x)
-develop            ──── v5.0.0b1 → rc → v5.0.0 ──────────────► v5 development
+develop            ──── 5.0.1_dev1 ──────────────────────────► v5 development (next 5.0.x / 5.x)
 ```
+
+Glances v5.0.0 shipped on 2026-12-05 (`develop` merged into `master`,
+tagged on `master`). The `v5.0.0.1` hotfix was committed and tagged on
+`master` directly; such a fix must also reach `develop` (merge or
+cherry-pick) or the next release regresses.
 
 | Branch | Purpose | PR target |
 |---|---|---|
@@ -47,11 +52,14 @@ against that branch's code.
 
 | Stage | Tag format | Source branch | PyPI |
 |---|---|---|---|
-| Alpha | — | — | **No** (maintainer, 2026-10-03) |
-| Beta | `v5.0.0b1`, `v5.0.0b2`, … | `develop` | Yes — PyPI pre-release, the first published v5 |
-| Release candidate | `v5.0.0rc1`, … | `develop` | Yes — PyPI pre-release |
-| Final | `v5.0.0` | `develop` | Yes |
-| v4 hotfix | `v4.5.x` | `support/glancesv4` | Yes |
+| Pre-release (beta / rc) | `v5.1.0b1`, `v5.1.0rc1`, … | `develop` | Yes — PyPI pre-release |
+| Final | `v5.x.y` | `master` (after merging `develop`) | Yes |
+| v5 hotfix | `v5.0.0.1`-style | `master`, then back to `develop` | Yes |
+| v4 security / bugfix | `v4.5.x` | `support/glancesv4` | Yes |
+
+Bump `glances/__init__.py::__version__`, `snap/snapcraft.yaml` (`version`,
+and `source-branch: master` for a stable build, `develop` for `build00`)
+and `NEWS.rst` for every release.
 
 `build.yml` publishes to PyPI on any tag (a pre-release tag such as
 `v5.0.0b1` publishes a PyPI pre-release) and to TestPyPI on every push
@@ -123,9 +131,9 @@ make format      # ruff format
 |---|---|---|
 | `build_docker.yml` | `develop` push (`dev` image) or tag | Docker images (Glances v5) on Docker Hub / GHCR; a pre-release tag never moves `latest` |
 | `build.yml` | Pushes to `develop` / `master` and tags | Wheels and source dist; PyPI on tags, TestPyPI on `develop` |
-| `webui.yml` | `develop` push | Vue.js bundle (`public/glances.js`, `public/browser.js`), committed by CI |
+| `webui.yml` | `develop` push | Rebuilds the Vue.js bundle and **fails** if the committed `public/glances.js` / `public/browser.js` differ (it never pushes, audit S-8) |
 
-Refer to `@.claude/docs/commands.md` for the canonical list of `make`
+Refer to `.claude/docs/commands.md` for the canonical list of `make`
 targets and local development commands.
 
 ## Snapcraft (system packaging)
@@ -135,13 +143,23 @@ targets and local development commands.
   body of the `with` block (project CLAUDE.md, Snap section).
 - Prefer auto-approved plugs to avoid manual store review.
 
-## What's deferred
+## Dependencies
 
-- **Helm chart for v5** — Phase 3 (when v5 has feature parity for server mode)
+- Python deps are locked in `uv.lock`; the `*requirements.txt` files are
+  exported from it with hashes (`--require-hashes`). Regenerate with the
+  `make requirements*` targets, never by hand.
+- `deps_update.yml` (weekly, Monday 04:00 UTC) upgrades `uv.lock`, the
+  requirements files, the npm deps and the WebUI bundle, runs the tests
+  and opens one PR against `develop` — it never pushes to `develop`.
+- `cyber.yml` runs Trivy and `pip-audit` on the pinned requirements.
+- uv keeps **one universal lock**: a pin required by a dev-group tool
+  leaks into the runtime requirement files (2026-12: semgrep pinned a
+  vulnerable `mcp`, PR #3957). Run such tools with `uv tool run` instead of
+  adding them to the dev group.
 
-Done at the cutover: the v5 beta PyPI release (`build.yml`, any tag
-publishes; `v5.0.0b1` is a PyPI pre-release) and the Docker images, which
-now run Glances v5 (`python -m glances`).
+## Not in the repository
+
+- **Helm chart for v5** — none ships in this repository yet.
 
 ## Module path
 
@@ -149,12 +167,13 @@ This skill is documentation-only. Workflows live in:
 
 ```
 .github/workflows/ci.yml                 # Entry point: PRs to develop, pushes to develop/master, v* tags
+.github/workflows/deps_update.yml        # Weekly dependency refresh PR
 .github/workflows/build_docker.yml       # Docker — empty-matrix guard above
 .github/workflows/build.yml              # Wheels / sdist, PyPI + TestPyPI
 .github/workflows/test.yml               # Test matrix (Linux, Windows, macOS, FreeBSD)
 .github/workflows/quality.yml            # Code quality
 .github/workflows/webui.yml              # WebUI bundle
-.github/workflows/cyber.yml              # Security scans
+.github/workflows/cyber.yml              # Trivy + pip-audit
 .github/workflows/inactive_issues.yml    # Daily: label inactive issues
 .github/workflows/needs_contributor.yml  # Comment on the "needs contributor" label
 ```

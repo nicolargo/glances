@@ -7,7 +7,8 @@ description: "Glances v5 web UI in Vue.js 3. Use when changing the web interface
 
 The v5 WebUI is a Vue.js 3 rewrite against the `/api/5/` payloads. This
 skill captures the stack, the design principles and the contract with the
-REST API. Build commands and the pre-PR rules live in `webui.md`.
+REST API. Build commands and the pre-PR rules live in
+`.claude/skills/webui/SKILL.md`.
 
 ## Stack
 
@@ -42,8 +43,17 @@ the TUI's, `glances/outputs/curses_renderer.py`).
 `_wire_webui()` in `glances/webserver.py` serves
 `glances/outputs/static/templates/index.html` at `/` (and `browser.html`
 at `/browser` with `--browser`), and mounts `glances/outputs/static/` at
-`/static` (`StaticFiles`). There is no `url_prefix` in v5. `--disable-webui`
-leaves only the REST API.
+`/static` (`StaticFiles`). `--disable-webui` leaves only the REST API.
+
+- `[outputs] url_prefix` (e.g. `/glances/`) moves every route under a
+  sub-path for a reverse proxy that forwards the full path
+  (`_UrlPrefixMiddleware`). That is why `js/api.js` uses relative URLs
+(`api/5/...`, never `/api/5/...`) — keep it that way.
+- `[outputs] webui_root_path` serves the WebUI from another folder (laid
+  out as `<folder>/static/public` and `<folder>/static/templates`).
+- `[outputs] theme` — `dark` (default), `light` / `white`, or the path of
+  a user `.css` file of `--gl-*` custom properties (`glances/theme.py`,
+  `conf/sample_theme.css`); served by `/api/5/theme`, applied by `js/theme.js`.
 
 ## Security implications
 
@@ -69,6 +79,12 @@ The WebUI consumes the same payloads as any REST API client:
 `_levels` is the source of truth for alert highlighting (architecture
 §3.3 / §3.4). The WebUI **does not recompute thresholds** — it reads the
 level decided by `GlancesAlerts` and styles the cell accordingly.
+
+Fields with `history: True` are clickable when `/status` reports
+`"history": true`; `HistoryModal.vue` reads `/api/5/<plugin>/history`.
+The "AI report" button and the `H` hotkey call
+`POST /api/5/llm_reporter/request` (see
+`.claude/skills/v5-llm-reporter/SKILL.md`).
 
 `time_since_update` is exposed as an internal field
 (`exportable: False`) and is therefore filtered out of `get_export()`
@@ -101,14 +117,14 @@ glances/outputs/static/js/api.js               # the only module that calls the 
 glances/outputs/static/css/glances.css         # design tokens + styles
 glances/outputs/static/templates/index.html    # served at /
 glances/outputs/static/templates/browser.html  # served at /browser
-glances/outputs/static/public/glances.js       # built bundle (make webui) — never in a PR
-glances/outputs/static/public/browser.js       # built bundle (make webui) — never in a PR
+glances/outputs/static/public/glances.js       # built bundle (make webui) — committed with its sources
+glances/outputs/static/public/browser.js       # built bundle (make webui) — committed with its sources
 glances/webserver.py                           # _wire_webui()
-.github/workflows/webui.yml                    # WebUI build, bundle committed by CI
+.github/workflows/webui.yml                    # WebUI build on develop, fails if the committed bundle is stale
 ```
 
 ## Relationship with the `webui.md` skill
 
 `.claude/skills/webui/SKILL.md` documents the WebUI contribution flow (build
-commands, npm scripts, pre-PR checks). This skill documents the design
+commands, npm scripts, pre-PR checks, committing the bundle). This skill documents the design
 and the API contract; use both.

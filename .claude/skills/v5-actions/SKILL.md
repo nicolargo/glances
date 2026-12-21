@@ -33,13 +33,15 @@ see architecture §3.4 "Hysteresis precedence"). Example:
 ctx_switches_critical_min_duration_seconds=300
 ```
 
-Concrete actions shipped:
+Concrete actions shipped in v5.0:
 
-| Package | `action_name` | Status |
+| Package | `action_name` | Notes |
 |---|---|---|
-| `glances/actions/shell/` | `action` (matches v4 `_action` keys) | Phase 1.4 ✅ |
-| `glances/actions/apprise/` | `apprise` | Phase 1.5 (deferred) |
-| `glances/actions/llm/` | `llm` | Phase 2 (deferred) |
+| `glances/actions/shell/` | `action` (matches v4 `_action` keys) | The only concrete action. Optional `[alerts] action_timeout` (seconds, `0` = no timeout, v4 parity). |
+
+There is **no** Apprise or LLM *action*. The LLM health report is the
+`llm_reporter` plugin, requested on demand — see
+`.claude/skills/v5-llm-reporter/SKILL.md`.
 
 ## Action contract
 
@@ -128,8 +130,7 @@ strategy:
 | Action type | Escape strategy |
 |---|---|
 | `shell` (`ShellAction`) | `shlex.quote()` every context value before `chevron.render` — defeats CVE-2026-32608 shell injection. |
-| `apprise` (future) | No escape — body sent as opaque text. |
-| `webhook` (future) | JSON-encode context — pass to body, not URL. |
+| `webhook` (example above) | JSON-encode context — pass to body, not URL. |
 
 `context` is `plugin.get_export()` output (for the matching item, for
 collections) plus four built-in variables:
@@ -195,12 +196,21 @@ add it to `sys.path` with `monkeypatch.syspath_prepend`, then call
 `discover_actions("fake_pkg_name")`. See `tests/test_action_base.py`
 for the reference fixture.
 
-## What's deferred (out of scope for new actions today)
+## Hardening rules for any action that runs a command
 
-- **Apprise action** (multi-service notifications) — Phase 1.5
-- **LLM action** (LiteLLM health reports) — Phase 2
-- **Per-action timeout / retry** — Phase 2
-- **Apprise URL globalisation** (`[outputs] apprise_url=...`) — Phase 1.5
+- `--disable-config-exec` (`[global] disable_config_exec`) must be honoured:
+  `ShellAction.allow_operators()` then runs the rendered command through
+  `create_subprocess_exec(*shlex.split(cmd))` — no shell, operators stay
+  literal (GHSA-59fj-m2j6-hcxh / CVE-2026-68519).
+- A redirection target is written without following a symlink or a
+  rendered `../` (GHSA-wh8x-whrq-q6rr).
+- See `.claude/skills/v5-security/SKILL.md` for the full CVE checklist.
+
+## Not implemented in v5.0
+
+- **Apprise / webhook actions** — the base class supports them (see the
+  example above); none ships yet
+- **Per-action retry**
 - **Resolution-event actions** (fire on transition to `ok`) — not planned
 
 ## Module path
@@ -208,7 +218,7 @@ for the reference fixture.
 ```
 glances/actions/__init__.py        # re-exports GlancesActionBase + discover_actions
 glances/actions/action_base.py     # base class + discovery
-glances/actions/shell/__init__.py  # concrete shell action (Phase 1.4)
+glances/actions/shell/__init__.py  # concrete shell action
 glances/alerts.py                  # GlancesAlerts — schedules action.execute()
 tests/test_action_base.py          # base class + discovery tests
 tests/test_action_shell.py         # shell action tests

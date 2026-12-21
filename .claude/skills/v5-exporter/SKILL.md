@@ -40,7 +40,9 @@ field whose `fields_description` carries `exportable: False`.
 No exporter is omitted (architecture §7.3): the v5 release ships with the
 same exporter coverage as v4, and `build_export()` /
 `normalize_for_influxdb()` keep v4's field names, so users' dashboards keep
-working. No new exporter is added before v5.0.0 ships.
+working. A new exporter is welcome now that v5.0.0 has shipped (scaffold
+it with `.claude/skills/new-export/SKILL.md`); it must not change the
+wire format of the existing ones.
 
 ## Threading contract
 
@@ -108,10 +110,11 @@ same shape (see `glances_statsd/export.py` for a short one):
 5. Add unit tests (`pytest`) covering the round-trip `plugin.get_export()`
    → exporter formatting → fake client.
 
-## Security — CVE-2026-32611
+## Security — CVE-2026-32611 / CVE-2026-30930 / CVE-2026-35588 / GHSA-2hvx-g9v6-w29h
 
-The DuckDB exporter (and any SQL-based exporter) **must** never
-string-interpolate monitored data into SQL. Plugin and field names are
+The DuckDB, TimescaleDB, Cassandra and ClickHouse exporters (and any
+SQL/CQL-based exporter) **must** never string-interpolate monitored data
+into a query. Plugin and field names are
 identifiers, interface / process / container names are values; both are
 attacker-influenced.
 
@@ -127,9 +130,10 @@ con.executemany(f"INSERT INTO {quoted} VALUES ({placeholders});", rows)  # ? par
 
 See `glances/exports/glances_duckdb/export.py`.
 
-## What's deferred (out of scope right now)
-
-- **New exporters** — explicitly **not** in scope until v5.0.0 ships
+Exported plugin options go through the same secret filter as
+`/api/5/config` (`_is_secret_key` + URL userinfo redaction,
+GHSA-5344-6x9j-2w33): never export a credential. A backend reached over
+TLS verifies the certificate by default.
 
 ## Testing an exporter
 

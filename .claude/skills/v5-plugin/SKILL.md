@@ -40,7 +40,8 @@ class PluginModel(GlancesPluginBase[dict]):
             "unit": "percent",
             "label": "MEM",
             "history": True,
-            "thresholds": {"careful": 50.0, "warning": 70.0, "critical": 90.0},
+            "watched": True,
+            "default_thresholds": {"careful": 50.0, "warning": 70.0, "critical": 90.0},
         },
         "total": {
             "description": "Total physical memory.",
@@ -54,7 +55,9 @@ class PluginModel(GlancesPluginBase[dict]):
         return {"percent": vm.percent, "total": vm.total}
 ```
 
-That's it. The base class handles everything else.
+That's it. The base class handles everything else. Thresholds only drive
+`_levels` for a field declared `watched: True`, and the schema key is
+`default_thresholds` (a `thresholds` key in a field schema is ignored).
 
 ## Minimal collection plugin
 
@@ -77,6 +80,22 @@ class PluginModel(GlancesPluginBase[list]):
         counters = await asyncio.to_thread(psutil.net_io_counters, pernic=True)
         return [{"interface_name": iface, "rx": c.bytes_recv, "tx": c.bytes_sent} for iface, c in counters.items()]
 ```
+
+## Class attributes (`ClassVar`) a plugin may set
+
+| Attribute | Default | Effect |
+|---|---|---|
+| `plugin_name` | — | Mandatory. Matches the package name and the `[<name>]` config section. |
+| `IS_COLLECTION` | `False` | `True` for a `list` plugin (one `primary_key` field). |
+| `DISABLED_BY_DEFAULT` | `False` | Value of `[<name>] disable` when the key is absent (opt-in plugins: `connections`, `npu`, `vms`, `llm_reporter`). A disabled plugin is never instantiated. |
+| `DEFAULT_REFRESH_TIME` | `None` | The plugin's own cadence when `[<name>] refresh` is unset (see `.claude/skills/v5-scheduler/SKILL.md`). |
+| `SCHEDULE_AT_GLOBAL_REFRESH` | `False` | Publish at the global cadence; `[<name>] refresh` then only throttles an asynchronous source (`ports`, `llm_reporter`). |
+| `EMITS_ALERTS` | `True` | `False`: `_levels` still colours the UI, but `GlancesAlerts` ignores the plugin (`processlist`). |
+| `EXPORTABLE` | `True` | `False`: never handed to the exporters (`quicklook`, `version`, `psutilversion`, `llm_reporter`). |
+| `DISPLAY_IN_TUI` | `True` | `False`: served by the API / exporters only (`core`, `version`, `psutilversion`). |
+| `DEPENDS_ON` | `()` | Plugins the Python API (`glances/api.py`) must update first; the scheduler ignores it. |
+| `FILTER_EXTRA_FIELDS` | `()` | Extra item fields matched by `show` / `hide` (`fs`: `device_name`). |
+| `HIDE_ZERO_FIELDS` | `[]` | Rate fields eligible for the sticky `hide_zero` filter (`network`, `diskio`). |
 
 ## The `update()` pipeline (architecture §3.1)
 
@@ -105,7 +124,7 @@ for `cpu_times` → `user/system/iowait`).
 Any exception inside the pipeline is logged at `WARNING` level and
 **swallowed**. The asyncio gather loop must never crash because of a single
 plugin. The store is **not** updated for that cycle — the previous payload
-stays in place (stale handling lands in Phase 3).
+stays in place.
 
 ## `fields_description` schema (architecture §3.2)
 
@@ -114,7 +133,7 @@ stays in place (stale handling lands in Phase 3).
 | `description` | str | Used by `/api/5/<plugin>/info` and `--api-doc` |
 | `unit` | str | `bytes`, `percent`, `bytespers`, `seconds`, `string`, … |
 | `label` | str | Compact label for TUI/WebUI (replaces v4 `short_name`) |
-| `history` | bool | Min/max/mean tracked when `True` (replaces v4 `mmm`) |
+| `history` | bool | When `True`, the field is recorded in the bounded in-memory time series of `glances/history.py` (`HistoryStore`, v4 `items_history_list`), served by `/api/5/<plugin>/history` and the MCP `glances://stats/<plugin>/history` resource. Size: `[global] history_size` (`0` or `--disable-history` = no history). |
 | `watched` | bool | If `True`, this field gets a `_levels` entry computed each cycle. Default `False`. |
 | `watch_direction` | `"high"` / `"low"` | Threshold direction. `"high"` (default) alerts on `value >= threshold`; `"low"` alerts on `value <= threshold` (e.g. fs free). |
 | `prominent` | bool | When `True`, the field is rendered with **background highlight** (TUI/WebUI) and every level transition is tagged `prominent: True` in the alert event feed. Replaces v4 `_log` flag. Default `True` for watched fields. |
@@ -255,15 +274,16 @@ window, not twice. See architecture §3.7. First instance:
 that both `cpu/model.py` and `percpu/model.py` import. TTL-based
 caching (default `1.0 s`) plus an `asyncio.Lock` for serialised access.
 
-## What's deferred (out of scope for new plugins right now)
+Plugin-specific filters stay in the plugin itself — e.g. the
+`network` plugin's `hide_no_up` / `hide_no_ip` keys.
 
-- **Apprise / LLM actions** — Phase 1.5 / Phase 2. The `shell` action
-  is the only concrete action in Phase 1.4.
-- **`hide_no_up` / `hide_no_ip` boolean filters** for network — Phase 2 (UI-level concerns)
-- **Min/max/mean history** — Phase 2
-- **Stale data handling** (`"stale": true`) — Phase 3 (remote client)
-- **`msg_curse()` / `update_views()`** — rejected (architecture §3.6)
+## Not in v5 (by design)
+
+- **`msg_curse()` / `update_views()`** — rejected (architecture §3.6);
+  layout lives in `render_curses.py` and the WebUI component
 - **SNMP** — not ported to v5 (architecture §10)
+- **Concrete alert actions other than `shell`** — see
+  `.claude/skills/v5-actions/SKILL.md`
 
 ## Testing a plugin
 
@@ -281,7 +301,7 @@ call `await plugin.update()`, assert on the store payload or
 
 ## Renderer hints in `fields_description`
 
-Three **optional** keys give plugin authors fine control over the TUI/WebUI
+Four **optional** keys give plugin authors fine control over the TUI/WebUI
 rendering without re-introducing the rejected `view_layout` mechanism
 (§3.6 of the architecture document):
 
@@ -292,7 +312,7 @@ rendering without re-introducing the rejected `view_layout` mechanism
 | `internal` | `bool` | When `True`, the field is **never displayed** in any UI (TUI, WebUI). It is still stored in the StatsStore, exposed via the REST API (subject to `exportable`), and available to threshold computation and rate calculation. Use for support fields like `time_since_update`, `cpucore`, or any value the plugin needs internally but shouldn't surface visually. |
 | `short_name` | `str` | Compact label used by per-plugin renderers in tight layouts (e.g. cpu's 3-column top-row grid). Falls back to `label`, then the field name. Mirrors v4 `short_name`. Example: ``ctx_switches.short_name = "ctx_sw"``. |
 
-Both are pure *formatting* hints — they describe how a single field is
+All four are pure *formatting* hints — they describe how a single field is
 displayed, never *where* it sits relative to others. The overall layout
 (which fields appear, in which column, in which order) remains owned by
 the renderer.
@@ -348,13 +368,14 @@ keeps that contract while restoring v4's per-plugin layout freedom.
 
 **Layout reference:** the v4 `msg_curse()` of each plugin was the spec
 (v4 code: `support/glancesv4` branch). The catalogue in
-`docs/architecture/tui-v4-rendering-patterns.md` summarises every Phase 1
+`docs/architecture/tui-v4-rendering-patterns.md` summarises every migrated
 plugin's v4 layout — read it before writing `render_curses.py`.
 
 ## Visual parity contract
 
-Every plugin PR ships with a screenshot pair (v4 vs v5) in its description,
-on the same data set. The reviewer arbitrates:
+A PR that changes the rendering of a plugin that also exists in v4 ships
+a screenshot pair (v4 vs v5) in its description, on the same data set (a
+v5-only plugin ships a v5 screenshot). The reviewer arbitrates:
 
 - Field labels visually similar?
 - Values formatted with the same unit/precision?
@@ -383,6 +404,10 @@ Before requesting review on a plugin PR:
 - [ ] `GET /api/5/<name>` and `GET /api/5/<name>/info` return the expected
       shapes (verified in `tests/test_routes.py` or via curl in the
       PR description).
+- [ ] WebUI wiring: `glances/outputs/static/js/Plugin<Name>.vue` + one
+      entry in `glances/outputs/static/js/plugins/index.js`
+      (see `.claude/skills/v5-webui/SKILL.md`).
+- [ ] New `[<name>]` keys documented (commented out) in `conf/glances.conf`.
 - [ ] TUI wiring done in the same PR (`render_curses.py` when the generic
       table is not enough, tested in `tests/test_plugin_<name>_render_curses.py`)
       — screenshot attached (v4 vs v5 when the plugin exists in v4).

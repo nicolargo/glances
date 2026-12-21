@@ -13,7 +13,10 @@ Run the appropriate Glances test suite based on the current changes or user requ
 2. Determine which test suite(s) to run based on the changed files:
    - Changes in `glances/plugins/` → `make test-plugins` and/or specific `pytest tests/test_plugin_<name>.py`
    - Changes in `glances/webserver.py` or `glances/routes.py` → `make test-restful`
-   - Changes in `glances/outputs/glances_mcp.py` or `glances/outputs/mcp_adapter.py` → `pytest tests/test_mcp_adapter.py`
+   - Changes in `glances/outputs/glances_mcp.py` or `glances/outputs/mcp_adapter.py` → `pytest tests/test_mcp_adapter.py` (and `tests/test_webserver.py -k mcp` for the mount)
+   - Changes in `glances/plugins/llm_reporter/` → `pytest tests/test_plugin_llm_reporter.py`
+   - Changes in `glances/history.py` → `pytest tests/test_history.py`; `glances/theme.py` → `pytest tests/test_theme.py`
+   - Changes in `glances/config.py` → `pytest tests/test_config.py`; `glances/actions/` or `glances/alerts.py` → `pytest tests/test_action_*.py tests/test_alerts.py`
    - Changes in `glances/outputs/static/` → `make test-js` and `make test-webui`
    - Changes in `glances/exports/` → `pytest tests/test_export_*.py`; `make test-exports` for the integration scripts (requires Docker)
    - Changes in `glances/client.py` → `pytest tests/test_client.py`
@@ -29,7 +32,7 @@ Run the appropriate Glances test suite based on the current changes or user requ
 make test              # All tests
 make test-core         # Core unit tests
 make test-plugins      # Plugin tests
-make test-api          # API unit tests
+make test-api          # Python API (glances/api.py) tests
 make test-restful      # REST API tests (routes + webserver)
 make test-webui        # WebUI tests (browser tests need Playwright + Chromium)
 make test-js           # WebUI JavaScript unit tests (Node.js)

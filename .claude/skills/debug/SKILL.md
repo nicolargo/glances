@@ -11,9 +11,9 @@ Help diagnose and fix a bug in Glances.
 
 1. **Understand the issue**: Ask for or identify:
    - Error message or traceback
-   - Glances version and OS
+   - Glances version and OS (v5 bugs go to `develop`, v4 ones to `support/glancesv4`)
    - How to reproduce (standalone, web server, client/server, Docker?)
-   - Relevant config section from `glances.conf`
+   - Relevant config section from `glances.conf` (v5 reads **one** file: `-C`, else XDG user file, else `/etc/glances/glances.conf` — check which one with `-d`)
 
 2. **Locate the code path**: Based on the mode and plugin involved:
    - Startup / CLI: `glances/main.py`
@@ -22,6 +22,10 @@ Help diagnose and fix a bug in Glances.
    - WebUI: `glances/outputs/static/js/`
    - Client/server: `glances/client.py` (`-c`, over the REST API) / `glances/webserver.py` (`-s`)
    - Scheduler / alerts: `glances/scheduler.py` / `glances/alerts.py`
+   - Alert actions: `glances/actions/shell/__init__.py`
+   - LLM health report: `glances/plugins/llm_reporter/` (`model.py`, `prompt.py`, `llm_reporter.py`)
+   - MCP endpoint: `glances/outputs/glances_mcp.py` / `glances/outputs/mcp_adapter.py`
+   - History: `glances/history.py` (`/api/5/<plugin>/history`)
    - Plugin issue: `glances/plugins/<name>/model.py` (TUI layout: `render_curses.py`)
    - Export issue: `glances/exports/glances_<name>/export.py`
    - Process list: `glances/processes.py`

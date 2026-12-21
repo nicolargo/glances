@@ -8,20 +8,20 @@ description: "Glances v5 configuration through GlancesConfig. Use when reading o
 Use the configuration loader (`glances.config.GlancesConfig`) for any
 code that reads `glances.conf`.
 
-## Loading priority (ascending)
+## Loading model — one config file, then env vars
 
-Each layer **overlays specific keys** onto the previous one — layers are not
-replaced in bulk. This is a deliberate behaviour change vs. v4
-(first-found-wins).
+v5 reads **exactly one** `glances.conf` (same model as v4, first existing
+file wins — there is no cross-file merging):
 
 | # | Source | Notes |
 |---|---|---|
-| 1 | `GlancesConfig.DEFAULTS` (class attribute) | Hardcoded baseline. Phase 0 keeps this minimal; each phase adds the keys it references. |
-| 2 | `/etc/glances/glances.conf` | System administrator baseline. |
-| 3 | `$XDG_CONFIG_HOME/glances/glances.conf` | Falls back to `~/.config/glances/glances.conf` when XDG is unset. |
-| 4 | `$GLANCES_CONFIG_FILE` | Single file pointed to by env var. |
-| 5 | `-C <path>` (CLI flag) | Overrides `$GLANCES_CONFIG_FILE`. |
-| 6 | `GLANCES_<SECTION>__<KEY>=value` env vars | **Highest priority.** Container/Kubernetes overlay. |
+| 1 | `GlancesConfig.DEFAULTS` (class attribute) | Hardcoded baseline. |
+| 2 | **One** file: `-C <path>` if given, otherwise the first existing of `$XDG_CONFIG_HOME/glances/glances.conf` (or `~/.config/glances/glances.conf`) then `/etc/glances/glances.conf` | A missing `-C` path logs a WARNING and keeps the DEFAULTS. A chosen file that cannot be read or parsed raises `ConfigFileError` (fail closed). As root, a user file not owned by root or writable by others is ignored with a WARNING (`trusted_by_root()`). |
+| 3 | `GLANCES_<SECTION>__<KEY>=value` env vars | **Highest priority.** Container/Kubernetes overlay. |
+
+`config.loaded_sources` lists the (at most one) file actually read. Keys
+keep the case they are written with; a lookup with no exact match falls
+back to a case-insensitive one.
 
 ### Environment variable rules
 
@@ -36,7 +36,7 @@ replaced in bulk. This is a deliberate behaviour change vs. v4
 Examples:
 
 ```bash
-GLANCES_GLOBAL__REFRESH_TIME=5
+GLANCES_GLOBAL__REFRESH=5
 GLANCES_MEM__CRITICAL_ACTION="echo critical"
 GLANCES_OUTPUTS__API_DOC=false
 ```
@@ -49,7 +49,7 @@ explicitly.
 ```python
 config = GlancesConfig()
 
-refresh: int = config.get("global", "refresh_time", 2)
+refresh: int = config.get("global", "refresh", 2)
 api_doc: bool = config.get("outputs", "api_doc", True)
 hosts: list = config.get("outputs", "webui_allowed_hosts", [])
 host: str = config.get("influxdb", "host", "localhost")
@@ -79,8 +79,9 @@ webui_allowed_hosts = localhost, 127.0.0.1, ::1
 ### v4 compatibility alias
 
 `get_value(section, option, default)` is preserved as a thin alias for
-`get()`, so code ported from v4 does not need to be rewritten on this
-front.
+`get()`, and `get_bool_value(section, option, default=True)` mirrors v4's
+boolean accessor, so code ported from v4 does not need to be rewritten on
+this front.
 
 ## Secret redaction — `as_dict_secure()`
 
@@ -91,14 +92,20 @@ reuses `_secure_value()`. `as_dict_secure()` returns the same shape as
 `as_dict()` but replaces values of secret-like options with `"***"`.
 
 A key is considered secret if it contains (case-insensitive substring match)
-any of:
+any of `GlancesConfig.SECRET_KEYS`:
 
 ```
 password, passphrase, token, api_key, secret,
 ssl_key, ssl_cert,
 snmp_community, snmp_user, snmp_authkey, snmp_privkey,
-uri
+username, uri
 ```
+
+or is exactly (case-insensitive) one of `SECRET_KEYS_EXACT` — `user`,
+`login` — so that the `user_careful` / `user_warning` thresholds stay
+visible. Values are also scrubbed: URL userinfo (`scheme://user:pass@host`)
+is redacted in every string value (CVE-2026-68520). The `[passwords]`
+section (`BLOCKED_SECTIONS`) is left out entirely.
 
 The match is intentionally permissive — over-redact rather than under-redact.
 
@@ -109,7 +116,7 @@ config.as_dict_secure()  # {"influxdb": {"password": "***"}}
 
 ## Hot-reload
 
-`reload()` re-runs the full layered overlay chain. It is currently a public
+`reload()` re-runs the file resolution and the env overlay. It is a public
 hook only — there is no automatic polling.
 
 ```python
@@ -118,15 +125,15 @@ config = GlancesConfig(cli_config_path="/path/to/conf")
 config.reload()  # picks up the changes
 ```
 
-> **TODO Phase 4** — add an `mtime` polling task (every 5 s) that calls
-> `reload()` for safe-to-reload keys (alert thresholds, display options).
-> Credentials and `refresh_time` will require a process restart even after
-> the polling lands.
+Automatic hot reload (mtime polling for safe-to-reload keys) is not
+implemented in v5.0; credentials and `refresh_time` would need a restart
+anyway.
 
 ## Adding a new default key
 
-Add it to `GlancesConfig.DEFAULTS` in the same PR that introduces code
-reading the key. Two rules:
+Add it to `GlancesConfig.DEFAULTS`, or pass it as `default=` to `get()`,
+in the same PR that introduces code reading the key, and document it
+(commented out) in `conf/glances.conf`. Two rules:
 
 1. **Every key read by the codebase must have a default** — either in
    `DEFAULTS`, or passed explicitly via `default=` to `get()`. Never rely on
