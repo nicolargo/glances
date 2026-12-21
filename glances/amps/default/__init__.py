@@ -57,9 +57,11 @@ class Amp(GlancesAmp):
         if res is None:
             # Set the default message if command return None
             # Default sum of CPU and MEM for the matching regex
+            # A stat psutil could not read is None (e.g. macOS system processes)
             self.set_result(
                 'CPU: {:.1f}% | MEM: {:.1f}%'.format(
-                    sum([p['cpu_percent'] for p in process_list]), sum([p['memory_percent'] for p in process_list])
+                    sum([p['cpu_percent'] or 0 for p in process_list]),
+                    sum([p['memory_percent'] or 0 for p in process_list]),
                 )
             )
             return self.result()
