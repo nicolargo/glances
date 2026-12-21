@@ -839,7 +839,9 @@ def get_default_gateway(ipv6=False):
         with open(route_file) as f:
             for line in f:
                 fields = line.strip().split()
-                if fields[dest_field] == default_dest:
+                # A default route through a device only (VPN, PPP, the IPv6
+                # reject route on lo) has an all-zero gateway: not a gateway.
+                if fields[dest_field] == default_dest and int(fields[gateway_field], 16):
                     return converter(fields[gateway_field])
     except (FileNotFoundError, IndexError, ValueError):
         return None
