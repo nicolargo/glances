@@ -73,7 +73,7 @@ Strong success criteria let you loop independently. Weak criteria ("make it work
 | Frontend | Vue.js 3, plain CSS (design tokens) |
 | Export plugins | InfluxDB, MongoDB, MQTT, DuckDB, and others |
 | Infrastructure | GitHub Actions, Helm/Kubernetes, Snap (snapcraft) |
-| LLM health report | `llm_reporter` plugin: LiteLLM, Anthropic, OpenAI or Ollama (optional extras) |
+| LLM health report | `llm_reporter`: LiteLLM, Anthropic, OpenAI or Ollama |
 | GPU/NPU monitoring | pynvml, sysfs/debugfs |
 
 ### Code principles
