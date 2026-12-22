@@ -206,9 +206,18 @@ def _only_linux(monkeypatch):
     monkeypatch.setattr(glances.processes, 'MACOS', False)
 
 
-def test_build_process_list_keeps_a_process_without_gids(processes, monkeypatch):
+def _fake_proc_stat(monkeypatch, tmp_path, stats):
+    """Make psutil.PROCFS_PATH a folder with the given `/proc/<pid>/stat` files."""
+    monkeypatch.setattr(psutil, 'PROCFS_PATH', str(tmp_path), raising=False)
+    for pid, stat in stats.items():
+        (tmp_path / str(pid)).mkdir()
+        (tmp_path / str(pid) / 'stat').write_text(stat)
+
+
+def test_build_process_list_keeps_a_process_without_gids(processes, monkeypatch, tmp_path):
     # gids is None when psutil could not read it (ad_value=None)
     _only_linux(monkeypatch)
+    _fake_proc_stat(monkeypatch, tmp_path, {})
     processes.no_kernel_threads = True
     _fake_process_iter(
         monkeypatch,
@@ -221,28 +230,53 @@ def test_build_process_list_keeps_a_process_without_gids(processes, monkeypatch)
     assert [proc['name'] for proc in processes.build_process_list(attrs)] == ['init', 'unknown-gids']
 
 
-def test_build_process_list_keeps_a_process_when_gids_is_not_collected(processes, monkeypatch):
+def test_build_process_list_keeps_a_process_when_gids_is_not_collected(processes, monkeypatch, tmp_path):
     # with disable_gids the attribute is not requested at all
     _only_linux(monkeypatch)
+    _fake_proc_stat(monkeypatch, tmp_path, {})
     processes.no_kernel_threads = True
     _fake_process_iter(monkeypatch, [_FakeListProcess(1, 'init', without_gids_key=True)])
     attrs = processes.get_sorted_attrs() + ['pid'] + processes.get_cached_attrs()
     assert [proc['name'] for proc in processes.build_process_list(attrs)] == ['init']
 
 
-def test_build_process_list_drops_a_kernel_thread(processes, monkeypatch):
-    # control: a real kernel thread is still filtered out
+@pytest.mark.parametrize(
+    ('no_kernel_threads', 'expected'),
+    [
+        (True, ['systemd', 'x) S 2 0', 'sshd']),
+        (False, ['systemd', 'kthreadd', 'kworker/0:0-events', 'x) S 2 0', 'sshd']),
+    ],
+)
+def test_build_process_list_drops_only_the_kernel_threads(
+    processes, monkeypatch, tmp_path, no_kernel_threads, expected
+):
+    # The processes of root have the same group id (0) as the kernel threads
     _only_linux(monkeypatch)
-    processes.no_kernel_threads = True
+    processes.no_kernel_threads = no_kernel_threads
+    root = SimpleNamespace(real=0)
     _fake_process_iter(
         monkeypatch,
         [
-            _FakeListProcess(1, 'init', gids=SimpleNamespace(real=1000)),
-            _FakeListProcess(2, 'kthreadd', gids=SimpleNamespace(real=0)),
+            _FakeListProcess(1, 'systemd', gids=root),
+            _FakeListProcess(2, 'kthreadd', gids=root),
+            _FakeListProcess(9, 'kworker/0:0-events', gids=root),
+            _FakeListProcess(500, 'x) S 2 0', gids=root),
+            # Exited since: no stat file
+            _FakeListProcess(501, 'sshd', gids=root),
         ],
     )
+    _fake_proc_stat(
+        monkeypatch,
+        tmp_path,
+        {
+            1: '1 (systemd) S 0 1 1 0 -1 4194560 11209 210466 74 1058 24 42 330 220 20 0 1 0 6 22495232 3330',
+            2: '2 (kthreadd) S 0 0 0 0 -1 2129984 0 0 0 0 0 0 0 0 20 0 1 0 6 0 0',
+            9: '9 (kworker/0:0-events) I 2 0 0 0 -1 69238880 0 0 0 0 0 0 0 0 20 0 1 0 6 0 0',
+            500: '500 (x) S 2 0) S 1 500 500 0 -1 4194304 120 0 0 0 0 0 0 0 20 0 1 0 900 3112960 480',
+        },
+    )
     attrs = processes.get_sorted_attrs() + ['pid'] + processes.get_cached_attrs()
-    assert [proc['name'] for proc in processes.build_process_list(attrs)] == ['init']
+    assert [proc['name'] for proc in processes.build_process_list(attrs)] == expected
 
 
 def test_maybe_add_cached_stats_skips_a_process_raising_type_error(processes, monkeypatch):
