@@ -3,10 +3,12 @@
 import os
 import time
 import warnings
+from types import SimpleNamespace
 
 import psutil
 import pytest
 
+import glances.processes
 from glances.processes import GlancesProcesses
 
 
@@ -122,3 +124,182 @@ def test_process_iter_uses_no_more_cpu_than_psutil_process_iter(processes):
     # The margin and the 10 ms slack keep the test stable on loaded CI runners
     # while still catching a regression.
     assert helper_time <= native_time * 1.5 + 0.01, (helper_time, native_time)
+
+
+class _FakeProcess:
+    """A psutil.Process look-alike with a scripted `is_running()`."""
+
+    def __init__(self, pid, name, running=True, raises=None):
+        self.pid = pid
+        self.name = name
+        self._running = running
+        self._raises = raises
+
+    def as_dict(self, attrs, ad_value=None):
+        return {'pid': self.pid, 'name': self.name, 'status': 'sleeping', 'num_threads': 1, 'gids': None}
+
+    def is_running(self):
+        if self._raises is not None:
+            raise self._raises
+        return self._running
+
+
+def test_build_process_list_keeps_a_process_whose_is_running_raises_type_error(processes, monkeypatch):
+    procs = [
+        _FakeProcess(1, 'init'),
+        _FakeProcess(4242, 'uncheckable', raises=TypeError("__init__() should return None, not 'NoneType'")),
+        _FakeProcess(9, 'nginx'),
+    ]
+    monkeypatch.setattr(psutil, 'process_iter', lambda: iter(procs))
+    attrs = processes.get_sorted_attrs() + ['pid'] + processes.get_cached_attrs()
+    assert [proc['name'] for proc in processes.build_process_list(attrs)] == ['init', 'uncheckable', 'nginx']
+
+
+def test_build_process_list_keeps_every_process_when_is_running_always_raises_type_error(processes, monkeypatch):
+    procs = [
+        _FakeProcess(1, 'init', raises=TypeError("__init__() should return None, not 'NoneType'")),
+        _FakeProcess(2, 'nginx', raises=TypeError("__init__() should return None, not 'NoneType'")),
+    ]
+    monkeypatch.setattr(psutil, 'process_iter', lambda: iter(procs))
+    attrs = processes.get_sorted_attrs() + ['pid'] + processes.get_cached_attrs()
+    assert [proc['name'] for proc in processes.build_process_list(attrs)] == ['init', 'nginx']
+
+
+def test_build_process_list_drops_a_process_that_is_not_running(processes, monkeypatch):
+    procs = [_FakeProcess(1, 'init'), _FakeProcess(2, 'gone', running=False)]
+    monkeypatch.setattr(psutil, 'process_iter', lambda: iter(procs))
+    attrs = processes.get_sorted_attrs() + ['pid'] + processes.get_cached_attrs()
+    assert [proc['name'] for proc in processes.build_process_list(attrs)] == ['init']
+
+
+class _FakeListProcess:
+    """A psutil.Process look-alike with a scripted `as_dict()`."""
+
+    def __init__(self, pid, name, running=True, raises_as_dict=None, gids=None, without_gids_key=False):
+        self.pid = pid
+        self.name = name
+        self._running = running
+        self._raises_as_dict = raises_as_dict
+        self._gids = gids
+        self._without_gids_key = without_gids_key
+
+    def as_dict(self, attrs, ad_value=None):
+        if self._raises_as_dict is not None:
+            raise self._raises_as_dict
+        info = {'pid': self.pid, 'name': self.name, 'status': 'sleeping', 'num_threads': 1}
+        if not self._without_gids_key:
+            info['gids'] = self._gids
+        return info
+
+    def is_running(self):
+        return self._running
+
+
+def _fake_process_iter(monkeypatch, procs):
+    monkeypatch.setattr(psutil, 'process_iter', lambda: iter(procs))
+
+
+def _only_linux(monkeypatch):
+    monkeypatch.setattr(glances.processes, 'LINUX', True)
+    monkeypatch.setattr(glances.processes, 'BSD', False)
+    monkeypatch.setattr(glances.processes, 'WINDOWS', False)
+    monkeypatch.setattr(glances.processes, 'MACOS', False)
+
+
+def test_build_process_list_keeps_a_process_without_gids(processes, monkeypatch):
+    # gids is None when psutil could not read it (ad_value=None)
+    _only_linux(monkeypatch)
+    processes.no_kernel_threads = True
+    _fake_process_iter(
+        monkeypatch,
+        [
+            _FakeListProcess(1, 'init', gids=SimpleNamespace(real=1000)),
+            _FakeListProcess(4242, 'unknown-gids', gids=None),
+        ],
+    )
+    attrs = processes.get_sorted_attrs() + ['pid'] + processes.get_cached_attrs()
+    assert [proc['name'] for proc in processes.build_process_list(attrs)] == ['init', 'unknown-gids']
+
+
+def test_build_process_list_keeps_a_process_when_gids_is_not_collected(processes, monkeypatch):
+    # with disable_gids the attribute is not requested at all
+    _only_linux(monkeypatch)
+    processes.no_kernel_threads = True
+    _fake_process_iter(monkeypatch, [_FakeListProcess(1, 'init', without_gids_key=True)])
+    attrs = processes.get_sorted_attrs() + ['pid'] + processes.get_cached_attrs()
+    assert [proc['name'] for proc in processes.build_process_list(attrs)] == ['init']
+
+
+def test_build_process_list_drops_a_kernel_thread(processes, monkeypatch):
+    # control: a real kernel thread is still filtered out
+    _only_linux(monkeypatch)
+    processes.no_kernel_threads = True
+    _fake_process_iter(
+        monkeypatch,
+        [
+            _FakeListProcess(1, 'init', gids=SimpleNamespace(real=1000)),
+            _FakeListProcess(2, 'kthreadd', gids=SimpleNamespace(real=0)),
+        ],
+    )
+    attrs = processes.get_sorted_attrs() + ['pid'] + processes.get_cached_attrs()
+    assert [proc['name'] for proc in processes.build_process_list(attrs)] == ['init']
+
+
+def test_maybe_add_cached_stats_skips_a_process_raising_type_error(processes, monkeypatch):
+    pid = os.getpid()
+    real_as_dict = psutil.Process.as_dict
+
+    def as_dict(self, *args, **kwargs):
+        if self.pid == pid:
+            raise TypeError("__init__() should return None, not 'NoneType'")
+        return real_as_dict(self, *args, **kwargs)
+
+    monkeypatch.setattr(psutil.Process, 'as_dict', as_dict)
+    proc = processes.maybe_add_cached_stats(True, processes.get_cached_attrs(), {'pid': pid})
+    assert proc == {'pid': pid}
+    assert pid not in processes.processlist_cache
+
+
+class _CountingProcess(_FakeProcess):
+    """A _FakeProcess that records each is_running() call on itself."""
+
+    def __init__(self, pid, name, **kwargs):
+        super().__init__(pid, name, **kwargs)
+        self.calls = 0
+
+    def is_running(self):
+        self.calls += 1
+        return super().is_running()
+
+
+def test_build_process_list_calls_is_running_once_per_process(processes, monkeypatch):
+    # The guard replaced a comprehension that called is_running() exactly once per
+    # process, and the refresh runs this on every process every couple of seconds. Count
+    # the calls instead of timing them: the count is the cost model, and it cannot flake.
+    procs = [_CountingProcess(pid, f'p{pid}') for pid in range(50)]
+    pairs = [(p, {'pid': p.pid, 'name': p.name}) for p in procs]
+    monkeypatch.setattr(GlancesProcesses, 'process_iter', staticmethod(lambda attrs: iter(pairs)))
+    attrs = processes.get_sorted_attrs() + ['pid'] + processes.get_cached_attrs()
+
+    assert [proc['pid'] for proc in processes.build_process_list(attrs)] == [p.pid for p in procs]
+    assert [p.calls for p in procs] == [1] * len(procs)
+
+
+def test_build_process_list_calls_is_running_once_for_a_process_that_raises(processes, monkeypatch):
+    # A process that cannot be checked keeps its place in the list, and is still asked
+    # exactly once: the guard catches the error, it does not retry or skip the call.
+    # One process per caught type: psutil.Error, SystemError (psutil issue #3024, the
+    # C-extension failure the comment in processes.py names) and TypeError (issue #3935).
+    procs = [
+        _CountingProcess(1, 'init'),
+        _CountingProcess(2, 'psutil-error', raises=psutil.Error('process no longer exists')),
+        _CountingProcess(3, 'system-error', raises=SystemError('psutil #3024')),
+        _CountingProcess(4, 'type-error', raises=TypeError("__init__() should return None, not 'NoneType'")),
+        _CountingProcess(5, 'nginx'),
+    ]
+    pairs = [(p, {'pid': p.pid, 'name': p.name}) for p in procs]
+    monkeypatch.setattr(GlancesProcesses, 'process_iter', staticmethod(lambda attrs: iter(pairs)))
+    attrs = processes.get_sorted_attrs() + ['pid'] + processes.get_cached_attrs()
+
+    assert [proc['pid'] for proc in processes.build_process_list(attrs)] == [1, 2, 3, 4, 5]
+    assert [p.calls for p in procs] == [1, 1, 1, 1, 1]
