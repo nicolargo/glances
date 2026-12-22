@@ -173,11 +173,14 @@ class ProcessSampler:
 
     def get_process_stats(self) -> list[dict]:
         """Return one ``{pid, gpu_id, proc, mem}`` entry per (process, GPU)."""
-        # `proc` is None on the first call: there are no previous counters to diff.
         if not self.devices:
             return []
+        return self.stats_from(self._scan())
+
+    def stats_from(self, found: dict[tuple[int, str], dict]) -> list[dict]:
+        """Turn a scan, {(pid, gpu_id): {engine_ns, mem_local, mem_system}}, into the per-process stats."""
+        # `proc` is None on the first call: there are no previous counters to diff.
         now = time.monotonic()
-        found = self._scan()
         elapsed = None if self._last_time is None else now - self._last_time
         by_id = {d.gpu_id: d for d in self.devices}
 

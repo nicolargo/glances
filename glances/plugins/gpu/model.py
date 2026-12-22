@@ -173,11 +173,14 @@ class PluginModel(GlancesPluginBase[list]):
         return merged
 
     async def _grab_stats(self) -> list:
+        # The cards first: the Intel backend walks /proc for them and hands that
+        # same walk to the per-process collection that follows.
+        cards = await asyncio.to_thread(self._collect)
         if not self._disable_processes:
             self._processes = await asyncio.to_thread(self._collect_processes)
             # NVML lists every process; the DRM fdinfo of other users' processes needs root.
             self._processes_complete = all(getattr(b, "process_view_complete", True) for b in self._backends)
-        return await asyncio.to_thread(self._collect)
+        return cards
 
     def _add_metadata(self) -> None:
         super()._add_metadata()

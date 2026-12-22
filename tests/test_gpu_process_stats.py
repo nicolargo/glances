@@ -21,6 +21,7 @@ import pytest
 from glances.config import GlancesConfig
 from glances.globals import LINUX
 from glances.plugins.gpu.cards import fdinfo, nvidia
+from glances.plugins.gpu.cards import intel as intel_backend
 from glances.plugins.gpu.cards.amd import AmdGPU
 from glances.plugins.gpu.cards.fdinfo import Device, ProcessSampler, parse_client
 from glances.plugins.gpu.cards.intel import IntelGPU
@@ -338,3 +339,108 @@ class TestCompleteView:
         plugin._backends = [_Backend([])]
         await plugin.update()
         assert store.get("gpu")["processes_complete"] is True
+
+
+@pytest.mark.skipif(not LINUX, reason="sysfs / procfs only")
+class TestIntelSharedScan:
+    """The device load and the per-process usage come from one walk of /proc per refresh."""
+
+    @pytest.fixture
+    def intel(self, tmp_path, monkeypatch):
+        (tmp_path / 'meminfo').write_text("MemTotal:       1048576 kB\n")
+        walks = []
+        real = intel_backend.aggregate_fdinfo
+
+        def counting(*args, **kwargs):
+            walks.append(1)
+            return real(*args, **kwargs)
+
+        monkeypatch.setattr(intel_backend, 'aggregate_fdinfo', counting)
+        _fake_proc(tmp_path, 100, INTEL_FDINFO.format(client=1, system=262144, render=1000))
+        return IntelGPU(drm_root_folder=INTEL_DRM_ROOT, proc_root_folder=str(tmp_path)), walks, tmp_path
+
+    def test_one_walk_serves_both_views(self, intel):
+        backend, walks, _ = intel
+        backend.get_device_stats()
+        (entry,) = backend.get_process_stats()
+        assert len(walks) == 1
+        assert entry['pid'] == 100
+        assert entry['mem'] == pytest.approx(25.0)
+
+    def test_each_refresh_walks_once(self, intel):
+        backend, walks, _ = intel
+        for _ in range(3):
+            backend.get_device_stats()
+            backend.get_process_stats()
+        assert len(walks) == 3
+
+    def test_the_per_process_view_without_a_device_scan_walks_by_itself(self, intel):
+        backend, walks, _ = intel
+        assert len(backend.get_process_stats()) == 1
+        assert len(walks) == 1
+
+    def test_a_scan_is_consumed_once(self, intel):
+        backend, walks, _ = intel
+        backend.get_device_stats()
+        backend.get_process_stats()
+        backend.get_process_stats()
+        assert len(walks) == 2
+
+    def test_a_stale_scan_is_never_reused(self, intel):
+        backend, walks, tmp_path = intel
+        backend.get_device_stats()
+        (tmp_path / '100' / 'fd' / '4').unlink()
+        # A second device scan replaces the first one: the exited process is gone.
+        backend.get_device_stats()
+        assert backend.get_process_stats() == []
+
+    def test_the_load_is_the_engine_time_delta(self, intel):
+        backend, _, tmp_path = intel
+        with patch.object(fdinfo.time, 'monotonic', side_effect=[10.0, 12.0]):
+            backend.get_device_stats()
+            backend.get_process_stats()
+            _fake_proc(tmp_path, 100, INTEL_FDINFO.format(client=1, system=262144, render=1_000_000_000 + 1000))
+            backend.get_device_stats()
+            (entry,) = backend.get_process_stats()
+        # 1 s of engine time over a 2 s window.
+        assert entry['proc'] == pytest.approx(50.0)
+
+    def test_an_unreadable_process_makes_the_shared_view_partial(self, intel):
+        backend, _, tmp_path = intel
+        backend.get_device_stats()
+        backend.get_process_stats()
+        assert backend.process_view_complete is True
+        (tmp_path / '100' / 'fd').chmod(0)
+        try:
+            if os.access(tmp_path / '100' / 'fd', os.R_OK):
+                pytest.skip("permissions are not enforced (root)")
+            backend.get_device_stats()
+            backend.get_process_stats()
+            assert backend.process_view_complete is False
+        finally:
+            (tmp_path / '100' / 'fd').chmod(0o755)
+
+    def test_a_host_without_an_intel_card_stays_complete_and_empty(self, tmp_path):
+        backend = IntelGPU(drm_root_folder=str(tmp_path / 'nope'), proc_root_folder=str(tmp_path))
+        backend.get_device_stats()
+        assert backend.get_process_stats() == []
+        assert backend.process_view_complete is True
+
+
+@pytest.mark.asyncio
+async def test_the_gpu_plugin_collects_the_cards_before_their_processes(store, config):
+    calls = []
+
+    class Ordered(_Backend):
+        def get_device_stats(self):
+            calls.append('device')
+            return super().get_device_stats()
+
+        def get_process_stats(self):
+            calls.append('process')
+            return []
+
+    plugin = GpuModel(store, config)
+    plugin._backends = [Ordered([])]
+    await plugin.update()
+    assert calls == ['device', 'process']
