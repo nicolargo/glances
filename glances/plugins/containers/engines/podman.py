@@ -418,8 +418,14 @@ class PodmanEngineMonitor:
         API call per container on every refresh.
         """
         if container.id not in self.image_cache:
-            # Access container.image only once (it triggers an inspect_image API call)
-            tags = container.image.tags
+            try:
+                # Access container.image only once (it triggers an inspect_image API call)
+                tags = container.image.tags
+            except Exception as e:
+                # No image (pod infra container, see issue #3498, or podman run --rootfs) or
+                # its tag was removed: use the name given by Podman, as podman ps does
+                logger.debug(f"{self.ext_name} plugin - Can't get image for container {container.id[:12]} ({e})")
+                tags = [container.attrs.get("Image", "")]
             self.image_cache[container.id] = ",".join(tags if tags else [])
         return self.image_cache[container.id]
 
