@@ -52,6 +52,7 @@ PCI_DEVICE_ID: str = 'device/device'
 HWMON_PATTERN: str = 'device/hwmon/hwmon*'
 HWMON_TEMP_PATTERN: str = 'temp*_input'
 PCI_ACT_FRQ_MHZ: str = 'gt_act_freq_mhz'
+PCI_MIN_FRQ_MHZ: str = 'gt_min_freq_mhz'
 PCI_MAX_FRQ_MHZ: str = 'gt_max_freq_mhz'
 PCI_RESOURCE: str = 'device/resource'
 # Lines 1-6 of the resource file are BAR0-5; line 7 is the expansion ROM.
@@ -281,6 +282,12 @@ def get_proc(device_folder: str) -> int | None:
     act_freq = read_file(device_folder, PCI_ACT_FRQ_MHZ)
     max_freq = read_file(device_folder, PCI_MAX_FRQ_MHZ)
     if act_freq and max_freq:
+        min_freq = read_file(device_folder, PCI_MIN_FRQ_MHZ)
+        if min_freq and int(min_freq) < int(max_freq):
+            # Old i915 GPUs idle at the hardware minimum rather than 0 MHz,
+            # so the idle floor must not be counted as load: report the
+            # ratio over the usable range above it.
+            return max(0, min(100, round((int(act_freq) - int(min_freq)) / (int(max_freq) - int(min_freq)) * 100)))
         return round(int(act_freq) / int(max_freq) * 100)
     return None
 
