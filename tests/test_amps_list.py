@@ -116,6 +116,24 @@ def test_config_is_loaded_into_the_amp(cfg):
     assert amp.regex() == ".*foo.*"
 
 
+def test_a_comma_in_a_regex_or_a_command_does_not_make_a_list(cfg):
+    amps = AmpsList(
+        cfg(
+            """
+            [amp_foo]
+            enable=true
+            regex=foo[0-9]{1,3}
+            refresh=3
+            command=ps -eo pid,comm
+            hosts=alpha,beta
+            """
+        )
+    )
+    assert amps._regex["foo"].pattern == "foo[0-9]{1,3}"
+    assert amps._amps["foo"].get("command") == "ps -eo pid,comm"
+    assert amps._amps["foo"].get("hosts") == ["alpha", "beta"]
+
+
 def test_config_keys_with_upper_case_letters_are_loaded(cfg):
     amps = AmpsList(
         cfg(
