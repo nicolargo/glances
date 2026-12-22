@@ -108,8 +108,8 @@ Within ``/etc/glances/actions.d/fs-critical.py``:
     from requests import get
 
     fs_alert = open('/var/log/glances/fs.alert', 'r').readline().strip().split(' ')
-    device = fs_alert[0]
-    percent = fs_alert[1]
+    device = fs_alert[1]
+    percent = fs_alert[2]
     system = subprocess.check_output(['uname', '-rn']).decode('utf-8').strip()
     ip = get('https://api.ipify.org').text
 
