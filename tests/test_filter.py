@@ -28,6 +28,20 @@ def test_filter_none_value_is_not_matched():
     assert not _filter('username:.*').is_filtered({'username': None})
 
 
+def test_filter_matches_arguments_of_processes_with_the_same_executable():
+    worker = {'name': 'python3', 'cmdline': ['/usr/bin/python3', '-m', 'worker']}
+    server = {'name': 'python3', 'cmdline': ['/usr/bin/python3', '-m', 'server']}
+    for pattern in ('.*worker', 'cmdline:/usr/bin/python3 -m worker'):
+        f = _filter(pattern)
+        assert f.is_filtered(worker)
+        assert not f.is_filtered(server)
+    assert _filter('cmdline:/usr/bin/python3').is_filtered(worker)
+
+
+def test_filter_handles_missing_command_arguments():
+    assert not _filter('cmdline:.*worker').is_filtered({'cmdline': ['python3', None]})
+
+
 def test_filter_list_matches_float_or_username():
     filters = GlancesFilterList()
     filters.filter = r'cpu_percent:12\.5,username:alice'
