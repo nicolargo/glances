@@ -177,9 +177,7 @@ def test_intel_temperature_from_hwmon(tmp_path):
 
 
 def test_intel_proc_freq_fallback_ignores_the_idle_floor(tmp_path):
-    """Old i915 GPUs idle at gt_min_freq_mhz, not 0 MHz (#3967): the idle
-    floor must not count as load, so the fallback reports the ratio over
-    the usable range above it."""
+    """The i915 idle floor (gt_min_freq_mhz) must not count as load (#3967)."""
     from glances.plugins.gpu.cards import intel
 
     card = tmp_path / "card0"
