@@ -68,5 +68,6 @@ class Amp(GlancesAmp):
         try:
             self.set_result(secure_popen(res, allow_operators=self.allow_operators(), timeout=self.timeout()).rstrip())
         except Exception as e:
-            self.set_result(e.output)
+            # secure_popen() raises the OSError of a command it cannot start
+            self.set_result(str(e))
         return self.result()
