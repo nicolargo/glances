@@ -195,6 +195,32 @@ class TestVendorBackends:
         assert entry['mem'] == pytest.approx(25.0)
 
 
+class TestIntelProcessMemory:
+    """Per-process memory of a discrete card is over its local aperture, as the card-level figure."""
+
+    GIB = 1024**3
+
+    @pytest.fixture
+    def aperture(self, monkeypatch):
+        monkeypatch.setattr(intel_backend, 'get_local_mem_capacity', lambda device_folder: 4 * self.GIB)
+
+    def test_discrete_memory_is_a_share_of_the_aperture(self, aperture):
+        assert intel_backend.get_process_mem_percent('card0', '/proc/meminfo', self.GIB, 0) == pytest.approx(25.0)
+
+    def test_a_process_above_the_aperture_has_no_percentage(self, aperture):
+        # Resizable BAR off: the aperture is smaller than VRAM. Not 100%, which would be wrong.
+        assert intel_backend.get_process_mem_percent('card0', '/proc/meminfo', 5 * self.GIB, 0) is None
+
+    def test_an_unreadable_aperture_has_no_percentage(self, monkeypatch):
+        monkeypatch.setattr(intel_backend, 'get_local_mem_capacity', lambda device_folder: None)
+        assert intel_backend.get_process_mem_percent('card0', '/proc/meminfo', self.GIB, 0) is None
+
+    def test_a_process_with_only_system_memory_is_over_mem_total(self, tmp_path):
+        meminfo = tmp_path / 'meminfo'
+        meminfo.write_text("MemTotal:       1048576 kB\n")
+        assert intel_backend.get_process_mem_percent('card0', str(meminfo), 0, 262144 * 1024) == pytest.approx(25.0)
+
+
 class TestNvidia:
     @pytest.fixture
     def backend(self, monkeypatch):

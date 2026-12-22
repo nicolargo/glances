@@ -301,7 +301,8 @@ def get_process_mem_percent(device_folder: str, meminfo_path: str, local_bytes: 
         capacity, used = get_local_mem_capacity(device_folder), local_bytes
     else:
         capacity, used = get_system_mem_capacity(meminfo_path), system_bytes
-    return min(100.0, used / capacity * 100) if capacity else None
+    # Without resizable BAR the aperture is smaller than VRAM: as in get_mem, no valid percentage.
+    return used / capacity * 100 if capacity and used <= capacity else None
 
 
 def get_system_mem_capacity(meminfo_path: str = '/proc/meminfo') -> int | None:
