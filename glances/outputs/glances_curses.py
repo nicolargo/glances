@@ -1463,6 +1463,7 @@ class Tui(threading.Thread):
     # ^H, which some still do.
     _INPUT_SUBMIT = (ord("\n"), curses.KEY_ENTER, 10, 13)
     _INPUT_ERASE = (curses.KEY_BACKSPACE, 127, 8)
+    _INPUT_CLEAR = 21  # Ctrl-U
 
     def _popup_input(self, stdscr, message: str, value: str = "") -> str | None:
         """Ask for a line of text. Returns it, or None if the user cancelled.
@@ -1509,6 +1510,9 @@ class Tui(threading.Thread):
                     return None
                 if key in self._INPUT_SUBMIT:
                     return text
+                if key == self._INPUT_CLEAR:
+                    text = ""
+                    continue
                 if key in self._INPUT_ERASE:
                     text = text[:-1]
                     continue
