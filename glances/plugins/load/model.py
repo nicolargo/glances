@@ -99,7 +99,9 @@ class PluginModel(GlancesPluginBase[dict]):
     async def _grab_stats(self) -> dict:
         try:
             avg = await asyncio.to_thread(psutil.getloadavg)
-        except (AttributeError, OSError):
+        except (AttributeError, OSError, RuntimeError):
+            # Windows raises RuntimeError when its performance counters are
+            # disabled (#2045).
             return {}
         return {
             "min1": float(avg[0]),

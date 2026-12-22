@@ -194,6 +194,21 @@ def test_collect_sync_keeps_other_metrics_when_cpu_freq_fails(monkeypatch):
     assert "cpu_hz" not in out
 
 
+def test_collect_sync_keeps_other_metrics_when_getloadavg_fails(monkeypatch):
+    """A getloadavg() RuntimeError (Windows performance counters disabled) keeps the other metrics."""
+    # nicolargo/glances#2045
+    import glances.plugins.quicklook.model as mod
+
+    def _boom():
+        raise RuntimeError("PdhAddEnglishCounterW failed. Performance counters may be disabled.")
+
+    monkeypatch.setattr(mod.psutil, "getloadavg", _boom)
+    out = _collect_sync()
+    assert "cpu_name" in out
+    assert "mem" in out
+    assert "load" not in out
+
+
 def test_collect_sync_load_is_load15_per_core_percent(monkeypatch):
     import glances.plugins.quicklook.model as mod
 
