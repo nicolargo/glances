@@ -158,6 +158,16 @@ than a second one concerning the user interface:
     #rate_limit_burst=0
     # DNS rebinding protection (allowed HTTP Host headers)
     #webui_allowed_hosts=localhost,127.0.0.1,myserver.example.com
+    #
+    # Clickjacking protection
+    # The WebUI is served with X-Frame-Options: DENY, so no web page can embed it
+    # in a frame. Comma-separated list of the origins allowed to embed it instead
+    # (a self-hosted dashboard such as Organizr): each entry is a CSP source,
+    # https://dashboard.example.com, *.home.example or 'self'. When the list is
+    # set, the server sends Content-Security-Policy: frame-ancestors with these
+    # sources in place of X-Frame-Options: DENY.
+    # Default is no list: framing is refused.
+    #frame_ancestors=https://dashboard.example.com
 
 The server options are detailed in the next section.
 
@@ -256,6 +266,16 @@ allowed to make cross-origin requests (methods ``GET`` and ``POST``, request
 headers ``Authorization`` and ``Content-Type``).
 ``cors_allow_credentials`` (default ``False``) is ignored when the list
 contains ``*``, which the CORS specification forbids.
+
+**Clickjacking.** Every response carries ``X-Frame-Options: DENY``, so no web
+page can embed the WebUI. ``frame_ancestors`` lists the origins allowed to
+embed it instead (a self-hosted dashboard such as Organizr): with the key set,
+the server sends ``Content-Security-Policy: frame-ancestors`` with those
+sources and drops the ``X-Frame-Options`` header, a browser that reads both
+following the CSP. Each entry is a CSP source: an origin
+(``https://dashboard.example.com``), a host or wildcard (``*.home.example``),
+or ``'self'``. An entry that is none of those is ignored with a warning; when
+no valid source is left, framing stays denied.
 
 **Configuration endpoint.** ``/api/5/config`` serves the configuration. When
 no password is set, it only exposes the options the WebUI needs
