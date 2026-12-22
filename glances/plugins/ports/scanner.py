@@ -222,7 +222,9 @@ class ThreadScanner(threading.Thread):
         try:
             ret = _socket.connect_ex((ip, int(port['port'])))
         except Exception as e:
+            # For example the name of the host does not resolve (anymore)
             logger.debug(f"{self.plugin_name}: Error while scanning port {port} ({e})")
+            port['status'] = False
         else:
             if ret == 0:
                 port['status'] = counter.get()
