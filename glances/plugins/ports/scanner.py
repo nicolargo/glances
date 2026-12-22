@@ -123,12 +123,20 @@ class ThreadScanner(threading.Thread):
         return self._port_scan_tcp(port)
 
     def _resolv_name(self, hostname):
-        """Convert hostname to IP address."""
+        """Convert hostname to IP address.
+
+        IPv4 is tried first (as before). gethostbyname() only knows IPv4, so
+        an IPv6 address or a name with only an IPv6 (AAAA) record is then
+        resolved with getaddrinfo().
+        """
         ip = hostname
         try:
             ip = socket.gethostbyname(hostname)
-        except Exception as e:
-            logger.debug(f"{self.plugin_name}: Cannot convert {hostname} to IP address ({e})")
+        except Exception:
+            try:
+                ip = socket.getaddrinfo(hostname, None, socket.AF_INET6, socket.SOCK_STREAM)[0][4][0]
+            except Exception as e:
+                logger.debug(f"{self.plugin_name}: Cannot convert {hostname} to IP address ({e})")
         return ip
 
     def _port_scan_icmp(self, port):
@@ -197,15 +205,19 @@ class ThreadScanner(threading.Thread):
         # connect_ex raised UnboundLocalError into the "Error while scanning
         # port" handler and the finally clause then raised it again, this time
         # with nothing to catch it.
+        #
+        # The address family follows the resolved address, so IPv6 hosts are
+        # scanned too (an AF_INET socket cannot connect to them).
+        ip = self._resolv_name(port['host'])
+        family = socket.AF_INET6 if isinstance(ip, str) and ":" in ip else socket.AF_INET
         try:
-            _socket = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+            _socket = socket.socket(family, socket.SOCK_STREAM)
             _socket.settimeout(port['timeout'])
         except Exception as e:
             logger.debug(f"{self.plugin_name}: Error while creating scanning socket ({e})")
             return ret
 
         # Scan port
-        ip = self._resolv_name(port['host'])
         counter = Counter()
         try:
             ret = _socket.connect_ex((ip, int(port['port'])))
