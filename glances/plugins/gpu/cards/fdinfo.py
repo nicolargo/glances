@@ -106,6 +106,9 @@ class ProcessSampler:
         # False when the last scan could not read every process (not root): a process
         # missing from the result may still use the GPU.
         self.complete = True
+        # The processes of the last scan whose file descriptors could be read: one of them
+        # missing from the result uses no GPU, any other may.
+        self.inspected: set[int] = set()
 
     def _attribute(self, record: dict) -> Device | None:
         """Return the device an fdinfo record belongs to."""
@@ -116,38 +119,43 @@ class ProcessSampler:
         same_driver = [d for d in self.devices if d.driver == record['driver']]
         return same_driver[0] if len(same_driver) == 1 else None
 
-    def _read_fd(self, pid: str, fd: str) -> dict | None:
-        """Return the DRM client record of one fd, or None (not a DRM fd, or unreadable)."""
+    def _read_fd(self, pid: str, fd: str) -> tuple[dict | None, bool]:
+        """Return (the DRM client record of one fd or None, False if it was unreadable for lack of permission)."""
         try:
             # One readlink is far cheaper than reading the fdinfo of every fd.
             if not os.readlink(os.path.join(self.proc_root, pid, 'fd', fd)).startswith(DRM_DEV_PREFIX):
-                return None
+                return None, True
             with open(os.path.join(self.proc_root, pid, 'fdinfo', fd)) as f:
-                return parse_client(f.read())
+                return parse_client(f.read()), True
         except PermissionError:
-            self.complete = False
+            return None, False
         except OSError:
             # The fd was closed mid-scan.
-            pass
-        return None
+            return None, True
 
-    def _read_process(self, pid: str) -> list[dict]:
-        """Return the DRM client records of every fd of a process."""
+    def _read_process(self, pid: str) -> tuple[list[dict], bool]:
+        """Return (the DRM client records of every fd of a process, False if some were unreadable)."""
         try:
             fds = os.listdir(os.path.join(self.proc_root, pid, 'fd'))
         except PermissionError:
             # Belongs to another user.
-            self.complete = False
-            return []
+            return [], False
         except OSError:
             # The process exited.
-            return []
-        return [record for fd in fds if (record := self._read_fd(pid, fd)) is not None]
+            return [], True
+        records, readable = [], True
+        for fd in fds:
+            record, fd_readable = self._read_fd(pid, fd)
+            readable = readable and fd_readable
+            if record is not None:
+                records.append(record)
+        return records, readable
 
     def _scan(self) -> dict[tuple[int, str], dict]:
         """Return {(pid, gpu_id): {engine_ns, mem_local, mem_system}} for every visible client."""
         found: dict[tuple[int, str], dict] = {}
         self.complete = True
+        self.inspected = set()
         seen_clients: set[tuple[str, str | None, str]] = set()
         try:
             pids = [p for p in os.listdir(self.proc_root) if p.isdigit()]
@@ -157,7 +165,12 @@ class ProcessSampler:
             return found
 
         for pid in pids:
-            for record in self._read_process(pid):
+            records, readable = self._read_process(pid)
+            if readable:
+                self.inspected.add(int(pid))
+            else:
+                self.complete = False
+            for record in records:
                 if (device := self._attribute(record)) is None:
                     continue
                 # The same client shows up on every fd sharing it (dup, fork).

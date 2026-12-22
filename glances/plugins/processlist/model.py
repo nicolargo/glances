@@ -269,12 +269,14 @@ class PluginModel(ProcessListModelBase):
         # Columns only when a GPU is there and `[gpu] disable_processes` is off.
         self._gpu_columns = bool(processes is not None and payload.get("data"))
         if self._gpu_columns:
+            complete = bool(payload.get("processes_complete"))
+            inspected = set(payload.get("processes_inspected") or ())
             for item in items:
                 usage = processes.get(item.get("pid"))
                 if usage:
                     item["gpu_percent"] = usage["proc"]
                     item["gpu_memory_percent"] = usage["mem"]
-                elif payload.get("processes_complete"):
-                    # Every process was inspected and this one is not on the GPU: it uses none.
+                elif complete or item.get("pid") in inspected:
+                    # This process was inspected and is not on the GPU: it uses none.
                     item["gpu_percent"] = item["gpu_memory_percent"] = 0.0
         return items

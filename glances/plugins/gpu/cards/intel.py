@@ -110,6 +110,11 @@ class IntelGPU:
         """False when the last per-process scan could not read every process."""
         return self._sampler.complete
 
+    @property
+    def inspected_pids(self):
+        """The processes the last scan could read (None when it read them all)."""
+        return None if self._sampler.complete else self._sampler.inspected
+
     def get_process_stats(self):
         """Get the per-process GPU usage (from the DRM fdinfo of each process)."""
         if not self.device_folders:
@@ -122,6 +127,7 @@ class IntelGPU:
             aggregate_fdinfo(self.proc_root_folder, self.device_folders, scan)
         gpu_ids = {device: f'intel{index}' for index, (device, _driver, _pdev) in enumerate(self.device_folders)}
         self._sampler.complete = scan['complete']
+        self._sampler.inspected = scan['inspected']
         return self._sampler.stats_from(
             {
                 (pid, gpu_ids[device]): {
@@ -511,6 +517,24 @@ def _read_drm_record(proc_root: str, pid: str, fd: str) -> tuple[dict | None, bo
     return parse_fdinfo(text), True
 
 
+def _read_process_records(proc_root: str, pid: str) -> tuple[list[dict], bool]:
+    """Return (the DRM fdinfo records of a process, False if some of its fds were unreadable)."""
+    try:
+        fds = os.listdir(os.path.join(proc_root, pid, 'fd'))
+    except PermissionError:
+        return [], False
+    except OSError:
+        # Process exited mid-scan, or not a process directory.
+        return [], True
+    records, readable = [], True
+    for fd in fds:
+        record, fd_readable = _read_drm_record(proc_root, pid, fd)
+        readable = readable and fd_readable
+        if record is not None:
+            records.append(record)
+    return records, readable
+
+
 def aggregate_fdinfo(
     proc_root: str,
     device_folders: list[tuple[str, str | None, str | None]],
@@ -531,12 +555,13 @@ def aggregate_fdinfo(
 
     When ``scan`` is given, the same pass also fills it with the per-process
     view, so that nothing has to walk /proc a second time: ``processes``
-    ({(pid, device folder): the counters above}) and ``complete`` (False when
-    a process could not be inspected).
+    ({(pid, device folder): the counters above}), ``complete`` (False when
+    a process could not be inspected) and ``inspected`` (the pids that could).
     """
     per_process: dict[tuple[int, str], dict] = {}
+    inspected: set[int] = set()
     if scan is not None:
-        scan.update(processes=per_process, complete=False)
+        scan.update(processes=per_process, complete=False, inspected=inspected)
     if not device_folders or not os.path.isdir(proc_root):
         return {}
 
@@ -555,19 +580,13 @@ def aggregate_fdinfo(
     for pid in pids:
         if not pid.isdigit():
             continue
-        fd_dir = os.path.join(proc_root, pid, 'fd')
-        try:
-            fds = os.listdir(fd_dir)
-        except PermissionError:
+        records, readable = _read_process_records(proc_root, pid)
+        if readable:
+            inspected.add(int(pid))
+        else:
             complete = False
-            continue
-        except OSError:
-            # Process exited mid-scan, or not a process directory.
-            continue
-        for fd in fds:
-            record, readable = _read_drm_record(proc_root, pid, fd)
-            complete = complete and readable
-            if record is None or record['driver'] not in SUPPORTED_DRIVERS:
+        for record in records:
+            if record['driver'] not in SUPPORTED_DRIVERS:
                 continue
 
             target = _attribute_record(record, pdev_to_device, single_device_per_driver)

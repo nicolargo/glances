@@ -95,6 +95,11 @@ class AmdGPU:
         """False when the last per-process scan could not read every process."""
         return self._sampler.complete
 
+    @property
+    def inspected_pids(self):
+        """The processes the last scan could read (None when it read them all)."""
+        return None if self._sampler.complete else self._sampler.inspected
+
     def get_process_stats(self):
         """Get the per-process GPU usage (from the DRM fdinfo of each process)."""
         return self._sampler.get_process_stats()

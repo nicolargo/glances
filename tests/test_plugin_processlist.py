@@ -603,3 +603,32 @@ class TestGpuColumns:
         ):
             await PluginModel(store, config).update()
         assert "gpu_percent" not in store.get("processlist")["data"][0]
+
+    async def test_a_process_the_scan_could_read_uses_no_gpu_without_root(self, store, config):
+        await store.set(
+            "gpu",
+            {
+                "data": [{"gpu_id": "g0"}],
+                "processes": {1: {"proc": 30.0, "mem": 5.0}},
+                "processes_complete": False,
+                "processes_inspected": [1, 2],
+            },
+        )
+        payload = await self._update(store, config)
+        by_pid = {p["pid"]: p for p in payload["data"]}
+        assert by_pid[2]["gpu_percent"] == 0.0
+        assert by_pid[2]["gpu_memory_percent"] == 0.0
+
+    async def test_a_process_the_scan_could_not_read_stays_unknown(self, store, config):
+        await store.set(
+            "gpu",
+            {
+                "data": [{"gpu_id": "g0"}],
+                "processes": {1: {"proc": 30.0, "mem": 5.0}},
+                "processes_complete": False,
+                "processes_inspected": [1],
+            },
+        )
+        by_pid = {p["pid"]: p for p in (await self._update(store, config))["data"]}
+        assert by_pid[1]["gpu_percent"] == 30.0
+        assert "gpu_percent" not in by_pid[2]

@@ -470,3 +470,82 @@ async def test_the_gpu_plugin_collects_the_cards_before_their_processes(store, c
     plugin._backends = [Ordered([])]
     await plugin.update()
     assert calls == ['device', 'process']
+
+
+class TestInspectedProcesses:
+    """A process the scan could read and did not find on the GPU uses none; any other may."""
+
+    @staticmethod
+    def _hide(path):
+        path.chmod(0)
+        if os.access(path, os.R_OK):
+            path.chmod(0o755)
+            pytest.skip("permissions are not enforced (root)")
+
+    def test_the_sampler_lists_the_processes_it_could_read(self, tmp_path):
+        sampler = ProcessSampler([Device('amd0', 'amdgpu', None, lambda *_: None)], str(tmp_path))
+        _fake_proc(tmp_path, 100, AMD_FDINFO.format(gfx=1))
+        (tmp_path / '200' / 'fd').mkdir(parents=True)
+        (tmp_path / '300' / 'fd').mkdir(parents=True)
+        self._hide(tmp_path / '300' / 'fd')
+        try:
+            sampler.get_process_stats()
+            assert sampler.inspected == {100, 200}
+            assert sampler.complete is False
+        finally:
+            (tmp_path / '300' / 'fd').chmod(0o755)
+
+    def test_a_readable_system_inspects_everything(self, tmp_path):
+        sampler = ProcessSampler([Device('amd0', 'amdgpu', None, lambda *_: None)], str(tmp_path))
+        _fake_proc(tmp_path, 100, AMD_FDINFO.format(gfx=1))
+        (tmp_path / '200' / 'fd').mkdir(parents=True)
+        sampler.get_process_stats()
+        assert sampler.complete is True
+        assert sampler.inspected == {100, 200}
+
+    @pytest.mark.skipif(not LINUX, reason="sysfs / procfs only")
+    def test_the_shared_intel_scan_lists_them_too(self, tmp_path):
+        backend = IntelGPU(drm_root_folder=INTEL_DRM_ROOT, proc_root_folder=str(tmp_path))
+        _fake_proc(tmp_path, 100, INTEL_FDINFO.format(client=1, system=1, render=1))
+        (tmp_path / '300' / 'fd').mkdir(parents=True)
+        self._hide(tmp_path / '300' / 'fd')
+        try:
+            backend.get_device_stats()
+            backend.get_process_stats()
+            assert backend.inspected_pids == {100}
+            assert backend.process_view_complete is False
+        finally:
+            (tmp_path / '300' / 'fd').chmod(0o755)
+
+    @pytest.mark.skipif(not LINUX, reason="sysfs / procfs only")
+    def test_a_complete_view_has_no_list(self, tmp_path):
+        backend = IntelGPU(drm_root_folder=INTEL_DRM_ROOT, proc_root_folder=str(tmp_path))
+        _fake_proc(tmp_path, 100, INTEL_FDINFO.format(client=1, system=1, render=1))
+        backend.get_device_stats()
+        backend.get_process_stats()
+        assert backend.inspected_pids is None
+
+    @pytest.mark.asyncio
+    async def test_the_plugin_keeps_the_processes_every_partial_backend_could_read(self, store, config):
+        class Partial(_Backend):
+            process_view_complete = False
+
+            def __init__(self, inspected):
+                super().__init__([])
+                self.inspected_pids = inspected
+
+        plugin = GpuModel(store, config)
+        # A complete backend (NVML-like) does not narrow the list.
+        plugin._backends = [_Backend([]), Partial({1, 2, 3}), Partial({2, 3, 4})]
+        await plugin.update()
+        payload = store.get("gpu")
+        assert payload["processes_complete"] is False
+        assert payload["processes_inspected"] == [2, 3]
+
+    @pytest.mark.asyncio
+    async def test_a_complete_view_publishes_no_list(self, store, config):
+        plugin = GpuModel(store, config)
+        plugin._backends = [_Backend([])]
+        await plugin.update()
+        assert store.get("gpu")["processes_complete"] is True
+        assert "processes_inspected" not in store.get("gpu")

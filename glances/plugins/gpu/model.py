@@ -128,6 +128,7 @@ class PluginModel(GlancesPluginBase[list]):
         self._disable_processes: bool = self.config.get("gpu", "disable_processes", False)
         self._processes: dict[int, dict[str, float | None]] = {}
         self._processes_complete: bool = True
+        self._processes_inspected: list[int] = []
         self._hide_temperature: bool | None = None
         if self.config.get_value("gpu", "hide_temperature") is not None:
             self._hide_temperature = self.config.get("gpu", "hide_temperature", False)
@@ -180,6 +181,9 @@ class PluginModel(GlancesPluginBase[list]):
             self._processes = await asyncio.to_thread(self._collect_processes)
             # NVML lists every process; the DRM fdinfo of other users' processes needs root.
             self._processes_complete = all(getattr(b, "process_view_complete", True) for b in self._backends)
+            # Without root, the processes every backend could read: any other one may use the GPU.
+            views = [b.inspected_pids for b in self._backends if getattr(b, "inspected_pids", None) is not None]
+            self._processes_inspected = sorted(set.intersection(*views)) if views else []
         return cards
 
     def _add_metadata(self) -> None:
@@ -189,6 +193,8 @@ class PluginModel(GlancesPluginBase[list]):
         if not self._disable_processes:
             self._metadata["processes"] = self._processes
             self._metadata["processes_complete"] = self._processes_complete
+            if not self._processes_complete:
+                self._metadata["processes_inspected"] = self._processes_inspected
 
     def stop(self) -> None:
         # v4 `exit()`: close each card API (nvmlShutdown...); one failing keeps the others closing.
