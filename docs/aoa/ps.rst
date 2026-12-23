@@ -256,15 +256,27 @@ and press:
 Process actions are not available in the accumulated per program view.
 
 .. note::
-    Limit for CPU and MEM percent values can be overwritten in the
-    configuration file under the ``[processlist]`` section with the
-    ``cpu_percent_<level>`` and ``memory_percent_<level>`` keys (default
-    values: 50/70/90). It is also possible to define limit for Nice and
-    Status values (comma-separated list).
-    For example: nice_warning=-20,-19,-18 or status_critical=Z,D
+    The ``[processlist]`` section sets the CPU and MEM thresholds with
+    ``cpu_percent_<level>`` and ``memory_percent_<level>`` (defaults of 50, 70
+    and 90 percent). Nice and Status accept comma-separated values such
+    as ``nice_warning=-20,-19,-18`` and ``status_critical=Z,D``.
 
-    Limits are only used to colour the processes list: no alert is
-    raised for a single process.
+    To highlight process owners in the USER column of the terminal and
+    WebUI, list their full usernames under the desired colour level
+    (``ok``, ``careful``, ``warning`` or ``critical``).
+
+    .. code-block:: ini
+
+        [processlist]
+        username_warning=backup,postgres
+        username_critical=root
+
+    Glances matches names case-sensitively before shortening them for
+    display. Unlisted names keep the default colour. As with other limits,
+    the limits API includes the configured names.
+
+    These settings only colour the process list. They do not raise alerts
+    for individual processes.
 
 Accumulated per program — key 'j'
 ---------------------------------

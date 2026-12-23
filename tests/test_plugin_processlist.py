@@ -207,6 +207,38 @@ async def test_user_can_override_cpu_percent_threshold(tmp_path, monkeypatch, st
 # ---------------------------------------------------------- categorical thresholds
 
 
+async def test_username_levels_match_full_names_before_display_truncation(tmp_path, monkeypatch, store):
+    config = _config_with(
+        tmp_path,
+        monkeypatch,
+        "[processlist]\nusername_warning=backup,administrator\nusername_critical=root\n",
+    )
+    plugin = PluginModel(store, config)
+    procs = [
+        _proc(pid=1, username="administrator"),
+        _proc(pid=2, username="administrative"),  # Same displayed prefix as administrator.
+        _proc(pid=3, username="root"),
+        _proc(pid=4, username="Root"),
+        _proc(pid=5, username=None),
+    ]
+    with patch("glances.plugins.processlist.model.glances_processes.get_list", return_value=procs):
+        await plugin.update()
+    levels = store.get("processlist")["_levels"]
+    assert {pid: row["username"] for pid, row in levels.items() if "username" in row} == {
+        1: {"level": "warning", "prominent": False},
+        3: {"level": "critical", "prominent": False},
+    }
+
+
+async def test_username_has_no_default_level(store, config):
+    plugin = PluginModel(store, config)
+    with patch(
+        "glances.plugins.processlist.model.glances_processes.get_list", return_value=[_proc(pid=1, username="root")]
+    ):
+        await plugin.update()
+    assert "username" not in store.get("processlist")["_levels"][1]
+
+
 async def test_status_categorical_threshold_from_config(tmp_path, monkeypatch, store):
     """`status_critical=Z,D` should mark zombies as critical.
 

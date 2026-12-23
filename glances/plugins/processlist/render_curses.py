@@ -39,8 +39,8 @@ Columns:
 - ``Command``         — v4 ``split_cmdline`` pattern: command name in **bold**,
   arguments in default colour. Falls back to ``[name]`` for kernel threads.
 
-Status / nice cells inherit the ``_levels`` colour when configured
-(``status_critical=Z,D`` / ``nice_warning=…`` in ``[processlist]``).
+USER, NI and S cells inherit the ``_levels`` colour when configured
+in ``[processlist]``.
 
 Limit: top 20 processes (engine returns the full sorted list).
 """
@@ -825,7 +825,7 @@ def render(
             Cell(text=_format_bytes(_memory_info_field(item, "vms"), _W_VIRT)),
             Cell(text=_format_bytes(_memory_info_field(item, "rss"), _W_RES)),
             Cell(text=_format_int(pid, pid_width)),
-            Cell(text=_format_username(item.get("username"))),
+            _level_text_cell(_format_username(item.get("username")), pid_levels.get("username")),
             Cell(text=_format_int(item.get("num_threads"), _W_THR)),
             _level_text_cell(nice_text, pid_levels.get("nice")),
             _level_text_cell(status_letter, pid_levels.get("status")),

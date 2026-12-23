@@ -66,6 +66,9 @@ class PluginModel(ProcessListModelBase):
         "username": {
             "description": "Process owner (user name).",
             "unit": "string",
+            "watched": True,
+            "threshold_type": "categorical",
+            "prominent": False,
         },
         "status": {
             "description": "Process status (single letter — S sleeping, R running, etc.).",
