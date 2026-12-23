@@ -32,6 +32,8 @@ def test_the_processlist_widths_match_the_terminal_renderer():
     assert _width_map("PROCESS_COL_WIDTHS") == {
         "CPU%": processlist._W_CPU,
         "MEM%": processlist._W_MEM,
+        "GPU%": processlist._W_GPU,
+        "GMEM%": processlist._W_GPU,
         "VIRT": processlist._W_VIRT,
         "RES": processlist._W_RES,
         "PID": processlist._W_PID_DEFAULT,

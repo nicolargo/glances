@@ -3738,7 +3738,8 @@ def test_the_column_box_reserves_the_separator_inside_it():
     source = widths_path.read_text()
     order_match = re.search(r"export const FIXED_COL_KEYS\s*=\s*\[(.*?)\];", source, re.S)
     assert order_match, f"FIXED_COL_KEYS is not exported from {widths_path}"
-    keys = re.findall(r'"([^"]+)"', order_match.group(1))
+    # This fixture's host has no GPU: its columns are not painted (see the processlist-gpu scenario).
+    keys = [k for k in re.findall(r'"([^"]+)"', order_match.group(1)) if k not in ("GPU%", "GMEM%")]
     widths_match = re.search(r"export const WEBUI_COL_WIDTHS\s*=\s*\{(.*?)\};", source, re.S)
     assert widths_match, f"WEBUI_COL_WIDTHS is not exported from {widths_path}"
     content_widths = {k: int(v) for k, v in re.findall(r'"([^"]+)"\s*:\s*(\d+)', widths_match.group(1))}
@@ -3754,6 +3755,25 @@ def test_the_column_box_reserves_the_separator_inside_it():
         assert declared == f"calc({expected} * var(--gl-col))", (
             f"{key}: got {declared!r}, expected content ({content_widths[key]}) + {separator} separator = {expected}"
         )
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="node not available")
+def test_the_gpu_columns_follow_mem_when_the_server_publishes_them():
+    payload = _run_render_probe("processlist-gpu")
+    headers = payload["pluginColumnHeaders"]["processlist"]
+    assert headers[:4] == ["CPU%", "MEM%", "GPU%", "GMEM%"]
+    rows = payload["pluginRowGroups"]["processlist"][0]
+    assert rows[0][2:4] == ["45.0%", "12.5%"]
+    # The process that does not use the GPU shows no figure, not a made-up one.
+    assert rows[1][2] != "45.0%"
+    # 5 content + 1 for the `%` the TUI omits + 2 separator, as MEM%.
+    assert payload["pluginColWidths"]["processlist"][2:4] == ["calc(8 * var(--gl-col))"] * 2
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="node not available")
+def test_the_gpu_columns_are_absent_without_gpu_data():
+    headers = _run_render_probe("processlist-wide")["pluginColumnHeaders"]["processlist"]
+    assert "GPU%" not in headers and "GMEM%" not in headers
 
 
 @pytest.mark.skipif(shutil.which("node") is None, reason="node not available")

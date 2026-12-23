@@ -545,3 +545,90 @@ async def test_disable_virtual_memory_reaches_the_api_payload(tmp_path, monkeypa
     assert payload["disable_virtual_memory"] is True
     # Display only: the collected data still carries the virtual size.
     assert payload["data"][0]["memory_info"]
+
+
+# ---------------------------------------------------------- GPU columns
+
+
+class TestGpuColumns:
+    @staticmethod
+    def _procs():
+        return [{"pid": 1, "name": "a"}, {"pid": 2, "name": "b"}]
+
+    async def _update(self, store, config):
+        with patch("glances.plugins.processlist.model.glances_processes.get_list", return_value=self._procs()):
+            await PluginModel(store, config).update()
+        return store.get("processlist")
+
+    async def test_gpu_usage_is_merged_by_pid(self, store, config):
+        await store.set("gpu", {"data": [{"gpu_id": "g0"}], "processes": {1: {"proc": 30.0, "mem": 12.5}}})
+        payload = await self._update(store, config)
+        by_pid = {p["pid"]: p for p in payload["data"]}
+        assert by_pid[1]["gpu_percent"] == 30.0
+        assert by_pid[1]["gpu_memory_percent"] == 12.5
+        assert "gpu_percent" not in by_pid[2]
+        assert payload["gpu_columns"] is True
+
+    async def test_no_gpu_plugin_data_means_no_columns(self, store, config):
+        payload = await self._update(store, config)
+        assert payload["gpu_columns"] is False
+        assert all("gpu_percent" not in p for p in payload["data"])
+
+    async def test_a_host_without_gpu_has_no_columns(self, store, config):
+        await store.set("gpu", {"data": [], "processes": {}})
+        assert (await self._update(store, config))["gpu_columns"] is False
+
+    async def test_disabled_collection_means_no_columns(self, store, config):
+        await store.set("gpu", {"data": [{"gpu_id": "g0"}]})
+        assert (await self._update(store, config))["gpu_columns"] is False
+
+    async def test_a_process_off_the_gpu_uses_none_when_the_view_is_complete(self, store, config):
+        await store.set(
+            "gpu",
+            {"data": [{"gpu_id": "g0"}], "processes": {1: {"proc": 30.0, "mem": 5.0}}, "processes_complete": True},
+        )
+        with patch(
+            "glances.plugins.processlist.model.glances_processes.get_list",
+            return_value=[{"pid": 1, "name": "a"}, {"pid": 2, "name": "b"}],
+        ):
+            await PluginModel(store, config).update()
+        by_pid = {p["pid"]: p for p in store.get("processlist")["data"]}
+        assert by_pid[2]["gpu_percent"] == 0.0
+        assert by_pid[2]["gpu_memory_percent"] == 0.0
+
+    async def test_a_process_off_the_gpu_stays_unknown_when_the_view_is_partial(self, store, config):
+        await store.set("gpu", {"data": [{"gpu_id": "g0"}], "processes": {}, "processes_complete": False})
+        with patch(
+            "glances.plugins.processlist.model.glances_processes.get_list", return_value=[{"pid": 2, "name": "b"}]
+        ):
+            await PluginModel(store, config).update()
+        assert "gpu_percent" not in store.get("processlist")["data"][0]
+
+    async def test_a_process_the_scan_could_read_uses_no_gpu_without_root(self, store, config):
+        await store.set(
+            "gpu",
+            {
+                "data": [{"gpu_id": "g0"}],
+                "processes": {1: {"proc": 30.0, "mem": 5.0}},
+                "processes_complete": False,
+                "processes_inspected": [1, 2],
+            },
+        )
+        payload = await self._update(store, config)
+        by_pid = {p["pid"]: p for p in payload["data"]}
+        assert by_pid[2]["gpu_percent"] == 0.0
+        assert by_pid[2]["gpu_memory_percent"] == 0.0
+
+    async def test_a_process_the_scan_could_not_read_stays_unknown(self, store, config):
+        await store.set(
+            "gpu",
+            {
+                "data": [{"gpu_id": "g0"}],
+                "processes": {1: {"proc": 30.0, "mem": 5.0}},
+                "processes_complete": False,
+                "processes_inspected": [1],
+            },
+        )
+        by_pid = {p["pid"]: p for p in (await self._update(store, config))["data"]}
+        assert by_pid[1]["gpu_percent"] == 30.0
+        assert "gpu_percent" not in by_pid[2]

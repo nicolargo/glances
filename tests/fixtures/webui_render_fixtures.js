@@ -1652,6 +1652,18 @@ const PROCESSLIST_WIDE_FIXTURE = {
 };
 ALL_FIXTURES["processlist-wide"] = { processlist: PROCESSLIST_WIDE_FIXTURE };
 
+// The same list on a host whose `gpu` plugin published per-process usage
+// (`gpu_columns`): one process uses the GPU, the other does not.
+ALL_FIXTURES["processlist-gpu"] = {
+	processlist: {
+		...PROCESSLIST_WIDE_FIXTURE,
+		gpu_columns: true,
+		data: PROCESSLIST_WIDE_FIXTURE.data.map((item, i) =>
+			i === 0 ? { ...item, gpu_percent: 45.0, gpu_memory_percent: 12.5 } : item,
+		),
+	},
+};
+
 // programlist (task 8): the per-program aggregation. Same shape as
 // PROCESSLIST_FIXTURE above with `pid` replaced by `nprocs` (no single pid --
 // programlist/model.py: the engine sets `pid='_'` on the aggregated row)
@@ -1796,6 +1808,7 @@ const BLOCK_WIDTH_FIXTURES = {
 	"containers-narrow": { containers: { available: 300, content: 2000 } },
 	// Fits as it is: every column survives (processlist_columns.js).
 	"processlist-wide": { processlist: { available: 1400, content: 900 } },
+	"processlist-gpu": { processlist: { available: 1400, content: 900 } },
 	// 2000 - 8*150 = 800 > 200: the cascade runs to its last step (only 8
 	// droppable columns here, one fewer than containers' 9), so all eight go
 	// and only CPU% / MEM% / R/s / W/s / Command survive -- Command being the

@@ -72,6 +72,20 @@ or to show it for every card, AMD and Intel included:
 The temperature stays available in the API and in the exports, and its
 thresholds still apply.
 
+The process list also shows what each process uses on the GPU, in the ``GPU%``
+and ``GMEM%`` columns (GPU processor and GPU memory, as a percentage of the
+card). It is available for NVIDIA (NVML), AMD and Intel cards. A process using
+several GPUs reports the one it uses the most. AMD and Intel read the DRM
+``fdinfo`` of each process, so a process of another user is only visible when
+Glances runs as root; the percentage of a process needs two refreshes to show.
+The columns are hidden when no GPU is detected. To stop collecting them (on AMD
+and Intel this scans ``/proc/*/fdinfo``) and hide the columns:
+
+.. code-block:: ini
+
+    [gpu]
+    disable_processes=True
+
 You can change the threshold limits in the configuration file:
 
 .. code-block:: ini

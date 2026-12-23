@@ -41,6 +41,7 @@ import time
 from glances.globals import LINUX
 from glances.logger import logger
 from glances.plugins.gpu.cards.arm import _parse_meminfo, _parse_memory
+from glances.plugins.gpu.cards.fdinfo import Device, ProcessSampler
 
 DRM_ROOT_FOLDER: str = '/sys/class/drm'
 PROC_ROOT_FOLDER: str = '/proc'
@@ -85,16 +86,69 @@ class IntelGPU:
             self.device_folders = get_device_list(drm_root_folder)
         # State for delta-based proc% computation
         self._last_sample: dict[str, tuple[int, int]] = {}
+        # The per-process view of the last get_device_stats walk, until get_process_stats takes it.
+        self._pending_scan: dict | None = None
+        self._sampler = ProcessSampler(
+            [
+                Device(
+                    gpu_id=f'intel{index}',
+                    driver=driver,
+                    pdev=pdev,
+                    mem_percent=functools.partial(
+                        get_process_mem_percent, device, os.path.join(proc_root_folder, 'meminfo')
+                    ),
+                )
+                for index, (device, driver, pdev) in enumerate(self.device_folders)
+            ],
+            proc_root_folder,
+        )
 
     def exit(self):
         """Close Intel GPU class."""
 
+    @property
+    def process_view_complete(self):
+        """False when the last per-process scan could not read every process."""
+        return self._sampler.complete
+
+    @property
+    def inspected_pids(self):
+        """The processes the last scan could read (None when it read them all)."""
+        return None if self._sampler.complete else self._sampler.inspected
+
+    def get_process_stats(self):
+        """Get the per-process GPU usage (from the DRM fdinfo of each process)."""
+        if not self.device_folders:
+            return []
+        # The walk of /proc is the expensive part and get_device_stats just did it:
+        # use its result, once. Without a device scan first, walk it here.
+        scan, self._pending_scan = self._pending_scan, None
+        if scan is None:
+            scan = {}
+            aggregate_fdinfo(self.proc_root_folder, self.device_folders, scan)
+        gpu_ids = {device: f'intel{index}' for index, (device, _driver, _pdev) in enumerate(self.device_folders)}
+        self._sampler.complete = scan['complete']
+        self._sampler.inspected = scan['inspected']
+        return self._sampler.stats_from(
+            {
+                (pid, gpu_ids[device]): {
+                    'engine_ns': usage['engine_total_ns'],
+                    'mem_local': usage['mem_local_bytes'],
+                    'mem_system': usage['mem_system_bytes'],
+                }
+                for (pid, device), usage in scan['processes'].items()
+            }
+        )
+
     def get_device_stats(self):
         """Get Intel GPU stats."""
+        self._pending_scan = None
         if not self.device_folders:
             return []
 
-        per_device = aggregate_fdinfo(self.proc_root_folder, self.device_folders)
+        scan: dict = {}
+        per_device = aggregate_fdinfo(self.proc_root_folder, self.device_folders, scan)
+        self._pending_scan = scan
 
         stats = []
 
@@ -246,6 +300,16 @@ def get_mem(device_folder: str, snapshot: dict | None, meminfo_path: str = '/pro
     if not capacity or used > capacity:
         return None
     return round(used / capacity * 100)
+
+
+def get_process_mem_percent(device_folder: str, meminfo_path: str, local_bytes: int, system_bytes: int) -> float | None:
+    """Return the memory of a process in % of the card memory (same rules as get_mem)."""
+    if local_bytes > 0:
+        capacity, used = get_local_mem_capacity(device_folder), local_bytes
+    else:
+        capacity, used = get_system_mem_capacity(meminfo_path), system_bytes
+    # Without resizable BAR the aperture is smaller than VRAM: as in get_mem, no valid percentage.
+    return used / capacity * 100 if capacity and used <= capacity else None
 
 
 def get_system_mem_capacity(meminfo_path: str = '/proc/meminfo') -> int | None:
@@ -440,9 +504,48 @@ def _attribute_record(
     return single_device_per_driver.get(record['driver'])
 
 
+def _read_drm_record(proc_root: str, pid: str, fd: str) -> tuple[dict | None, bool]:
+    """Return (the parsed fdinfo of a DRM fd or None, False if it was unreadable for lack of permission)."""
+    # Only DRM fds carry engine counters: one readlink is far cheaper
+    # than opening and reading the fdinfo of every fd on the system.
+    try:
+        if not os.readlink(os.path.join(proc_root, pid, 'fd', fd)).startswith(DRM_DEV_PREFIX):
+            return None, True
+    except OSError:
+        # fd closed mid-scan.
+        return None, True
+    try:
+        with open(os.path.join(proc_root, pid, 'fdinfo', fd)) as f:
+            text = f.read()
+    except PermissionError:
+        return None, False
+    except OSError:
+        return None, True
+    return parse_fdinfo(text), True
+
+
+def _read_process_records(proc_root: str, pid: str) -> tuple[list[dict], bool]:
+    """Return (the DRM fdinfo records of a process, False if some of its fds were unreadable)."""
+    try:
+        fds = os.listdir(os.path.join(proc_root, pid, 'fd'))
+    except PermissionError:
+        return [], False
+    except OSError:
+        # Process exited mid-scan, or not a process directory.
+        return [], True
+    records, readable = [], True
+    for fd in fds:
+        record, fd_readable = _read_drm_record(proc_root, pid, fd)
+        readable = readable and fd_readable
+        if record is not None:
+            records.append(record)
+    return records, readable
+
+
 def aggregate_fdinfo(
     proc_root: str,
     device_folders: list[tuple[str, str | None, str | None]],
+    scan: dict | None = None,
 ) -> dict[str, dict]:
     """Scan /proc/*/fdinfo/* and aggregate engine time per device folder.
 
@@ -456,7 +559,16 @@ def aggregate_fdinfo(
     engine time if it has no client), so an idle GPU reads 0 rather than
     unknown. If any process was unreadable the view is partial: devices
     without a visible client are left out and the caller falls back.
+
+    When ``scan`` is given, the same pass also fills it with the per-process
+    view, so that nothing has to walk /proc a second time: ``processes``
+    ({(pid, device folder): the counters above}), ``complete`` (False when
+    a process could not be inspected) and ``inspected`` (the pids that could).
     """
+    per_process: dict[tuple[int, str], dict] = {}
+    inspected: set[int] = set()
+    if scan is not None:
+        scan.update(processes=per_process, complete=False, inspected=inspected)
     if not device_folders or not os.path.isdir(proc_root):
         return {}
 
@@ -475,36 +587,12 @@ def aggregate_fdinfo(
     for pid in pids:
         if not pid.isdigit():
             continue
-        fd_dir = os.path.join(proc_root, pid, 'fd')
-        try:
-            fds = os.listdir(fd_dir)
-        except PermissionError:
+        records, readable = _read_process_records(proc_root, pid)
+        if readable:
+            inspected.add(int(pid))
+        else:
             complete = False
-            continue
-        except OSError:
-            # Process exited mid-scan, or not a process directory.
-            continue
-        for fd in fds:
-            # Only DRM fds carry engine counters: one readlink is far cheaper
-            # than opening and reading the fdinfo of every fd on the system.
-            try:
-                if not os.readlink(os.path.join(fd_dir, fd)).startswith(DRM_DEV_PREFIX):
-                    continue
-            except OSError:
-                # fd closed mid-scan.
-                continue
-            fd_path = os.path.join(proc_root, pid, 'fdinfo', fd)
-            try:
-                with open(fd_path) as f:
-                    text = f.read()
-            except PermissionError:
-                complete = False
-                continue
-            except OSError:
-                continue
-            record = parse_fdinfo(text)
-            if record is None:
-                continue
+        for record in records:
             if record['driver'] not in SUPPORTED_DRIVERS:
                 continue
 
@@ -518,9 +606,13 @@ def aggregate_fdinfo(
                 seen_clients.add(client_key)
 
             bucket = per_device.setdefault(target, _empty_bucket())
+            process_bucket = per_process.setdefault((int(pid), target), _empty_bucket())
             for key in bucket:
                 bucket[key] += record[key]
+                process_bucket[key] += record[key]
 
+    if scan is not None:
+        scan['complete'] = complete
     if complete:
         for device, _driver, _pdev in device_folders:
             per_device.setdefault(device, _empty_bucket())

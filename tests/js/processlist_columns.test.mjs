@@ -4,7 +4,19 @@ import { test } from "node:test";
 import { PROCESSLIST_DROP_ORDER, hiddenColumns } from "../../glances/outputs/static/js/processlist_columns.js";
 
 test("the drop order is the TUI's, in the TUI's order", () => {
-	assert.deepEqual(PROCESSLIST_DROP_ORDER, ["CPU", "VIRT", "TIME+", "RES", "USER", "PID", "THR", "S", "NI"]);
+	assert.deepEqual(PROCESSLIST_DROP_ORDER, [
+		"CPU",
+		"GMEM%",
+		"GPU%",
+		"VIRT",
+		"TIME+",
+		"RES",
+		"USER",
+		"PID",
+		"THR",
+		"S",
+		"NI",
+	]);
 });
 
 test("the columns the TUI never drops are absent from the order", () => {
@@ -57,4 +69,9 @@ test("the config's VIRT and the cascade's flags are unioned", () => {
 	assert.deepEqual(hidden, new Set(["VIRT", "TIME+"]));
 	// A column the config hid cannot come back through a cascade flag set.
 	assert.ok(hiddenColumns({ drop_VIRT: false }, true).has("VIRT"));
+});
+
+test("without GPU data the GPU columns are hidden, and only they", () => {
+	assert.deepEqual(hiddenColumns({}, false, true), new Set(["GPU%", "GMEM%"]));
+	assert.deepEqual(hiddenColumns({}, false, false), new Set());
 });

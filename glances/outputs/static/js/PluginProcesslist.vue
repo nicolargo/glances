@@ -47,6 +47,8 @@
 				`containers`: this renderer never puts one in its header row. -->
 				<th v-if="shows('CPU%')" class="gl-header gl-num" v-bind="sortAttrs('CPU%')">{{ cpuLabel }}</th>
 				<th v-if="shows('MEM%')" class="gl-header gl-num" v-bind="sortAttrs('MEM%')">MEM%</th>
+				<th v-if="shows('GPU%')" class="gl-header gl-num">GPU%</th>
+				<th v-if="shows('GMEM%')" class="gl-header gl-num">GMEM%</th>
 				<th v-if="shows('VIRT')" class="gl-header gl-num" v-bind="sortAttrs('VIRT')">VIRT</th>
 				<th v-if="shows('RES')" class="gl-header gl-num" v-bind="sortAttrs('RES')">RES</th>
 				<th v-if="shows('PID')" class="gl-header gl-num" v-bind="sortAttrs('PID')">PID</th>
@@ -95,6 +97,14 @@
 					<td v-if="shows('MEM%')" class="gl-num">
 						<span :class="cellClassFor(payload, item, 'memory_percent')">{{
 							formatPercent(item.memory_percent)
+						}}</span>
+					</td>
+					<td v-if="shows('GPU%')" class="gl-num">
+						<span :class="cellClassFor(payload, item, 'gpu_percent')">{{ formatPercent(item.gpu_percent) }}</span>
+					</td>
+					<td v-if="shows('GMEM%')" class="gl-num">
+						<span :class="cellClassFor(payload, item, 'gpu_memory_percent')">{{
+							formatPercent(item.gpu_memory_percent)
 						}}</span>
 					</td>
 					<td v-if="shows('VIRT')" class="gl-num"><span>{{ formatProcessBytes(memField(item, 'vms')) }}</span></td>
@@ -179,14 +189,25 @@ export default {
 		// already-hidden column frees nothing (the TUI removes it before its
 		// cascade for the same reason).
 		dropCascadeSteps() {
-			return dropCascade(PROCESSLIST_DROP_ORDER.filter((key) => !(this.disableVirtualMemory && key === "VIRT")));
+			return dropCascade(
+				PROCESSLIST_DROP_ORDER.filter(
+					(key) =>
+						!(this.disableVirtualMemory && key === "VIRT") &&
+						!(!this.showGpuColumns && (key === "GPU%" || key === "GMEM%")),
+				),
+			);
+		},
+		// `gpu_columns`, published as payload metadata: a GPU is present and
+		// `[gpu] disable_processes` is off.
+		showGpuColumns() {
+			return this.payload?.gpu_columns === true;
 		},
 		// `[processlist] disable_virtual_memory`, published as payload metadata.
 		disableVirtualMemory() {
 			return this.payload?.disable_virtual_memory === true;
 		},
 		hiddenColumns() {
-			return resolveHiddenColumns(this.dropFlags, this.disableVirtualMemory);
+			return resolveHiddenColumns(this.dropFlags, this.disableVirtualMemory, !this.showGpuColumns);
 		},
 		// The fixed columns still on screen, in display order. Command is not one
 		// of them -- it is the elastic tail, sized by the <colgroup>'s implicit

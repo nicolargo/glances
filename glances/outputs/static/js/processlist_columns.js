@@ -16,12 +16,18 @@ import { droppedColumns } from "./drop_order.js";
 // terminal renderer, and this is not an inconsistency to "fix".
 // tests/test_webui_processlist_drop_order_drift.py compares the two
 // copies; never edit one side alone.
-export const PROCESSLIST_DROP_ORDER = ["CPU", "VIRT", "TIME+", "RES", "USER", "PID", "THR", "S", "NI"];
+export const PROCESSLIST_DROP_ORDER = ["CPU", "GMEM%", "GPU%", "VIRT", "TIME+", "RES", "USER", "PID", "THR", "S", "NI"];
 
 // The union of both families: a column the config hides cannot come back when
 // the window widens.
-export function hiddenColumns(flags, disableVirtualMemory = false) {
+// GPU% and GMEM% exist only when the server published per-process GPU usage
+// (`gpu_columns` in the payload): the caller sets `hideGpuColumns` otherwise.
+export function hiddenColumns(flags, disableVirtualMemory = false, hideGpuColumns = false) {
 	const hidden = droppedColumns(flags);
 	if (disableVirtualMemory) hidden.add("VIRT");
+	if (hideGpuColumns) {
+		hidden.add("GPU%");
+		hidden.add("GMEM%");
+	}
 	return hidden;
 }

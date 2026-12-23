@@ -62,6 +62,7 @@ from glances.outputs.curses_renderer import _LEVEL_TO_ROLE, Cell, ColorRole, Row
 # test_webui_width_drift.py compares against this constant.
 _W_CPU = 7
 _W_MEM = 5
+_W_GPU = 5  # GPU%: same width as MEM% (100.0 fits)
 _W_VIRT = 5
 _W_RES = 5
 _W_USER = 10
@@ -96,9 +97,25 @@ _WINDOWS_NICE_LABELS = {
 _MIN_COMMAND_WIDTH = 8
 # Drop order a→h (maintainer spec), preceded by the CPU core column (an
 # `optional` column in v4). Never includes CPU%/MEM%/R/s/W/s/Command.
-_DROP_ORDER = ["CPU", "VIRT", "TIME+", "RES", "USER", "PID", "THR", "S", "NI"]
+_DROP_ORDER = ["CPU", "GMEM%", "GPU%", "VIRT", "TIME+", "RES", "USER", "PID", "THR", "S", "NI"]
 # Fixed columns in display order (the 13 cells before Command).
-_FIXED_COL_KEYS = ["CPU%", "MEM%", "VIRT", "RES", "PID", "USER", "THR", "NI", "S", "TIME+", "R/s", "W/s", "CPU"]
+_FIXED_COL_KEYS = [
+    "CPU%",
+    "MEM%",
+    "GPU%",
+    "GMEM%",
+    "VIRT",
+    "RES",
+    "PID",
+    "USER",
+    "THR",
+    "NI",
+    "S",
+    "TIME+",
+    "R/s",
+    "W/s",
+    "CPU",
+]
 
 # Header label → engine sort key. The active sort column's header is
 # underlined (v4 'SORT' decoration). Columns with no sort key (VIRT, RES,
@@ -574,6 +591,8 @@ def _summary_row(label: str, totals: dict[str, float], active: list[str], pid_wi
     """One aggregate row, aligned to the columns still on screen."""
     cells: list[Cell] = []
     blank_widths = {
+        "GPU%": _W_GPU,
+        "GMEM%": _W_GPU,
         "PID": pid_width,
         "USER": _W_USER,
         "THR": _W_THR,
@@ -663,7 +682,14 @@ def _pid_width(items: list[dict[str, Any]]) -> int:
     return max(width, 4)
 
 
-def _visible_fixed_keys(available_width: int, pid_width: int, hide_virt: bool = False) -> list[str]:
+def _config_columns(hide_virt: bool, hide_gpu: bool) -> list[str]:
+    """The fixed columns the data and the configuration leave on."""
+    return [k for k in _FIXED_COL_KEYS if not ((hide_virt and k == "VIRT") or (hide_gpu and k in ("GPU%", "GMEM%")))]
+
+
+def _visible_fixed_keys(
+    available_width: int, pid_width: int, hide_virt: bool = False, hide_gpu: bool = True
+) -> list[str]:
     """Return the fixed-column keys that fit at ``available_width``.
 
     Drops columns in ``_DROP_ORDER`` (a→h) until the flexible ``Command``
@@ -672,11 +698,14 @@ def _visible_fixed_keys(available_width: int, pid_width: int, hide_virt: bool = 
     (``view["right_width"]``); ``pid_width`` is the dynamic PID column
     width. ``CPU%``/``MEM%``/``R/s``/``W/s`` are never dropped.
     ``hide_virt`` (``[processlist] disable_virtual_memory``) removes ``VIRT``
-    BEFORE the cascade, so the width it frees goes to ``Command``.
+    BEFORE the cascade, so the width it frees goes to ``Command``. So do
+    ``GPU%``/``GMEM%`` (``hide_gpu``) when no GPU data is published.
     """
     widths = {
         "CPU%": _W_CPU,
         "MEM%": _W_MEM,
+        "GPU%": _W_GPU,
+        "GMEM%": _W_GPU,
         "VIRT": _W_VIRT,
         "RES": _W_RES,
         "PID": pid_width,
@@ -689,7 +718,7 @@ def _visible_fixed_keys(available_width: int, pid_width: int, hide_virt: bool = 
         "W/s": _W_IO,
         "CPU": _W_CPU_NUM,
     }
-    active = [k for k in _FIXED_COL_KEYS if not (hide_virt and k == "VIRT")]
+    active = _config_columns(hide_virt, hide_gpu)
 
     def command_space() -> int:
         used = sum(widths[k] for k in active)
@@ -772,10 +801,12 @@ def render(
     # ``right_width`` (export / tests / non-int) → keep all 13 (byte-identical
     # to the historical output, locked by ``test_no_width_keeps_all_columns``).
     hide_virt = bool(payload.get("disable_virtual_memory")) if isinstance(payload, dict) else False
+    # GPU columns exist only when the `gpu` plugin published per-process usage.
+    hide_gpu = not (payload.get("gpu_columns") if isinstance(payload, dict) else False)
     if isinstance(available, int):
-        active = _visible_fixed_keys(available, pid_width, hide_virt)
+        active = _visible_fixed_keys(available, pid_width, hide_virt, hide_gpu)
     else:
-        active = [k for k in _FIXED_COL_KEYS if not (hide_virt and k == "VIRT")]
+        active = _config_columns(hide_virt, hide_gpu)
     active_set = set(active)
 
     def _filter_fixed(cells: list[Cell]) -> list[Cell]:
@@ -785,6 +816,8 @@ def render(
     header_fixed = [
         _header("CPU%", _W_CPU, text=irix_cpu_label(cores, "CPUi")),
         _header("MEM%", _W_MEM),
+        _header("GPU%", _W_GPU),
+        _header("GMEM%", _W_GPU),
         _header("VIRT", _W_VIRT),
         _header("RES", _W_RES),
         _header("PID", pid_width),
@@ -822,6 +855,8 @@ def render(
         fixed_cells = [
             _percent_cell(irix_value(item.get("cpu_percent"), cores), pid_levels.get("cpu_percent"), _W_CPU),
             _percent_cell(item.get("memory_percent"), pid_levels.get("memory_percent"), _W_MEM),
+            _percent_cell(item.get("gpu_percent"), pid_levels.get("gpu_percent"), _W_GPU),
+            _percent_cell(item.get("gpu_memory_percent"), pid_levels.get("gpu_memory_percent"), _W_GPU),
             Cell(text=_format_bytes(_memory_info_field(item, "vms"), _W_VIRT)),
             Cell(text=_format_bytes(_memory_info_field(item, "rss"), _W_RES)),
             Cell(text=_format_int(pid, pid_width)),

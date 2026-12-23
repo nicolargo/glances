@@ -25,6 +25,9 @@ const WORST_CASE = {
 	// memory_percent is bounded by 100, and the browser appends the `%` the
 	// terminal's own 5-wide column does not print.
 	"MEM%": () => formatPercent(100),
+	// The GPU columns are percentages bounded by 100, as MEM%.
+	"GPU%": () => formatPercent(100),
+	"GMEM%": () => formatPercent(100),
 	// formatProcessBytes drops the decimal at 100 and over, so the widest
 	// string is 4 digits + a unit letter, whatever the magnitude.
 	"VIRT": () => formatProcessBytes(1023 * 1024 ** 3),
@@ -74,10 +77,10 @@ test("the WebUI widths only ever diverge from the terminal's for the `%` suffix"
 	// process_widths.js's PROCESS_COL_WIDTHS is drift-tested against the
 	// curses renderer 1:1 (tests/test_webui_width_drift.py); WEBUI_COL_WIDTHS
 	// is not, so this is what keeps the second map from quietly wandering off.
-	// MEM% is the ONE documented divergence: `formatPercent()` appends a `%`
+	// MEM% (and the GPU percent columns) is the documented divergence: `formatPercent()` appends a `%`
 	// curses never prints, and `100.0%` no longer fits `_W_MEM`'s 5.
 	for (const key of FIXED_COL_KEYS) {
-		const expected = key === "MEM%" ? PROCESS_COL_WIDTHS[key] + 1 : PROCESS_COL_WIDTHS[key];
+		const expected = ["MEM%", "GPU%", "GMEM%"].includes(key) ? PROCESS_COL_WIDTHS[key] + 1 : PROCESS_COL_WIDTHS[key];
 		assert.equal(WEBUI_COL_WIDTHS[key], expected, `${key} diverges from the terminal with no reason given`);
 	}
 });

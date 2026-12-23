@@ -59,6 +59,8 @@ class NvidiaGPU:
             except Exception:
                 logger.debug("pynvml could not be initialized.")
                 self.device_handles = []
+        # Timestamp of the newest per-process utilisation sample seen, per device index.
+        self._last_sample_ts = {}
 
     def exit(self):
         """Close NVidia GPU class."""
@@ -97,6 +99,40 @@ class NvidiaGPU:
                 if device_stats['temperature'] is None:
                     device_stats['temperature'] = tegra.get_temperature()
             stats.append(device_stats)
+
+        return stats
+
+    def get_process_stats(self):
+        """Get the per-process Nvidia GPU usage as a list of {pid, gpu_id, proc, mem}."""
+        stats = []
+
+        for index, device_handle in enumerate(self.device_handles):
+            gpu_id = f'nvidia{index}'
+            try:
+                total = pynvml.nvmlDeviceGetMemoryInfo(device_handle).total
+            except pynvml.NVMLError:
+                total = None
+            used = get_process_mem_bytes(device_handle)
+            # SM utilisation is sampled since the last call; the first call reports a short window.
+            proc = {}
+            try:
+                samples = pynvml.nvmlDeviceGetProcessUtilization(device_handle, self._last_sample_ts.get(index, 0))
+            except pynvml.NVMLError:
+                # NOT_FOUND when no process ran since the last call, NOT_SUPPORTED on some boards.
+                samples = []
+            for sample in samples:
+                proc[sample.pid] = float(sample.smUtil)
+                self._last_sample_ts[index] = max(self._last_sample_ts.get(index, 0), sample.timeStamp)
+            for pid in used.keys() | proc.keys():
+                mem = used.get(pid)
+                stats.append(
+                    {
+                        'pid': pid,
+                        'gpu_id': gpu_id,
+                        'proc': proc.get(pid),
+                        'mem': mem * 100.0 / total if mem is not None and total else None,
+                    }
+                )
 
         return stats
 
@@ -148,3 +184,16 @@ def get_fan_speed(device_handle):
         return pynvml.nvmlDeviceGetFanSpeed(device_handle)
     except pynvml.NVMLError:
         return None
+
+
+def get_process_mem_bytes(device_handle):
+    """Get the memory used by each process on a GPU, as {pid: bytes or None}."""
+    used = {}
+    for getter in (pynvml.nvmlDeviceGetComputeRunningProcesses, pynvml.nvmlDeviceGetGraphicsRunningProcesses):
+        try:
+            for process in getter(device_handle):
+                # usedGpuMemory is None when the driver does not report it (e.g. inside a container).
+                used[process.pid] = process.usedGpuMemory
+        except pynvml.NVMLError:
+            continue
+    return used
