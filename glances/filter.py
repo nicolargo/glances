@@ -175,21 +175,19 @@ class GlancesFilter:
         if key is None:
             key = self.filter_key
         try:
-            # If the item process[key] is a list, convert it to a string
-            # in order to match it with the current regular expression
-            if isinstance(process[key], list) and key == 'cmdline' and len(process[key]) > 0:
-                value = process[key][0]
-            elif isinstance(process[key], list):
-                value = ' '.join(process[key])
-            elif isinstance(process[key], (int, float)):
-                value = str(process[key])
-            else:
-                value = process[key]
+            value = process[key]
+            if isinstance(value, list):
+                # Keep exact executable matches while also allowing a filter
+                # to distinguish commands that differ only in their arguments.
+                if key == 'cmdline' and value and self._filter_re.fullmatch(value[0]):
+                    return True
+                value = ' '.join(value)
+            elif isinstance(value, (int, float)):
+                value = str(value)
+            return self._filter_re.fullmatch(value) is not None
         except KeyError:
             # If the key did not exist
             return False
-        try:
-            return self._filter_re.fullmatch(value) is not None
         except (AttributeError, TypeError):
             # AttributeError -  Filter processes crashes with a bad regular expression pattern (issue #665)
             # TypeError - Filter processes crashes if value is None (issue #1105)
