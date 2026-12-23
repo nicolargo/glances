@@ -14,7 +14,7 @@ from __future__ import annotations
 import importlib.util
 import time
 from types import SimpleNamespace
-from unittest.mock import MagicMock, call, patch
+from unittest.mock import MagicMock, PropertyMock, call, patch
 
 import pytest
 
@@ -580,6 +580,35 @@ def test_configured_podman_sock_still_wins(store_with, config_with, monkeypatch)
     p = _mk(store_with, config_with, {"podman_sock": "unix:///srv/podman.sock"})
     monkeypatch.setattr(model_mod.os, "geteuid", lambda: 0, raising=False)
     assert p._podman_sock() == "unix:///srv/podman.sock"
+
+
+def test_podman_container_without_image_does_not_hide_the_others():
+    m = _podman_monitor()
+    m.ext_name, m.disable, m.client = "containers (Podman)", False, MagicMock()
+    m.pods_stats_fetcher = SimpleNamespace(activity_stats={})
+
+    def container(name, image, error=None):
+        c = _podman_container("running")
+        c.id = c.name = name
+        c.attrs["Image"] = image
+        if error:
+            type(c).image = PropertyMock(side_effect=error)
+        m.container_stats_fetchers[name] = m.container_stats_fetchers["c1"]
+        return c
+
+    # What podman-py raises for a container without image (podman run --rootfs, pod infra
+    # container), and for an image which lost its tag
+    rootfs = container("rootfs", "", Exception("Can't create Image from []"))
+    untagged = container("untagged", "localhost/app:1", OSError("404 Client Error: Not Found"))
+    web = container("web", "web:latest")
+    m.container_stats_fetchers.pop("c1")
+    m.client.containers.list.return_value = [rootfs, untagged, web]
+
+    _, stats = m.update(all_tag=False)
+    images = {"rootfs": "", "untagged": "localhost/app:1", "web": "web:latest"}
+    assert {s["name"]: s["image"] for s in stats} == images
+    # Cached: the failing API calls are not repeated on every refresh
+    assert m.image_cache == images
 
 
 @requires_docker_deps
