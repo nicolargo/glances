@@ -46,6 +46,10 @@ sort_for_human = {
 }
 
 
+# Flag set by the Linux kernel on its own threads (PF_KTHREAD in include/linux/sched.h)
+PF_KTHREAD = 0x00200000
+
+
 class GlancesProcesses:
     """Get processed stats using the psutil library."""
 
@@ -545,6 +549,18 @@ class GlancesProcesses:
                 continue
             yield p, info
 
+    @staticmethod
+    def is_kernel_thread(pid):
+        """Return True if pid is a Linux kernel thread."""
+        try:
+            with open(f'{psutil.PROCFS_PATH}/{pid}/stat', 'rb') as f:
+                stat = f.read()
+            # The second field is the process name, in parentheses. It can contain
+            # spaces and parentheses, so start after the last one.
+            return bool(int(stat.rpartition(b')')[2].split()[6]) & PF_KTHREAD)
+        except (OSError, IndexError, ValueError):
+            return False
+
     def build_process_list(self, sorted_attrs):
         # Build the processes stats list (it is why we need psutil>=5.3.0) (see issue #2755)
         processlist = list(
@@ -553,9 +569,7 @@ class GlancesProcesses:
                     not (BSD and p_info[1]['name'] == 'idle')
                     and not (WINDOWS and p_info[1]['name'] == 'System Idle Process')
                     and not (MACOS and p_info[1]['name'] == 'kernel_task')
-                    # gids is None when psutil could not read it (ad_value=None), and
-                    # the key is missing when gids is not collected (disable_gids)
-                    and not (self.no_kernel_threads and LINUX and getattr(p_info[1].get('gids'), 'real', None) == 0)
+                    and not (self.no_kernel_threads and LINUX and self.is_kernel_thread(p_info[0].pid))
                 ),
                 self.process_iter(sorted_attrs),
             )
