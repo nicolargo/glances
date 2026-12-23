@@ -88,7 +88,7 @@ When omitted, all containers continue to be collected, regardless of the
     percentage of each container's memory **limit**. Action keys use the
     stat names instead: ``<name>_cpu_percent_<level>_action`` and
     ``<name>_memory_percent_<level>_action``.
-    ``disable_stats`` accepts any of
+    ``disable_stats`` accepts any of the following (case-insensitive):
     ``name,status,uptime,cpu,mem,diskio,networkio,ports,command``.
 
 You can use all the variables ({{foo}}) available in the containers plugin.

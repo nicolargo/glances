@@ -3,6 +3,15 @@
 ==============================================================================
 
 =============
+Version 5.0.1
+=============
+
+Bugs corrected:
+
+* Column names in ``[containers] disable_stats`` are now case-insensitive, so
+  ``disable_stats=Command`` hides the Command column in both the TUI and WebUI #3011
+
+=============
 Version 5.0.0
 =============
 
