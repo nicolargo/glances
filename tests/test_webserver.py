@@ -1057,6 +1057,58 @@ def test_every_response_carries_the_security_headers(path, config_factory, store
     assert r.headers["Referrer-Policy"] == "same-origin"
 
 
+def test_frame_ancestors_lets_a_dashboard_frame_the_webui(config_factory, store):
+    """#3958: X-Frame-Options can only say DENY, so a self-hosted dashboard
+    embedding the WebUI gets a CSP `frame-ancestors` instead. A browser that
+    reads both follows the CSP: the DENY header must not be sent next to it."""
+    app = build_app(config=config_factory(frame_ancestors="https://organizr.example.com"), store=store, args=_args())
+    with TestClient(app) as client:
+        r = client.get("/")
+    assert r.headers["Content-Security-Policy"] == "frame-ancestors https://organizr.example.com"
+    assert "X-Frame-Options" not in r.headers
+    assert r.headers["X-Content-Type-Options"] == "nosniff"
+    assert r.headers["Referrer-Policy"] == "same-origin"
+
+
+def test_frame_ancestors_takes_a_list_including_a_pasted_url(config_factory, store):
+    """Comma separated like `cors_origins`; the URL from an address bar (with
+    its trailing slash) means the same origin as the bare one."""
+    app = build_app(
+        config=config_factory(frame_ancestors="https://organizr.example.com/, *.home.example, 'self'"),
+        store=store,
+        args=_args(),
+    )
+    with TestClient(app) as client:
+        r = client.get("/")
+    assert r.headers["Content-Security-Policy"] == "frame-ancestors https://organizr.example.com *.home.example 'self'"
+
+
+def test_an_invalid_frame_ancestors_entry_is_ignored(config_factory, store, caplog):
+    """The source lands in a response header: a value that could end the
+    directive or the header (`;`, a space, a CR/LF...) is dropped, the valid
+    ones still apply."""
+    with caplog.at_level(logging.WARNING):
+        app = build_app(
+            config=config_factory(frame_ancestors="https://ok.example, https://bad.example; script-src *"),
+            store=store,
+            args=_args(),
+        )
+    with TestClient(app) as client:
+        r = client.get("/")
+    assert r.headers["Content-Security-Policy"] == "frame-ancestors https://ok.example"
+    assert any("frame_ancestors" in rec.message and "bad.example" in rec.message for rec in caplog.records)
+
+
+def test_an_invalid_frame_ancestors_only_keeps_the_default_deny(config_factory, store, caplog):
+    with caplog.at_level(logging.WARNING):
+        app = build_app(config=config_factory(frame_ancestors="not a source"), store=store, args=_args())
+    with TestClient(app) as client:
+        r = client.get("/")
+    assert r.headers["X-Frame-Options"] == "DENY"
+    assert "Content-Security-Policy" not in r.headers
+    assert any("frame_ancestors" in rec.message for rec in caplog.records)
+
+
 def test_a_cross_site_post_is_refused(config_factory, store, monkeypatch):
     """Proven in the audit: `Origin: https://evil.example` on the sort route → 200."""
     engine = _sort_engine(monkeypatch)

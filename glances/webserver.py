@@ -41,6 +41,7 @@ from __future__ import annotations
 
 import contextlib
 import logging
+import re
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 from urllib.parse import urlsplit
@@ -183,7 +184,11 @@ def build_app(
     if url_prefix:
         app.add_middleware(_UrlPrefixMiddleware, prefix=url_prefix)
     # Outermost: every response gets the headers, a refused request included.
-    app.add_middleware(_SecurityHeadersMiddleware, cors_origins=_csv_to_list(config.get("outputs", "cors_origins", [])))
+    app.add_middleware(
+        _SecurityHeadersMiddleware,
+        cors_origins=_csv_to_list(config.get("outputs", "cors_origins", [])),
+        frame_ancestors=normalise_frame_ancestors(config.get("outputs", "frame_ancestors", [])),
+    )
 
     _register_health_endpoints(app)
     app.include_router(build_router())
@@ -491,7 +496,58 @@ _SECURITY_HEADERS: tuple[tuple[str, str], ...] = (
     ("X-Frame-Options", "DENY"),
     ("Referrer-Policy", "same-origin"),
 )
+# `[outputs] frame_ancestors`, one CSP source per comma separated entry: a host
+# (`organizr.example.com`), a scheme and host (`https://organizr.example.com`,
+# port and a leading `*.` wildcard label allowed), bracketed IPv6, `'self'` or
+# `*`. The source goes into a response header, where a space, a `;` or a CR/LF
+# would end the directive or the header: a value outside these forms is
+# refused (see `normalise_frame_ancestors`).
+_FRAME_ANCESTOR_RE = re.compile(
+    r"(?:'self'|\*|(?:https?://)?(?:\*\.)?(?:[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*|\[[0-9A-Fa-f:.]+\])(?::\d+)?)"
+)
 _WRITE_METHODS: frozenset[str] = frozenset({"POST", "PUT", "PATCH", "DELETE"})
+
+
+def normalise_frame_ancestors(raw: Any) -> list[str]:
+    """`[outputs] frame_ancestors`: the sources allowed to frame the WebUI.
+
+    Comma separated in glances.conf, like `cors_origins`. A source is a CSP
+    host-source (`https://organizr.example.com`, `*.home.example`,
+    `organizr.example.com:8080`), `'self'` or `*`; a trailing slash is dropped,
+    so the URL from the browser's address bar works as pasted. Anything else
+    is ignored with a WARNING: the value lands in a response header, where a
+    space, a `;` or a newline would end the directive or the header. An invalid
+    entry alone leaves the default `X-Frame-Options: DENY` in force.
+    """
+    sources: list[str] = []
+    for value in _csv_to_list(raw):
+        source = value.rstrip("/") if "/" in value else value
+        if not _FRAME_ANCESTOR_RE.fullmatch(source):
+            logger.warning(
+                "[outputs] frame_ancestors: %r is not a CSP source "
+                "(expected https://host[:port], *.host or 'self'); ignored",
+                value,
+            )
+            continue
+        sources.append(source)
+    if "*" in sources:
+        logger.warning("[outputs] frame_ancestors=* lets any web page frame the WebUI")
+    return sources
+
+
+def _security_headers(frame_ancestors: list[str]) -> tuple[tuple[str, str], ...]:
+    """The headers sent: `frame_ancestors` set, CSP replaces X-Frame-Options.
+
+    X-Frame-Options cannot list origins (its ALLOW-FROM is dropped by every
+    browser), and a browser that reads both a CSP `frame-ancestors` and
+    X-Frame-Options ignores the latter: sending `DENY` next to the CSP would
+    only contradict it.
+    """
+    if not frame_ancestors:
+        return _SECURITY_HEADERS
+    return tuple(item for item in _SECURITY_HEADERS if item[0] != "X-Frame-Options") + (
+        ("Content-Security-Policy", "frame-ancestors " + " ".join(frame_ancestors)),
+    )
 
 
 class _SecurityHeadersMiddleware:
@@ -511,9 +567,10 @@ class _SecurityHeadersMiddleware:
     body (MCP's SSE) is untouched.
     """
 
-    def __init__(self, app, *, cors_origins: list[str]) -> None:  # noqa: ANN001
+    def __init__(self, app, *, cors_origins: list[str], frame_ancestors: list[str]) -> None:  # noqa: ANN001
         self.app = app
         self._cors_origins = frozenset(cors_origins)
+        self._headers = _security_headers(frame_ancestors)
 
     async def __call__(self, scope, receive, send) -> None:  # noqa: ANN001
         if scope["type"] != "http":
@@ -523,7 +580,7 @@ class _SecurityHeadersMiddleware:
         async def send_with_headers(message) -> None:  # noqa: ANN001
             if message["type"] == "http.response.start":
                 headers = MutableHeaders(scope=message)
-                for name, value in _SECURITY_HEADERS:
+                for name, value in self._headers:
                     headers[name] = value
             await send(message)
 
