@@ -147,6 +147,14 @@ def test_render_res_column_shows_human_bytes(payload, fields):
     assert "M" in rows[1].cells[RES_COL].text
 
 
+@pytest.mark.parametrize("size", [102370, 104847114])
+def test_render_memory_columns_keep_their_width_just_below_100(size, fields):
+    payload = {"data": [_proc(pid=1, memory_info={"rss": size, "vms": size})], "_levels": {}}
+    rows = render(payload, fields)
+    assert len(rows[1].cells[VIRT_COL].text) == len(rows[0].cells[VIRT_COL].text)
+    assert len(rows[1].cells[RES_COL].text) == len(rows[0].cells[RES_COL].text)
+
+
 def test_render_memory_info_missing_renders_question(fields):
     payload = {"data": [_proc(pid=1, memory_info=None)], "_levels": {}}
     rows = render(payload, fields)
