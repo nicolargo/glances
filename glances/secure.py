@@ -24,6 +24,8 @@ def secure_popen(cmd, allow_operators=True, timeout=None, render=None):
     - '>'  to redirect the output to a file (truncated)
     - '>>' to append the output to a file
 
+    An operator written within single or double quotes is plain text.
+
     One redirection per command, in the last position. When `render` is
     given, the target is rendered one path segment at a time and the command
     is refused when a rendered segment introduces a '/', a '..' component or
@@ -61,10 +63,25 @@ def secure_popen(cmd, allow_operators=True, timeout=None, render=None):
     ret = ''
 
     # Split by multiple commands (only '&&' separator is supported)
-    for c in cmd.split('&&'):
+    for c in __split_operator(cmd, '&&'):
         ret += __secure_popen(c, timeout=timeout, render=render)
 
     return ret
+
+
+def __split_operator(cmd, operator):
+    """Split a command string on an operator, except within single or double quotes.
+
+    The quotes are kept: they are removed later, by __split_args. As there, a
+    quote that is never closed is an ordinary character.
+    """
+    parts = ['']
+    # The capturing group puts the quoted strings at the odd positions
+    for i, chunk in enumerate(re.split(r'(".*?"|\'.*?\')', cmd)):
+        first, *others = [chunk] if i % 2 else chunk.split(operator)
+        parts[-1] += first
+        parts.extend(others)
+    return parts
 
 
 def __split_args(cmd, render=None):
@@ -132,9 +149,13 @@ def __secure_popen(cmd, timeout=None, render=None):
     Manage redirection (> or >>) and pipes (|)
     """
     # Split by redirection '>>' (append) or '>' (truncate)
-    redirect_append = '>>' in cmd
-    cmd_split_redirect = cmd.split('>>' if redirect_append else '>')
-    if len(cmd_split_redirect) > 2 or (redirect_append and any('>' in _ for _ in cmd_split_redirect)):
+    cmd_split_redirect = __split_operator(cmd, '>>')
+    redirect_append = len(cmd_split_redirect) > 1
+    if not redirect_append:
+        cmd_split_redirect = __split_operator(cmd, '>')
+    if len(cmd_split_redirect) > 2 or (
+        redirect_append and any(len(__split_operator(_, '>')) > 1 for _ in cmd_split_redirect)
+    ):
         return f'Glances error: Only one file redirection allowed ({cmd})'
     if len(cmd_split_redirect) == 2:
         stdout_redirect = cmd_split_redirect[1].strip()
@@ -150,7 +171,7 @@ def __secure_popen(cmd, timeout=None, render=None):
     # Split by pipe '|', then tokenize (and render) every stage before spawning
     # anything: a template error must not leave a half-started pipeline behind.
     # Split by space character, but do no split spaces within quotes (remove surrounding quotes, though)
-    sub_cmd_split_list = [__split_args(sub_cmd, render) for sub_cmd in cmd.split('|')]
+    sub_cmd_split_list = [__split_args(sub_cmd, render) for sub_cmd in __split_operator(cmd, '|')]
 
     # The first stage reads nothing: a configured command must not compete
     # with the TUI for the terminal (security audit 2026-10-17, X-11).

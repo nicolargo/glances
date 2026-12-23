@@ -227,3 +227,35 @@ def test_new_redirection_file_is_private(tmp_path):
     target = tmp_path / 'out.log'
     secure_popen(f'echo -n A > {target}')
     assert target.stat().st_mode & 0o777 == 0o600
+
+
+# ---------------------------------------------------------------------------
+# Tests – operators written within quotes are plain text
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    'text',
+    ['cpu > 90', 'a >> b', 'a | b', 'a && b', 'a > b > c'],
+)
+@pytest.mark.parametrize('quote', ['"', "'"])
+def test_a_quoted_operator_is_not_interpreted(text, quote, tmp_path, monkeypatch):
+    """`notify-send "cpu > 90"` wrote to a file named `90"` instead of notifying."""
+    monkeypatch.chdir(tmp_path)
+    assert secure_popen(f'echo -n {quote}{text}{quote}') == text
+    assert list(tmp_path.iterdir()) == []
+
+
+def test_a_quoted_operator_does_not_hide_the_real_ones(tmp_path):
+    target = tmp_path / 'out.log'
+    secure_popen(f'echo -n "a > b" > {target}')
+    secure_popen(f'echo -n " >> c" >> {target}')
+    assert target.read_text() == 'a > b >> c'
+    assert secure_popen('echo -n "a && b" && echo -n "c | d"') == 'a && bc | d'
+    assert secure_popen('echo "a | b" | grep "a | b"') == 'a | b\n'
+
+
+def test_an_unpaired_quote_does_not_hide_an_operator(tmp_path):
+    target = tmp_path / 'out.log'
+    secure_popen(f"echo -n it's full > {target}")
+    assert target.read_text() == "it's full"
