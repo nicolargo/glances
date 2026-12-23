@@ -218,9 +218,8 @@ async def test_csv_appends_to_an_existing_file_with_a_matching_header(tmp_path):
     first.exit()
 
     # The file now carries a real on-disk header, so the second run's
-    # old_header is not None -> it takes the "appending" branch, which is
-    # unaffected by the warm-up gate (that gate only applies to a genuinely
-    # new file) and commits on its very first cycle.
+    # old_header is not None -> it takes the "appending" branch. The columns
+    # are those of the file, so it commits on its very first cycle.
     second = Export(config, make_args(path))
     second.update([plugin])
     second.exit()
@@ -252,7 +251,8 @@ async def test_csv_startup_mismatch_rotates_instead_of_refusing(tmp_path, caplog
     await plugin.update()
     exporter = Export(config, make_args(path))
     with caplog.at_level("WARNING"):
-        exporter.update([plugin])
+        exporter.update([plugin])  # warm-up deferral (FIX 2)
+        exporter.update([plugin])  # same contributing set -> the mismatch is real
     exporter.exit()
 
     # Original file left exactly as it was found.
@@ -688,6 +688,32 @@ async def test_csv_header_waits_for_a_stable_contributing_set_across_staggered_p
     rows = list(csv_module.reader(path.open()))
     assert len(rows) == 2  # header + one row
     assert rows[0] == ["timestamp", "fakescalar.percent", "fakescalar.total", "fakelate.value"]
+
+
+@pytest.mark.asyncio
+async def test_csv_append_waits_for_staggered_plugins_before_checking_the_header(tmp_path):
+    """A restart appends to its own file although one plugin publishes a cycle late."""
+    from glances.exports.glances_csv.export import Export
+
+    config = make_config({})
+    path = tmp_path / "glances.csv"
+
+    for _ in range(2):
+        store = StatsStore()
+        early = FakeScalarPlugin(store, config)
+        late = FakeLateScalarPlugin(store, config)
+        exporter = Export(config, make_args(path))
+        await early.update()
+        exporter.update([early, late])  # `late` has not published yet
+        await late.update()
+        exporter.update([early, late])
+        exporter.update([early, late])
+        exporter.exit()
+
+    assert [p.name for p in tmp_path.glob("*.csv")] == ["glances.csv"]
+    rows = list(csv_module.reader(path.open()))
+    assert rows[0] == ["timestamp", "fakescalar.percent", "fakescalar.total", "fakelate.value"]
+    assert [row[1:] for row in rows[1:]] == [["50.0", "1024", "7"]] * 3  # one row in the first run, two in the second
 
 
 # ---------------------------------------------------------- FIX 4: rotation must not sys.exit()

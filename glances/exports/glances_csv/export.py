@@ -105,7 +105,7 @@ class Export(GlancesExportBase):
         self.committed_header: list[str] | None = None
         # Names of the plugins that contributed at least one column on the
         # PREVIOUS cycle, while still on `first_line` (i.e. before a header
-        # has been committed for a genuinely new file). Plugins start
+        # has been committed, or found in an existing file). Plugins start
         # publishing at staggered times, so the first few cycles can each
         # have a different, growing contributing set — committing the
         # header off any of those would bake a warm-up artefact into the
@@ -159,8 +159,8 @@ class Export(GlancesExportBase):
             return
 
         if self.first_line:
-            if self.old_header is None:
-                # Genuinely new file: defer committing the header until the
+            if self.old_header is None or set(csv_header) != set(self.old_header):
+                # New file, or one with other columns: defer the header until the
                 # contributing plugin set is STABLE across two consecutive
                 # cycles — plugins publish at staggered times, so an early
                 # cycle's set is a warm-up artefact, not the real schema.
@@ -175,6 +175,7 @@ class Export(GlancesExportBase):
                     )
                     self._previous_contributing = contributing
                     return
+            if self.old_header is None:
                 self.writer.writerow(_safe_row(csv_header))
                 self.committed_header = list(csv_header)
             else:
