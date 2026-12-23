@@ -30,7 +30,7 @@ importable without it.
 from __future__ import annotations
 
 import sys
-from datetime import datetime
+from datetime import UTC, datetime
 from platform import node
 from typing import TYPE_CHECKING, Any
 
@@ -113,7 +113,7 @@ class Export(GlancesExportBase):
 
     def _rows(self, payload: dict | list) -> tuple[list[str], list[list[Any]]] | None:
         """Build (column definitions, rows) in the v4 layout."""
-        now = datetime.now().replace(microsecond=0)
+        now = datetime.now(UTC).replace(microsecond=0)
         columns = [f"{quote_identifier('time')} TIMETZ", f"{quote_identifier('hostname_id')} VARCHAR"]
         if isinstance(payload, dict):
             columns += [_column(key, value) for key, value in payload.items()]

@@ -23,6 +23,7 @@ import importlib
 import sys
 import time
 from collections import namedtuple
+from datetime import UTC, datetime, timedelta
 
 import pytest
 
@@ -396,6 +397,21 @@ def test_duckdb_binds_every_value_and_quotes_every_identifier(monkeypatch):
         ["name", HOSTILE_NAME, 20, "name"],
     ]
     assert all(text.endswith("VALUES (?, ?, ?, ?, ?, ?, ?);") for text in texts if '"fakecollection" VALUES' in text)
+
+
+def test_duckdb_time_is_in_utc(monkeypatch):
+    # DuckDB takes a naive datetime for UTC when it fills the TIMETZ column.
+    _fake_duckdb(monkeypatch)
+    from glances.exports.glances_duckdb.export import Export
+
+    config = make_config({"duckdb": {"database": ":memory:"}})
+    Export(config).update(plugins(config))
+    inserts = [rows for text, rows in _DuckConnection.instances[0].statements if text.startswith("INSERT INTO")]
+    times = [row[0] for rows in inserts for row in rows]
+    assert times
+    for stored in times:
+        assert stored.utcoffset() == timedelta(0)
+        assert abs(datetime.now(UTC) - stored) < timedelta(seconds=60)
 
 
 def test_duckdb_failing_write_is_one_warning_per_plugin(monkeypatch, caplog):
