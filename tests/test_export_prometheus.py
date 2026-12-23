@@ -322,3 +322,27 @@ def test_prometheus_sets_an_unlabelled_gauge_without_labels_nor_key(prometheus_c
     assert gauge.labelnames == []
     assert gauge.last_labels is None
     assert gauge.values == [7.0]
+
+
+async def test_prometheus_removes_the_series_of_an_item_that_is_gone(prometheus_client, monkeypatch):
+    """A stopped container or an unplugged disk must not keep its last value."""
+    from glances.exports.glances_prometheus.export import Export
+
+    config = make_config(PROM_SECTION)
+    plugin = FakeCollectionPlugin(StatsStore(), config)
+    exporter = Export(config, args=None)
+    removed = []
+    monkeypatch.setattr(
+        FakeGauge, "remove", lambda self, *values: removed.append(f"{self.name} {values[-1]}"), raising=False
+    )
+
+    payloads = iter([[{"name": "eth0", "rx": 10}, {"name": "usb0", "rx": 20}], [{"name": "eth0", "rx": 11}], []])
+    monkeypatch.setattr(plugin, "get_export", lambda: next(payloads))
+
+    exporter.update([plugin])
+    assert removed == []
+    exporter.update([plugin])
+    assert "glances_fakecollection_rx usb0" in removed
+    assert not [series for series in removed if series.endswith("eth0")]
+    exporter.update([plugin])
+    assert "glances_fakecollection_rx eth0" in removed
