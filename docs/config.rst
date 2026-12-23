@@ -211,6 +211,10 @@ per /64):
 
 ``/status`` and ``/healthz`` are never limited.
 
+At most ten password checks are pending at once, for all addresses together
+(not configurable). A login past that gets HTTP 503 with ``Retry-After`` and
+costs no try; credentials already known good are still served.
+
 **DNS rebinding.** ``webui_allowed_hosts`` is the comma-separated list of
 HTTP ``Host`` headers the server accepts (wildcards such as
 ``*.example.com`` are supported). When it is not set, a server bound to a

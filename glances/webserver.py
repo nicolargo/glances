@@ -59,7 +59,7 @@ from glances.config import GlancesConfig
 from glances.plugins.plugin.base import GlancesPluginBase
 from glances.ratelimit import RateLimitMiddleware, route_path
 from glances.routes import build_router
-from glances.security import JWTHandler, KnownCredentials, check_basic, decode_basic, is_password_hash
+from glances.security import JWTHandler, KnownCredentials, LoginBusy, check_login, is_password_hash
 from glances.stats_store import StatsStore
 
 if TYPE_CHECKING:
@@ -666,15 +666,15 @@ def _wire_auth(app: FastAPI, config: GlancesConfig) -> None:
             return _unauth_response(scheme="Bearer")
 
         if auth.startswith("Basic "):
-            # Proven good before: no second PBKDF2 for the same header.
-            if known.is_known(auth):
-                return await call_next(request)
-            credentials = decode_basic(auth)
-            # PBKDF2 is ~50 ms of CPU: `check_basic` keeps it off the event
+            # PBKDF2 is ~50 ms of CPU: `check_login` keeps it off the event
             # loop the scheduler shares, and out of the default executor its
-            # plugins use (anyio's threadpool, as v4's sync endpoints).
-            if credentials is not None and await check_basic(*credentials, username, password_hash):
-                known.remember(auth)
+            # plugins use (anyio's threadpool, as v4's sync endpoints). A
+            # header proven good before is not checked again.
+            try:
+                accepted = await check_login(auth, known, username, password_hash)
+            except LoginBusy:
+                return _busy_response()
+            if accepted:
                 return await call_next(request)
 
         return _unauth_response(scheme="Basic")
@@ -683,6 +683,13 @@ def _wire_auth(app: FastAPI, config: GlancesConfig) -> None:
 def _unauth_response(*, scheme: str) -> JSONResponse:
     headers = {"WWW-Authenticate": 'Basic realm="Glances"' if scheme == "Basic" else "Bearer"}
     return JSONResponse(status_code=401, content={"detail": "Authentication required"}, headers=headers)
+
+
+def _busy_response() -> JSONResponse:
+    """`LoginBusy`: the credentials were not checked. Not a 401, so the failed-login limiter gives the try back."""
+    return JSONResponse(
+        status_code=503, content={"detail": "Too many logins in progress"}, headers={"Retry-After": "1"}
+    )
 
 
 # ---------------------------------------------------------- endpoints

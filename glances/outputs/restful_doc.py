@@ -94,6 +94,10 @@ times (10 by default) gets ``429 Too Many Requests``, with ``Retry-After``,
 until a try comes back. ``[outputs] rate_limit_per_minute`` and
 ``rate_limit_burst`` limit every request the same way; they are off by
 default. ``/status`` and ``/healthz`` are never limited.
+
+When too many passwords are already being checked, for all addresses together,
+a login gets ``503 Service Unavailable``, with ``Retry-After``: try it again.
+Tokens and credentials already accepted are not concerned.
 """
 
 

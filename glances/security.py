@@ -26,10 +26,12 @@ Two primitives, both kept algorithmically equivalent to v4 (CVE-2026-32596
   which the rate limiter lets through and the auth middleware does not
   re-check with PBKDF2.
 - ``decode_basic(header)`` / ``check_basic(...)`` — the one Basic decoder
-  (UTF-8) and the one credential check, shared by the auth middleware and
-  ``/api/5/token``. The check always runs PBKDF2, so the answer takes as
-  long for a wrong user name as for a wrong password (security audit
-  2026-10-17, B-1 / W-3).
+  (UTF-8) and the one credential check. The check always runs PBKDF2, so the
+  answer takes as long for a wrong user name as for a wrong password
+  (security audit 2026-10-17, B-1 / W-3).
+- ``check_login(header, ...)`` — both of them behind ``KnownCredentials``,
+  shared by the auth middleware and ``/api/5/token``. Raises ``LoginBusy``
+  when too many checks are already pending.
 
 The v4 modules are intentionally not imported — v5 keeps a clean boundary.
 Stored password hashes are *not* byte-compatible across v4 ↔ v5 because v4
@@ -142,15 +144,39 @@ def verify_password(plaintext: str, stored: str) -> bool:
 # Created on first use, then shared by every caller: the cap stays process-wide.
 _VERIFY_LIMITER: anyio.CapacityLimiter | None = None
 
+# Checks accepted at once, the two running included. The failed-login limiter
+# counts per address, so guesses from many addresses would otherwise wait here
+# without bound: each one held its request in memory, even after its client had
+# gone, and a new login waited behind all of them. Ten is what one address may
+# have in flight by default (`auth_fail_per_minute`), and keeps the wait under
+# the 3 s timeout of a `glances -c` client while a check takes less than 0.6 s.
+_MAX_PENDING_CHECKS = 10
+_pending_checks = 0
+
+
+class LoginBusy(Exception):
+    """Too many password checks are pending: this one was not run, try again later."""
+
 
 async def verify_password_in_thread(plaintext: str, stored: str) -> bool:
-    """`verify_password` off the event loop, at most two checks at a time."""
+    """`verify_password` off the event loop, at most two checks at a time.
+
+    Raises `LoginBusy` when `_MAX_PENDING_CHECKS` are already running or waiting.
+    """
     import anyio
 
-    global _VERIFY_LIMITER
-    if _VERIFY_LIMITER is None:
-        _VERIFY_LIMITER = anyio.CapacityLimiter(2)
-    return await anyio.to_thread.run_sync(verify_password, plaintext, stored, limiter=_VERIFY_LIMITER)
+    global _VERIFY_LIMITER, _pending_checks
+    # Counted here, with no await before the increment: the limiter's own
+    # `tasks_waiting` misses the tasks that have not reached it yet.
+    if _pending_checks >= _MAX_PENDING_CHECKS:
+        raise LoginBusy
+    _pending_checks += 1
+    try:
+        if _VERIFY_LIMITER is None:
+            _VERIFY_LIMITER = anyio.CapacityLimiter(2)
+        return await anyio.to_thread.run_sync(verify_password, plaintext, stored, limiter=_VERIFY_LIMITER)
+    finally:
+        _pending_checks -= 1
 
 
 # ----------------------------------------------------- HTTP Basic
@@ -323,3 +349,23 @@ class KnownCredentials:
 
     def _digest(self, authorization: str) -> bytes:
         return hmac.new(self._key, authorization.encode(), hashlib.sha256).digest()
+
+
+async def check_login(authorization: str, known: KnownCredentials, username: str, password_hash: str) -> bool:
+    """Whether a ``Basic`` header holds the configured credentials.
+
+    One proven good before needs no second PBKDF2, so a client that renews
+    its token never waits behind the guesses of others. Any other scheme is
+    refused, a valid Bearer token included: it must not buy a new token.
+
+    Raises `LoginBusy` when too many checks are pending.
+    """
+    credentials = decode_basic(authorization)
+    if credentials is None:
+        return False
+    if known.is_known(authorization):
+        return True
+    if not await check_basic(*credentials, username, password_hash):
+        return False
+    known.remember(authorization)
+    return True
