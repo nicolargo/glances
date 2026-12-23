@@ -1648,7 +1648,7 @@ const PROCESSLIST_WIDE_FIXTURE = {
 			time_since_update: 2,
 		},
 	],
-	_levels: {},
+	_levels: { 12345: { username: { level: "warning", prominent: false } } },
 };
 ALL_FIXTURES["processlist-wide"] = { processlist: PROCESSLIST_WIDE_FIXTURE };
 

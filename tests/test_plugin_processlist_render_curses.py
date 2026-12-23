@@ -33,7 +33,7 @@ def fields():
     return {
         "pid": {"unit": "number", "primary_key": True},
         "name": {"unit": "string"},
-        "username": {"unit": "string"},
+        "username": {"unit": "string", "watched": True, "threshold_type": "categorical"},
         "status": {"unit": "string", "watched": True, "threshold_type": "categorical"},
         "nice": {"unit": "number", "watched": True, "threshold_type": "categorical"},
         "num_threads": {"unit": "number"},
@@ -294,6 +294,17 @@ def test_render_sort_by_cpu_num_underlines_the_cpu_column(payload, fields):
 
 
 # ---------------------------------------------------------- categorical colour
+
+
+def test_render_username_colours_only_the_matching_process(fields):
+    payload = {
+        "data": [_proc(pid=1, username="administrator"), _proc(pid=2, username="administrative")],
+        "_levels": {1: {"username": {"level": "warning", "prominent": False}}},
+    }
+    rows = render(payload, fields)
+    assert rows[1].cells[USER_COL].text == rows[2].cells[USER_COL].text == "administr+"
+    assert rows[1].cells[USER_COL].color == ColorRole.WARNING
+    assert rows[2].cells[USER_COL].color == ColorRole.DEFAULT
 
 
 def test_render_status_cell_inherits_categorical_level(fields):

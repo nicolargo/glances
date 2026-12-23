@@ -3757,6 +3757,17 @@ def test_the_column_box_reserves_the_separator_inside_it():
 
 
 @pytest.mark.skipif(shutil.which("node") is None, reason="node not available")
+def test_processlist_colours_only_the_matching_user_value():
+    payload = _run_render_probe("processlist-wide")
+    headers = payload["pluginColumnHeaders"]["processlist"]
+    cells = payload["pluginTableCells"]["processlist"]
+    user = headers.index("USER")
+    assert _tier_classes(cells[user]["value"]) == {"gl-level-warning"}
+    assert not _tier_classes(cells[user]["cell"])
+    assert not _tier_classes(cells[len(headers) + user]["value"])
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="node not available")
 def test_a_long_user_name_is_cropped_not_wrapped():
     """`formatUsername` (format.js) crops at PROCESS_COL_WIDTHS.USER=10 and
     marks the crop with a trailing `+` -- the fixed-layout table no longer

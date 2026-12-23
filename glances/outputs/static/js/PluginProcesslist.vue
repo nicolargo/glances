@@ -100,7 +100,9 @@
 					<td v-if="shows('VIRT')" class="gl-num"><span>{{ formatProcessBytes(memField(item, 'vms')) }}</span></td>
 					<td v-if="shows('RES')" class="gl-num"><span>{{ formatProcessBytes(memField(item, 'rss')) }}</span></td>
 					<td v-if="shows('PID')" class="gl-num"><span>{{ fmt(item.pid) }}</span></td>
-					<td v-if="shows('USER')"><span>{{ formatUsername(item.username) }}</span></td>
+					<td v-if="shows('USER')">
+						<span :class="cellClassFor(payload, item, 'username')">{{ formatUsername(item.username) }}</span>
+					</td>
 					<td v-if="shows('THR')" class="gl-num"><span>{{ fmt(item.num_threads) }}</span></td>
 					<td v-if="shows('NI')" class="gl-num">
 						<span :class="cellClassFor(payload, item, 'nice')">{{ fmt(item.nice) }}</span>
