@@ -325,3 +325,32 @@ def test_failed_logins_short_of_the_limit_log_nothing(config_factory, clock, cap
     with caplog.at_level("WARNING", logger="glances.ratelimit"):
         client.get("/api/5/pluginslist", headers=_basic("glances", "guess"))
     assert not [r for r in caplog.records if r.name == "glances.ratelimit"]
+
+
+# ------------------------------- password check queue (GHSA-r8cv-8799-x5hw)
+
+
+@pytest.mark.parametrize(("method", "path"), [("POST", "/api/5/token"), ("GET", "/api/5/pluginslist")])
+def test_a_full_password_queue_answers_503(method, path, config_factory, clock, pbkdf2_calls, monkeypatch):
+    client = _client(config_factory(password=PASSWORD_HASH))
+    monkeypatch.setattr(security, "_pending_checks", security._MAX_PENDING_CHECKS)
+    # More than `auth_fail_per_minute`: nothing was checked, so no try is spent
+    # and the right password is not locked out by the flood.
+    for _ in range(12):
+        refused = client.request(method, path, headers=_basic("glances", "hunter2"))
+        assert refused.status_code == 503
+        assert refused.headers["Retry-After"] == "1"
+    assert pbkdf2_calls == []
+    monkeypatch.setattr(security, "_pending_checks", 0)
+    assert client.request(method, path, headers=_basic("glances", "hunter2")).status_code == 200
+
+
+def test_known_credentials_are_served_while_the_password_queue_is_full(config_factory, clock, monkeypatch):
+    client = _client(config_factory(password=PASSWORD_HASH))
+    basic = _basic("glances", "hunter2")
+    token = client.post("/api/5/token", headers=basic).json()["access_token"]
+    assert client.get("/api/5/pluginslist", headers=basic).status_code == 200
+    monkeypatch.setattr(security, "_pending_checks", security._MAX_PENDING_CHECKS)
+    assert client.get("/api/5/pluginslist", headers=basic).status_code == 200
+    assert client.get("/api/5/pluginslist", headers={"Authorization": f"Bearer {token}"}).status_code == 200
+    assert client.get("/status").status_code == 200

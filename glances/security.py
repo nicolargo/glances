@@ -141,16 +141,36 @@ def verify_password(plaintext: str, stored: str) -> bool:
 # (`KnownCredentials`), so this never queues the users already logged in.
 # Created on first use, then shared by every caller: the cap stays process-wide.
 _VERIFY_LIMITER: anyio.CapacityLimiter | None = None
+# Checks running or waiting for a slot at most, process-wide. The failed-login
+# limiter counts per address, so many addresses could queue checks without end,
+# each holding its request in memory even once its client is gone
+# (GHSA-r8cv-8799-x5hw). At ~75 ms a check, the last in line waits ~1.2 s,
+# within the 3 s a `glances -c` client allows.
+_MAX_PENDING_CHECKS = 32
+_pending_checks = 0  # only touched on the event loop
+
+
+class PasswordCheckBusy(Exception):
+    """Too many password checks are pending: this one was refused, not run."""
 
 
 async def verify_password_in_thread(plaintext: str, stored: str) -> bool:
-    """`verify_password` off the event loop, at most two checks at a time."""
+    """`verify_password` off the event loop, at most two checks at a time.
+
+    Raises `PasswordCheckBusy` when `_MAX_PENDING_CHECKS` are already pending.
+    """
     import anyio
 
-    global _VERIFY_LIMITER
+    global _VERIFY_LIMITER, _pending_checks
+    if _pending_checks >= _MAX_PENDING_CHECKS:
+        raise PasswordCheckBusy
     if _VERIFY_LIMITER is None:
         _VERIFY_LIMITER = anyio.CapacityLimiter(2)
-    return await anyio.to_thread.run_sync(verify_password, plaintext, stored, limiter=_VERIFY_LIMITER)
+    _pending_checks += 1
+    try:
+        return await anyio.to_thread.run_sync(verify_password, plaintext, stored, limiter=_VERIFY_LIMITER)
+    finally:
+        _pending_checks -= 1
 
 
 # ----------------------------------------------------- HTTP Basic
@@ -182,6 +202,8 @@ async def check_basic(user: str, password: str, username: str, password_hash: st
     without a short-circuit: a wrong user name used to answer in a
     millisecond and a wrong password in a quarter of a second, which told an
     attacker which half was right (security audit 2026-10-17, B-1).
+
+    Raises `PasswordCheckBusy` when too many checks are pending: answer 503.
     """
     # Bytes: compare_digest raises TypeError on a non-ASCII str.
     ok_user = hmac.compare_digest(user.encode(), username.encode())

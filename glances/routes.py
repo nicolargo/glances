@@ -65,7 +65,7 @@ from glances.config import GlancesConfig
 from glances.plugins.plugin import query as plugin_query
 from glances.plugins.plugin.query import PluginQueryError
 from glances.processes import glances_processes, sort_processes_stats_list
-from glances.security import check_basic, decode_basic
+from glances.security import PasswordCheckBusy, check_basic, decode_basic
 from glances.theme import DEFAULT_THEME, webui_theme
 
 try:
@@ -272,6 +272,16 @@ def _register_llm_reporter_route(router: APIRouter) -> None:
         return plugin.request_report()
 
 
+async def _check_login(user: str, password: str, username: str, password_hash: str) -> bool:
+    """`check_basic`, with a 503 when too many password checks are pending."""
+    try:
+        return await check_basic(user, password, username, password_hash)
+    except PasswordCheckBusy:
+        raise HTTPException(
+            status_code=503, detail="Too many logins in progress", headers={"Retry-After": "1"}
+        ) from None
+
+
 def build_router() -> APIRouter:
     """Return an ``APIRouter`` carrying the v5 REST routes.
 
@@ -305,7 +315,7 @@ def build_router() -> APIRouter:
 
         user, password = credentials
         expected_user = config.get("outputs", "username", "glances")
-        if not await check_basic(user, password, expected_user, password_hash):
+        if not await _check_login(user, password, expected_user, password_hash):
             raise HTTPException(
                 status_code=401,
                 detail="Invalid credentials",
