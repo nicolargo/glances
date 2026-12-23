@@ -676,7 +676,7 @@ def _validate_split_esc_params(input_string, sep, maxsplit, esc):
 def _skip_whitespace(input_string, i):
     """Return the number of whitespace characters to skip starting at position i."""
     n = 1
-    while i + n + 1 < len(input_string) and input_string[i + n : i + n + 1].isspace():
+    while i + n < len(input_string) and input_string[i + n : i + n + 1].isspace():
         n += 1
     return n
 
