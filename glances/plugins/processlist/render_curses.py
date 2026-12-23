@@ -229,7 +229,7 @@ def _format_bytes(value: Any, width: int) -> str:
     for suffix, scale in (("T", 1024**4), ("G", 1024**3), ("M", 1024**2), ("K", 1024)):
         if n >= scale:
             v = n / scale
-            return (f"{v:.1f}{suffix}" if v < 100 else f"{int(v)}{suffix}").rjust(width)
+            return (f"{v:.1f}{suffix}" if v < 99.95 else f"{int(v)}{suffix}").rjust(width)
     return f"{int(n)}B".rjust(width)
 
 
