@@ -52,6 +52,8 @@ from glances.plugins.processlist.render_curses import (
     _level_text_cell,
     _memory_info_field,
     _percent_cell,
+    cmdline_not_collected,
+    config_hidden_columns,
     irix_cores,
     irix_cpu_label,
     irix_value,
@@ -133,9 +135,10 @@ def render(
 
     # v4's programlist says `CPU%/C` from ten cores up (`_cpu_header_msg`),
     # where processlist says `CPUi`.
-    # `[processlist] disable_virtual_memory` (v4 parity): VIRT is hidden here too.
-    hide_virt = bool(payload.get("disable_virtual_memory")) if isinstance(payload, dict) else False
-    fixed_keys = [k for k in _FIXED_COL_KEYS if not (hide_virt and k == "VIRT")]
+    # The `[processlist]` options hide their columns here too (v4 parity).
+    hidden = config_hidden_columns(payload)
+    name_only = cmdline_not_collected(payload)
+    fixed_keys = [k for k in _FIXED_COL_KEYS if k not in hidden]
     header_cells = [
         _header(
             key,
@@ -174,6 +177,6 @@ def render(
             _io_cell(w_rate, w_unknown, _W_IO),
         ]
         fixed_cells = [cell for cell, key in zip(fixed_cells, _FIXED_COL_KEYS) if key in fixed_keys]
-        rows.append(Row(cells=fixed_cells + _command_cells(item, short_name, command_offset)))
+        rows.append(Row(cells=fixed_cells + _command_cells(item, short_name, command_offset, name_only)))
 
     return rows

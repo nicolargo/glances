@@ -20,6 +20,7 @@ from glances.config import GlancesConfig
 from glances.plugins.processlist.list_base import ProcessListModelBase
 from glances.plugins.processlist.model import PluginModel as ProcessModel
 from glances.plugins.programlist.model import PluginModel as ProgramModel
+from glances.processes import glances_processes
 from glances.stats_store import StatsStore
 
 GET_LIST = "glances.processes.glances_processes.get_list"
@@ -127,6 +128,58 @@ def test_metadata_carries_core_count_and_virt_flag(model, store, config):
     plugin._add_metadata()
     assert plugin._metadata["cpucore"] == (psutil.cpu_count(logical=True) or 1)
     assert plugin._metadata["disable_virtual_memory"] is False
+
+
+@pytest.fixture
+def engine(monkeypatch):
+    """The process engine is a singleton: give the next test its `disable_stats` back."""
+    monkeypatch.setattr(glances_processes, "_disable_stats", [])
+    return glances_processes
+
+
+@pytest.mark.parametrize("model", MODELS)
+def test_disable_stats_is_empty_by_default(model, store, config, engine):
+    plugin = model(store, config)
+    plugin._add_metadata()
+    assert engine.disable_stats == []
+    assert plugin._metadata["disable_stats"] == []
+
+
+@pytest.mark.parametrize("model", MODELS)
+def test_disable_stats_reaches_the_engine_and_the_payload(model, tmp_path, monkeypatch, store, engine):
+    cfg = _config_with(tmp_path, monkeypatch, "[processlist]\ndisable_stats=cmdline, username\n")
+    plugin = model(store, cfg)
+    plugin._add_metadata()
+    assert engine.disable_stats == ["cmdline", "username"]
+    assert plugin._metadata["disable_stats"] == ["cmdline", "username"]
+
+
+@pytest.mark.parametrize("model", MODELS)
+async def test_a_disabled_stat_is_absent_from_the_published_items(model, tmp_path, monkeypatch, store, engine):
+    # The engine and the programs aggregation fill in a placeholder for some of them.
+    cfg = _config_with(tmp_path, monkeypatch, "[processlist]\ndisable_stats=status,io_counters,username\n")
+    item = {"pid": 1, "name": "x", "status": "?", "io_counters": [0, 0, 0, 0, 0], "username": "_", "nice": 0}
+    with patch(GET_LIST, return_value=[item]):
+        assert await model(store, cfg)._grab_stats() == [{"pid": 1, "name": "x", "nice": 0}]
+
+
+@pytest.mark.parametrize("model", MODELS)
+def test_an_unknown_disable_stats_value_is_ignored_with_a_warning(model, tmp_path, monkeypatch, store, engine, caplog):
+    # A typo must not look like protection, and `--disable-kernel-threads` needs `gids`.
+    cfg = _config_with(tmp_path, monkeypatch, "[processlist]\ndisable_stats=Cmdline,gids,command,username\n")
+    plugin = model(store, cfg)
+    plugin._add_metadata()
+    assert engine.disable_stats == ["username"]
+    assert plugin._metadata["disable_stats"] == ["username"]
+    assert all(repr(value) in caplog.text for value in ("Cmdline", "gids", "command"))
+
+
+def test_pid_and_name_cannot_be_disabled(tmp_path, monkeypatch, store, engine):
+    cfg = _config_with(tmp_path, monkeypatch, "[processlist]\ndisable_stats=pid,name,nice\n")
+    plugin = ProcessModel(store, cfg)
+    plugin._add_metadata()
+    assert engine.disable_stats == ["nice"]
+    assert plugin._metadata["disable_stats"] == ["nice"]
 
 
 # ---------------------------------------------------------- _matches_export

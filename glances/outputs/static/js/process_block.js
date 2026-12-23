@@ -19,7 +19,7 @@
 
 import { cellClassFor } from "./columns.js";
 import { dashIfBlank, formatCpuTime, formatPercent, formatProcessBytes, formatUsername } from "./format.js";
-import { commandText, ioRate } from "./process_shared.js";
+import { cmdlineNotCollected, commandText, ioRate } from "./process_shared.js";
 import { COL_SEPARATOR, MIN_COMMAND_WIDTH } from "./process_widths.js";
 
 export function processBlockMixin({ budgetKey, columnWidth, wideIrixLabel }) {
@@ -114,7 +114,11 @@ export function processBlockMixin({ budgetKey, columnWidth, wideIrixLabel }) {
 			// `commandText(item)` calls unchanged. Default true -- the TUI's
 			// `ViewState.process_short_name`.
 			commandText(item) {
-				return commandText(item, this.serverArgs?.process_short_name !== false);
+				return commandText(
+					item,
+					this.serverArgs?.process_short_name !== false,
+					cmdlineNotCollected(this.payload),
+				);
 			},
 			formatCpuTime,
 			formatPercent,

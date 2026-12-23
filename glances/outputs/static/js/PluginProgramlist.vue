@@ -28,53 +28,53 @@
 				aggregation has no single pid (glances/plugins/programlist/model.py:
 				the engine sets `pid='_'`). No width cascade here: programlist's own
 				renderer never imports processlist's `_DROP_ORDER`/`_MIN_COMMAND_WIDTH`,
-				so every column below is unconditional, except VIRT, which
-				`[processlist] disable_virtual_memory` hides (v4 parity). -->
-				<th class="gl-header gl-num" v-bind="sortAttrs('CPU%')">{{ cpuLabel }}</th>
-				<th class="gl-header gl-num" v-bind="sortAttrs('MEM%')">MEM%</th>
+				so only the config hides a column (`[processlist]
+				disable_virtual_memory` and `disable_stats`, v4 parity). -->
+				<th v-if="shows('CPU%')" class="gl-header gl-num" v-bind="sortAttrs('CPU%')">{{ cpuLabel }}</th>
+				<th v-if="shows('MEM%')" class="gl-header gl-num" v-bind="sortAttrs('MEM%')">MEM%</th>
 				<th v-if="shows('VIRT')" class="gl-header gl-num" v-bind="sortAttrs('VIRT')">VIRT</th>
-				<th class="gl-header gl-num" v-bind="sortAttrs('RES')">RES</th>
+				<th v-if="shows('RES')" class="gl-header gl-num" v-bind="sortAttrs('RES')">RES</th>
 				<th class="gl-header gl-num" v-bind="sortAttrs('NPROCS')">NPROCS</th>
-				<th class="gl-header" v-bind="sortAttrs('USER')">USER</th>
-				<th class="gl-header gl-num" v-bind="sortAttrs('THR')">THR</th>
-				<th class="gl-header gl-num" v-bind="sortAttrs('NI')">NI</th>
-				<th class="gl-header gl-num" v-bind="sortAttrs('S')">S</th>
-				<th class="gl-header gl-num" v-bind="sortAttrs('TIME+')">TIME+</th>
-				<th class="gl-header gl-num" v-bind="sortAttrs('R/s')">R/s</th>
+				<th v-if="shows('USER')" class="gl-header" v-bind="sortAttrs('USER')">USER</th>
+				<th v-if="shows('THR')" class="gl-header gl-num" v-bind="sortAttrs('THR')">THR</th>
+				<th v-if="shows('NI')" class="gl-header gl-num" v-bind="sortAttrs('NI')">NI</th>
+				<th v-if="shows('S')" class="gl-header gl-num" v-bind="sortAttrs('S')">S</th>
+				<th v-if="shows('TIME+')" class="gl-header gl-num" v-bind="sortAttrs('TIME+')">TIME+</th>
+				<th v-if="shows('R/s')" class="gl-header gl-num" v-bind="sortAttrs('R/s')">R/s</th>
 				<!-- gl-num-left: a deliberate WebUI-only divergence, not TUI parity,
 				shared with PluginProcesslist.vue's identical rule (see its own
 				comment for the full reasoning). The maintainer asked for W/s
 				left-aligned in the browser even though the terminal right-aligns
 				it like every other numeric column -- do not "fix" this back. -->
-				<th class="gl-header gl-num gl-num-left" v-bind="sortAttrs('W/s')">W/s</th>
+				<th v-if="shows('W/s')" class="gl-header gl-num gl-num-left" v-bind="sortAttrs('W/s')">W/s</th>
 				<th class="gl-header" v-bind="sortAttrs('Command')">Command</th>
 			</tr>
 		</template>
 		<template #body>
 			<tbody>
 				<tr v-for="item in rows" :key="item.name">
-					<td class="gl-num">
+					<td v-if="shows('CPU%')" class="gl-num">
 						<span :class="cellClassFor(payload, item, 'cpu_percent')">{{ formatCpu(item.cpu_percent) }}</span>
 					</td>
-					<td class="gl-num">
+					<td v-if="shows('MEM%')" class="gl-num">
 						<span :class="cellClassFor(payload, item, 'memory_percent')">{{
 							formatPercent(item.memory_percent)
 						}}</span>
 					</td>
 					<td v-if="shows('VIRT')" class="gl-num"><span>{{ formatProcessBytes(memField(item, 'vms')) }}</span></td>
-					<td class="gl-num"><span>{{ formatProcessBytes(memField(item, 'rss')) }}</span></td>
+					<td v-if="shows('RES')" class="gl-num"><span>{{ formatProcessBytes(memField(item, 'rss')) }}</span></td>
 					<td class="gl-num"><span>{{ fmt(item.nprocs) }}</span></td>
-					<td><span>{{ formatUsername(item.username) }}</span></td>
-					<td class="gl-num"><span>{{ fmt(item.num_threads) }}</span></td>
-					<td class="gl-num">
+					<td v-if="shows('USER')"><span>{{ formatUsername(item.username) }}</span></td>
+					<td v-if="shows('THR')" class="gl-num"><span>{{ fmt(item.num_threads) }}</span></td>
+					<td v-if="shows('NI')" class="gl-num">
 						<span :class="cellClassFor(payload, item, 'nice')">{{ fmt(item.nice) }}</span>
 					</td>
-					<td class="gl-num">
+					<td v-if="shows('S')" class="gl-num">
 						<span :class="cellClassFor(payload, item, 'status')">{{ fmt(item.status) }}</span>
 					</td>
-					<td class="gl-num"><span>{{ formatCpuTime(item.cpu_times) }}</span></td>
-					<td class="gl-num"><span>{{ formatProcessBytes(ioRate(item, true)) }}</span></td>
-					<td class="gl-num gl-num-left"><span>{{ formatProcessBytes(ioRate(item, false)) }}</span></td>
+					<td v-if="shows('TIME+')" class="gl-num"><span>{{ formatCpuTime(item.cpu_times) }}</span></td>
+					<td v-if="shows('R/s')" class="gl-num"><span>{{ formatProcessBytes(ioRate(item, true)) }}</span></td>
+					<td v-if="shows('W/s')" class="gl-num gl-num-left"><span>{{ formatProcessBytes(ioRate(item, false)) }}</span></td>
 					<td>
 						<span class="gl-truncate" :title="fmt(commandText(item))">{{
 							fmt(commandText(item))
@@ -91,6 +91,7 @@ import CollectionBlock from "./CollectionBlock.vue";
 import { PLUGIN_PROPS } from "./plugin_props.js";
 import { processBlockMixin } from "./process_block.js";
 import { HEADER_SORT_KEY } from "./process_shared.js";
+import { configHiddenColumns } from "./processlist_columns.js";
 import { sortHeadersMixin } from "./sort_headers.js";
 // The character-column widths (process_widths.js), so the <colgroup> and CSS
 // derive from the same numbers the terminal renderer uses -- never a literal
@@ -110,8 +111,7 @@ export default {
 	name: "PluginProgramlist",
 	components: { CollectionBlock },
 	// No fitBlockMixin, unlike processlist: programlist's own renderer never
-	// imports processlist's `_DROP_ORDER`, so this block has no width cascade
-	// and every column is unconditional.
+	// imports processlist's `_DROP_ORDER`, so this block has no width cascade.
 	mixins: [
 		processBlockMixin({ budgetKey: "programlist", columnWidth, wideIrixLabel: "CPU%/C" }),
 		sortHeadersMixin(HEADER_SORT_KEY),
@@ -123,18 +123,20 @@ export default {
 	props: { ...PLUGIN_PROPS },
 	computed: {
 		TITLE: () => TITLE,
-		// No cascade to filter it: only the config hides a column (VIRT), so
-		// its width leaves `--gl-fixed-cols` too. Command is not one of them --
+		// No cascade to filter it: only the config hides a column, so its
+		// width leaves `--gl-fixed-cols` too. Command is not one of them --
 		// it is the elastic tail, sized by the <colgroup>'s implicit column.
 		visibleFixedColumns() {
 			return PROGRAM_FIXED_COL_KEYS.filter((key) => this.shows(key));
 		},
+		// Read from this plugin's own payload metadata (programlist/model.py).
+		hiddenColumns() {
+			return configHiddenColumns(this.payload);
+		},
 	},
 	methods: {
-		// `[processlist] disable_virtual_memory`, read from this plugin's own
-		// payload metadata (programlist/model.py).
 		shows(column) {
-			return !(column === "VIRT" && this.payload?.disable_virtual_memory === true);
+			return !this.hiddenColumns.has(column);
 		},
 	},
 };

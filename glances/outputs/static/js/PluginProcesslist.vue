@@ -126,7 +126,11 @@
 <script>
 import CollectionBlock from "./CollectionBlock.vue";
 import { PLUGIN_PROPS } from "./plugin_props.js";
-import { PROCESSLIST_DROP_ORDER, hiddenColumns as resolveHiddenColumns } from "./processlist_columns.js";
+import {
+	PROCESSLIST_DROP_ORDER,
+	configHiddenColumns,
+	hiddenColumns as resolveHiddenColumns,
+} from "./processlist_columns.js";
 import { dropCascade } from "./drop_order.js";
 import { fitBlockMixin } from "./fit_block.js";
 import { processBlockMixin } from "./process_block.js";
@@ -175,18 +179,21 @@ export default {
 		// The cascade the fit mixin resolves: the TUI's drop order, as steps. A
 		// computed so the array reaching resolveDegrade() is not a reactive Proxy
 		// of component data.
-		// VIRT is left out when the config hides it: a step that drops an
+		// A column the config hides is left out: a step that drops an
 		// already-hidden column frees nothing (the TUI removes it before its
 		// cascade for the same reason).
 		dropCascadeSteps() {
-			return dropCascade(PROCESSLIST_DROP_ORDER.filter((key) => !(this.disableVirtualMemory && key === "VIRT")));
+			const hidden = configHiddenColumns(this.payload);
+			return dropCascade(PROCESSLIST_DROP_ORDER.filter((key) => !hidden.has(key)));
 		},
-		// `[processlist] disable_virtual_memory`, published as payload metadata.
-		disableVirtualMemory() {
-			return this.payload?.disable_virtual_memory === true;
-		},
+		// `[processlist] disable_virtual_memory` and `disable_stats`, published
+		// as payload metadata, plus the width cascade.
 		hiddenColumns() {
-			return resolveHiddenColumns(this.dropFlags, this.disableVirtualMemory);
+			return resolveHiddenColumns(
+				this.dropFlags,
+				this.payload?.disable_virtual_memory === true,
+				this.payload?.disable_stats,
+			);
 		},
 		// The fixed columns still on screen, in display order. Command is not one
 		// of them -- it is the elastic tail, sized by the <colgroup>'s implicit

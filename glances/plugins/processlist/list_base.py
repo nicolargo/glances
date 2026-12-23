@@ -10,8 +10,8 @@
 
 # Both plugins read the list the process engine already built this cycle and
 # share the `[processlist]` config section: the export filter (issue #794),
-# `disable_virtual_memory` and the core count published for Irix mode. Only
-# the engine call differs (per process or per program).
+# `disable_virtual_memory`, `disable_stats` and the core count published for
+# Irix mode. Only the engine call differs (per process or per program).
 
 from __future__ import annotations
 
@@ -24,9 +24,29 @@ import psutil
 
 from glances.config import GlancesConfig
 from glances.plugins.plugin.base import GlancesPluginBase
+from glances.processes import glances_processes
 from glances.stats_store import StatsStore
 
 logger = logging.getLogger(__name__)
+
+# What `[processlist] disable_stats` can leave out (docs/aoa/ps.rst). The engine
+# needs the rest: `pid` and `name` identify a process, `gids` finds the kernel
+# threads (`--disable-kernel-threads`).
+_DISABLEABLE_STATS = frozenset(
+    {
+        "cpu_percent",
+        "memory_info",
+        "memory_percent",
+        "username",
+        "cpu_times",
+        "num_threads",
+        "nice",
+        "status",
+        "io_counters",
+        "cmdline",
+        "cpu_num",
+    }
+)
 
 # The Irix-mode divisor (v4 `nb_log_core`). Read once: the core count of a
 # running host does not change under Glances.
@@ -73,11 +93,23 @@ class ProcessListModelBase(GlancesPluginBase[list]):
         self._export_patterns: list[re.Pattern[str]] = self._compile_filter("export", section="processlist")
         # Read once: both views use the `[processlist]` section.
         self._disable_virtual_memory: bool = bool(self.config.get("processlist", "disable_virtual_memory", False))
+        # Set on the engine, which does not collect these stats at all. Here
+        # rather than in `main.assemble()`, which `GlancesAPI` does not call.
+        disable_stats = []
+        for stat in self.config.get("processlist", "disable_stats", []):
+            if stat in _DISABLEABLE_STATS:
+                disable_stats.append(stat)
+            else:
+                # A typo would otherwise leave the stat collected without a word.
+                logger.warning("Plugin %s: unknown disable_stats value %r — ignored", self.plugin_name, stat)
+        glances_processes.disable_stats = disable_stats
+        self._disable_stats: list[str] = glances_processes.disable_stats
 
     def _add_metadata(self) -> None:
         super()._add_metadata()
         self._metadata["cpucore"] = _LOGICAL_CORES
         self._metadata["disable_virtual_memory"] = self._disable_virtual_memory
+        self._metadata["disable_stats"] = self._disable_stats
 
     def get_export(self) -> list[dict[str, Any]]:
         """Filtered export view (v4 parity, issue #794)."""
@@ -117,4 +149,6 @@ class ProcessListModelBase(GlancesPluginBase[list]):
             return []
         # The engine returns the live list (and its dicts); copy each entry
         # so downstream consumers cannot mutate the engine's internal state.
-        return [dict(p) for p in raw if isinstance(p, dict)]
+        # The engine fills in a placeholder for some disabled stats: left out.
+        disabled = self._disable_stats
+        return [{k: v for k, v in p.items() if k not in disabled} for p in raw if isinstance(p, dict)]

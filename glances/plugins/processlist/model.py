@@ -169,6 +169,13 @@ class PluginModel(ProcessListModelBase):
             "unit": "boolean",
             "internal": True,
         },
+        # `[processlist] disable_stats` (v4 parity), published so the TUI and the
+        # browser both hide the columns of the stats that are not collected.
+        "disable_stats": {
+            "description": "Stats that are not collected (`[processlist] disable_stats`).",
+            "unit": "list",
+            "internal": True,
+        },
     }
 
     # What the `e` block needs, and nothing else. `glances_processes`
