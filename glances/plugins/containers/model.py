@@ -143,12 +143,10 @@ class PluginModel(GlancesPluginBase[list]):
                 logger.debug("containers plugin - LXD engine monitor disabled via configuration")
 
         # Static config surfaced to the renderer via metadata each cycle.
-        raw_disable = self.config.get(self.plugin_name, "disable_stats", "")
-        self._disable_stats: list[str] = (
-            [s.strip() for s in raw_disable.split(",") if s.strip()]
-            if isinstance(raw_disable, str)
-            else list(raw_disable or [])
-        )
+        raw_disable = self.config.get(self.plugin_name, "disable_stats", [])
+        if isinstance(raw_disable, str):
+            raw_disable = raw_disable.split(",")
+        self._disable_stats: list[str] = [s.strip().lower() for s in raw_disable or [] if s.strip()]
         try:
             self._max_name_size = int(self.config.get(self.plugin_name, "max_name_size", 20))
         except (TypeError, ValueError):

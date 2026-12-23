@@ -253,10 +253,21 @@ def test_stop_one_raising_monitor_does_not_block_others(store_with, config_with)
     assert good.stopped
 
 
-def test_metadata_carries_disable_stats_and_max_name_size(store_with, config_with):
-    p = PluginModel(store_with(), config_with({"containers": {"disable_stats": "command", "max_name_size": "12"}}))
+@pytest.mark.parametrize(
+    ("raw", "expected"),
+    [
+        ("command", ["command"]),
+        ("Command", ["command"]),
+        (" , Command , networkIO , , MEM , ", ["command", "networkio", "mem"]),
+    ],
+)
+def test_metadata_carries_disable_stats_and_max_name_size(store_with, config_with, raw, expected):
+    # Blank *_urls keep this metadata test independent of live container engines.
+    section = {"docker_urls": "", "podman_urls": "", "lxd_urls": "", "disable_stats": raw, "max_name_size": "12"}
+    p = _mk(store_with, config_with, section)
     p._add_metadata()
-    assert "command" in p._metadata["disable_stats"]
+    assert p.monitors == []
+    assert p._metadata["disable_stats"] == expected
     assert p._metadata["max_name_size"] == 12
 
 
