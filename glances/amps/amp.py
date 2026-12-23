@@ -80,9 +80,10 @@ class GlancesAmp:
                 try:
                     self.configs[param] = config.get_float_value(amp_section, option)
                 except ValueError:
-                    self.configs[param] = config.get_value(amp_section, option).split(',')
-                    if len(self.configs[param]) == 1:
-                        self.configs[param] = self.configs[param][0]
+                    value = config.get_value(amp_section, option)
+                    # A comma in a regex or a command is part of it, not a list separator
+                    is_text = param in ('regex', 'command', 'service_cmd', 'systemctl_cmd')
+                    self.configs[param] = value if is_text or ',' not in value else value.split(',')
                 logger.debug(f"AMP - {self.NAME}: Load parameter: {param} = {self.configs[param]}")
         else:
             logger.debug(f"AMP - {self.NAME}: Can not find section {self.amp_name} in the configuration file")
