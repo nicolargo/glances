@@ -827,19 +827,29 @@ def get_default_gateway(ipv6=False):
         default_dest = '00000000000000000000000000000000'
         dest_field = 0
         gateway_field = 4
+        mask_field = 1
+        default_mask = '00'
         converter = convert_ipv6
     else:
         route_file = '/proc/net/route'
         default_dest = '00000000'
         dest_field = 1
         gateway_field = 2
+        mask_field = 7
+        default_mask = '00000000'
         converter = convert_ipv4
 
     try:
         with open(route_file) as f:
             for line in f:
                 fields = line.strip().split()
-                if fields[dest_field] == default_dest:
+                # The mask tells the default route (/0) from a VPN route for
+                # half of the addresses (0.0.0.0/1 or ::/1).
+                if fields[dest_field] != default_dest or fields[mask_field] != default_mask:
+                    continue
+                # A default route through a device only (VPN, PPP, the IPv6
+                # reject route on lo) has an all-zero gateway: not a gateway.
+                if int(fields[gateway_field], 16):
                     return converter(fields[gateway_field])
     except (FileNotFoundError, IndexError, ValueError):
         return None

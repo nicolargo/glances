@@ -13,9 +13,9 @@ import errno
 import socket
 from collections import OrderedDict
 from types import SimpleNamespace
-from unittest.mock import patch
+from unittest.mock import mock_open, patch
 
-from glances.globals import exit_after, get_ip_address
+from glances.globals import exit_after, get_default_gateway, get_ip_address
 
 
 def test_exit_after_preserves_result_when_queue_creation_is_denied():
@@ -180,3 +180,51 @@ class TestGetIpAddress:
 
         assert ip_address is None
         assert ip_netmask is None
+
+
+class TestGetDefaultGateway:
+    """get_default_gateway() should skip a default route that has no gateway."""
+
+    def test_skips_a_default_route_without_gateway(self):
+        route = (
+            "Iface\tDestination\tGateway \tFlags\tRefCnt\tUse\tMetric\tMask\t\tMTU\tWindow\tIRTT\n"
+            "wg0\t00000000\t00000000\t0001\t0\t0\t0\t00000000\t0\t0\t0\n"
+            "eth0\t00000000\t0101A8C0\t0003\t0\t0\t100\t00000000\t0\t0\t0\n"
+        )
+        with patch('builtins.open', mock_open(read_data=route)):
+            assert get_default_gateway() == '192.168.1.1'
+
+    def test_skips_the_ipv6_reject_route(self):
+        zero = '0' * 32
+        route = (
+            f"{zero} 00 {zero} 00 {zero} ffffffff 00000001 00000000 00200200 lo\n"
+            f"{zero} 00 {zero} 00 fe800000000000000000000000000001 00000400 00000001 00000000 00450003 eth0\n"
+        )
+        with patch('builtins.open', mock_open(read_data=route)):
+            assert get_default_gateway(ipv6=True) == 'fe80:0000:0000:0000:0000:0000:0000:0001'
+
+    def test_skips_a_half_range_vpn_route(self):
+        route = (
+            "Iface\tDestination\tGateway \tFlags\tRefCnt\tUse\tMetric\tMask\t\tMTU\tWindow\tIRTT\n"
+            "tun0\t00000000\t0200000A\t0003\t0\t0\t0\t00000080\t0\t0\t0\n"
+            "eth0\t00000000\t0101A8C0\t0003\t0\t0\t100\t00000000\t0\t0\t0\n"
+        )
+        with patch('builtins.open', mock_open(read_data=route)):
+            assert get_default_gateway() == '192.168.1.1'
+
+    def test_skips_an_ipv6_half_range_vpn_route(self):
+        zero = '0' * 32
+        route = (
+            f"{zero} 01 {zero} 00 fd000000000000000000000000000002 00000400 00000001 00000000 00000003 tun0\n"
+            f"{zero} 00 {zero} 00 fe800000000000000000000000000001 00000400 00000001 00000000 00450003 eth0\n"
+        )
+        with patch('builtins.open', mock_open(read_data=route)):
+            assert get_default_gateway(ipv6=True) == 'fe80:0000:0000:0000:0000:0000:0000:0001'
+
+    def test_returns_none_when_no_default_route_has_a_gateway(self):
+        route = (
+            "Iface\tDestination\tGateway \tFlags\tRefCnt\tUse\tMetric\tMask\t\tMTU\tWindow\tIRTT\n"
+            "ppp0\t00000000\t00000000\t0001\t0\t0\t0\t00000000\t0\t0\t0\n"
+        )
+        with patch('builtins.open', mock_open(read_data=route)):
+            assert get_default_gateway() is None
