@@ -429,17 +429,23 @@ class GlancesAlerts:
                     # `committed_since` set and must not restart the capture).
                     state.committed_since = event["ts"]
                     self._open_top(state, self._top_sort_key(plugin, field_name), event)
-            if transition is not None and transition.new != "ok":
-                # Entry into a non-ok level: fire non-repeat actions — logged
-                # or not, as v4's `manage_action` ran regardless of `_log`.
-                self._fire_actions(plugin, key, field_name, transition.new, value, repeat=False)
+            if transition is not None:
+                # Actions run independently of history logging. On recovery,
+                # select the command for the level that just cleared.
+                self._fire_actions(
+                    plugin,
+                    key,
+                    field_name,
+                    transition.new,
+                    recovered_from=transition.previous if transition.new == "ok" else None,
+                )
 
             # Steady-state repeat dispatch — fires on every ingest cycle
             # while the committed level is non-ok, including the cycle of
             # the entry transition (v4-aligned behaviour).
             if state.committed_level != "ok":
                 self._accumulate_top(state, top_cache)
-                self._fire_actions(plugin, key, field_name, state.committed_level, value, repeat=True)
+                self._fire_actions(plugin, key, field_name, state.committed_level, repeat=True)
 
         self._resolve_unobserved(plugin.plugin_name, plugin_keys, observed)
 
@@ -805,17 +811,24 @@ class GlancesAlerts:
         key: str | None,
         field_name: str,
         level: str,
-        value: Any,  # noqa: ARG002 — currently unused, kept for future per-action context use
-        repeat: bool,
+        *,
+        repeat: bool = False,
+        recovered_from: str | None = None,
     ) -> None:
-        """Lookup config keys, build context, schedule action.execute() coroutines."""
-        if not self.actions:
-            return
-        context = self._build_context(plugin, key, level)
+        """Schedule matching actions with the current level and stats."""
+        context = None
         for action_name, action in self.actions.items():
-            action_value = self._lookup_action_value(plugin.plugin_name, key, field_name, level, action_name, repeat)
+            if recovered_from is not None:
+                suffix = f"{recovered_from}_{action_name}_recovered"
+            elif repeat:
+                suffix = f"{level}_{action_name}_repeat"
+            else:
+                suffix = f"{level}_{action_name}"
+            action_value = self._lookup_action_value(plugin.plugin_name, key, field_name, suffix)
             if not action_value:
                 continue
+            if context is None:
+                context = self._build_context(plugin, key, level)
             self._schedule_action(action, plugin.plugin_name, key, field_name, level, context, action_value, repeat)
 
     def _build_context(self, plugin: GlancesPluginBase, key: str | None, level: str) -> dict[str, Any]:
@@ -844,20 +857,9 @@ class GlancesAlerts:
         plugin_name: str,
         key: str | None,
         field_name: str,
-        level: str,
-        action_name: str,
-        repeat: bool,
+        suffix: str,
     ) -> str:
-        """Resolve the action template value against the 3-level precedence.
-
-        For ``repeat=True`` the suffix is ``_<level>_<action_name>_repeat``,
-        otherwise ``_<level>_<action_name>``. The first non-empty key wins:
-
-        1. ``<key>_<field>_<level>_<action_name>[_repeat]`` (collection items)
-        2. ``<field>_<level>_<action_name>[_repeat]``
-        3. ``<level>_<action_name>[_repeat]``
-        """
-        suffix = f"{level}_{action_name}_repeat" if repeat else f"{level}_{action_name}"
+        """Look up the action by item and field, then field, then plugin default."""
         candidates: list[str] = []
         if key is not None:
             candidates.append(f"{key}_{field_name}_{suffix}")

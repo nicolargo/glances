@@ -27,7 +27,7 @@ also available:
 - ``{{_glances_timestamp}}``: current time in ISO 8601 format (UTC)
 - ``{{_glances_hostname}}``: hostname of the Glances instance
 - ``{{_glances_plugin}}``: plugin name (``mem``, ``fs``...)
-- ``{{_glances_level}}``: alert level (``warning`` or ``critical``)
+- ``{{_glances_level}}``: current level (``warning``, ``critical`` or ``ok`` on recovery)
 
 The action key can be set for a whole plugin section or restricted to a
 given stat and/or item. The most specific key wins:
@@ -121,6 +121,24 @@ Within ``/etc/glances/actions.d/fs-critical.py``:
 
     You can use all the stats for the current plugin. See
     :ref:`api_restful` for the stats list.
+
+To run a command once when an alert clears, set ``warning_action_recovered``
+or ``critical_action_recovered``. The same item and stat prefixes apply.
+For example, to notify a script when memory usage returns below warning:
+
+.. code-block:: ini
+
+    [mem]
+    warning=70
+    critical=90
+    warning_action_recovered=/etc/glances/actions.d/memory-ok.sh warning {{percent}}
+    critical_action_recovered=/etc/glances/actions.d/memory-ok.sh critical {{percent}}
+
+Glances uses the last confirmed alert level to select the command. A drop
+from ``critical`` to ``warning`` keeps the alert open. If the next confirmed
+level is ``ok`` or ``careful``, only the warning recovery command runs.
+The template receives the current stats and ``{{_glances_level}}`` is ``ok``.
+An item disappearing from the plugin does not trigger a recovery command.
 
 It is also possible to repeat action until the end of the alert.
 Keep in mind that the command line is executed every refresh time so
