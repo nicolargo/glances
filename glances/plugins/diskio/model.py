@@ -34,6 +34,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+from pathlib import Path
 from typing import Any, ClassVar
 
 import psutil
@@ -41,6 +42,8 @@ import psutil
 from glances.plugins.plugin.base import GlancesPluginBase
 
 logger = logging.getLogger(__name__)
+
+_BY_UUID = Path("/dev/disk/by-uuid")
 
 
 class PluginModel(GlancesPluginBase[list]):
@@ -186,6 +189,30 @@ class PluginModel(GlancesPluginBase[list]):
         # `--diskio-show-ramfs`, which main overlays onto this key).
         self.show_ramfs: bool = bool(self.config.get(self.plugin_name, "show_ramfs", False))
 
+        self._configured_aliases = self._alias_map
+        self._has_uuid_aliases = any(key.startswith("uuid=") for key in self._configured_aliases)
+
+    def _resolve_uuid_aliases(self) -> dict[str, str]:
+        """Map Linux filesystem UUIDs to current device names, keeping explicit device aliases."""
+        # Rebuild the map on each update in case another drive reused a device name.
+        aliases = self._configured_aliases.copy()
+        try:
+            links = list(_BY_UUID.iterdir())
+        except OSError:
+            return aliases
+
+        for link in links:
+            # Alias keys are lowercased by the base class, but FAT UUIDs can be uppercase.
+            alias = self._configured_aliases.get(f"uuid={link.name.lower()}")
+            if alias is None:
+                continue
+            try:
+                device = link.resolve(strict=True).name
+            except (OSError, RuntimeError):  # Broken links or symlink loops.
+                continue
+            aliases.setdefault(device.lower(), alias)
+        return aliases
+
     def _expand_parameters(self) -> None:
         """Derive the per-operation latencies from this cycle's rates.
 
@@ -219,6 +246,9 @@ class PluginModel(GlancesPluginBase[list]):
             return []
         if not iomap:
             return []
+
+        if self._has_uuid_aliases:
+            self._alias_map = await asyncio.to_thread(self._resolve_uuid_aliases)
 
         out: list[dict[str, Any]] = []
         for disk_name, counters in iomap.items():

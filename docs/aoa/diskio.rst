@@ -49,6 +49,22 @@ order to test your regular expression.
     semantics, or write explicit ``hide=`` patterns that target the names you
     actually want to exclude.
 
+On Linux, use a filesystem UUID to keep an alias across reboots.
+With this configuration, a partition keeps the label ``Backup`` even
+if its device name changes from ``sda1`` to ``sdb1``.
+
+.. code-block:: ini
+
+    [diskio]
+    alias=UUID=bc9d62ba-6521-4f7e-a57d-7c95b13a735b:Backup
+
+Use the UUID shown by ``lsblk -f``. Glances checks ``/dev/disk/by-uuid``
+on each update when a UUID alias is configured. The link and its target
+must be visible to Glances. The alias applies to the device the link
+points to, which may be a partition. An alias set directly on the device
+name takes precedence. Rates, history and thresholds still use the
+original device name.
+
 It is also possible to define thresholds for latency and bytes read and write per second:
 
 .. code-block:: ini
