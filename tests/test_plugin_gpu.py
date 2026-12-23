@@ -7,12 +7,12 @@
 # SPDX-License-Identifier: LGPL-3.0-only
 #
 
-"""Tests for the GPU plugin (ARM and Tegra backends)."""
+"""Tests for the GPU plugin (ARM, Intel and Tegra backends)."""
 
 import pytest
 
 from glances.globals import LINUX
-from glances.plugins.gpu.cards import tegra
+from glances.plugins.gpu.cards import intel, tegra
 from glances.plugins.gpu.cards.arm import (
     ArmGPU,
     aggregate_fdinfo,
@@ -319,6 +319,41 @@ class TestTegraBackend:
 
     def test_temperature_missing_root(self):
         assert tegra.get_temperature(thermal_root='/this/does/not/exist') is None  # nosec B101
+
+
+# Intel i915 sysfs fallback tests against tmp_path cards.
+class TestIntelBackend:
+    def test_proc_freq_fallback_ignores_the_idle_floor(self, tmp_path):
+        # The i915 idle floor (gt_min_freq_mhz) must not count as load (#3967).
+        card = tmp_path / 'card0'
+        card.mkdir()
+        (card / 'gt_min_freq_mhz').write_text('850\n')
+        (card / 'gt_max_freq_mhz').write_text('1350\n')
+
+        # Idle: parked at the hardware minimum (reported as 63 % before the fix).
+        (card / 'gt_act_freq_mhz').write_text('850\n')
+        assert intel.get_proc(str(card)) == 0  # nosec B101
+
+        (card / 'gt_act_freq_mhz').write_text('1100\n')
+        assert intel.get_proc(str(card)) == 50  # nosec B101
+
+        (card / 'gt_act_freq_mhz').write_text('1350\n')
+        assert intel.get_proc(str(card)) == 100  # nosec B101
+
+        # Turbo above the reported max clamps to 100.
+        (card / 'gt_act_freq_mhz').write_text('1400\n')
+        assert intel.get_proc(str(card)) == 100  # nosec B101
+
+    def test_proc_freq_fallback_without_min_freq(self, tmp_path):
+        # Without gt_min_freq_mhz the fallback stays the raw act/max ratio.
+        card = tmp_path / 'card0'
+        card.mkdir()
+        (card / 'gt_act_freq_mhz').write_text('300\n')
+        (card / 'gt_max_freq_mhz').write_text('1450\n')
+        assert intel.get_proc(str(card)) == 21  # nosec B101
+
+    def test_proc_missing_node(self, tmp_path):
+        assert intel.get_proc(str(tmp_path / 'card0')) is None  # nosec B101
 
 
 class TestGpuPluginIntegration:
