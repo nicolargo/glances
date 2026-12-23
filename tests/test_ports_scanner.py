@@ -133,6 +133,22 @@ class TestTcpScanSocket:
 
         assert scanner._port_scan_tcp(tcp_port) is None
 
+    @pytest.mark.parametrize('previous_status', [None, 0.012])
+    def test_a_name_that_does_not_resolve_is_reported_offline(self, scanner, tcp_port, monkeypatch, previous_status):
+        """The entry must not stay 'Scanning', nor keep the last round-trip time."""
+
+        def no_address(*args, **kwargs):
+            raise socket.gaierror(socket.EAI_NONAME, "Name or service not known")
+
+        monkeypatch.setattr(ports_mod.socket, 'gethostbyname', no_address)
+        monkeypatch.setattr(ports_mod.socket, 'getaddrinfo', no_address)
+        monkeypatch.setattr(ports_mod.socket.socket, 'connect_ex', no_address)
+        scanner.plugin_name = 'ports'
+        tcp_port.update(host='no-such-host.invalid', status=previous_status)
+        scanner._port_scan_tcp(tcp_port)
+
+        assert tcp_port['status'] is False
+
     def test_a_closed_port_is_still_reported_offline(self, scanner, tcp_port, monkeypatch):
         """The scan result itself must be unchanged by how the timeout is set."""
         monkeypatch.setattr(ThreadScanner, '_resolv_name', lambda self, host: host)
