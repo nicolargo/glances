@@ -15,7 +15,6 @@ Tests cover:
 """
 
 import os
-import subprocess
 import tempfile
 from unittest.mock import MagicMock, patch
 
@@ -268,21 +267,20 @@ def test_an_unpaired_quote_does_not_hide_an_operator(tmp_path):
 
 
 @pytest.mark.parametrize(
-    'args',
+    ('args', 'expected'),
     [
-        '--title="CPU high" now',
-        "--title='CPU high' now",
-        '-H"X-Level: critical"',
-        '"disk "full',
-        '"a b"\' c d\'',
-        '--title="" now',
-        '"" now',
+        ('--title="CPU high" now', '[--title=CPU high][now]'),
+        ("--title='CPU high' now", '[--title=CPU high][now]'),
+        ('-H"X-Level: critical"', '[-HX-Level: critical]'),
+        ('"disk "full', '[disk full]'),
+        ('"a b"\' c d\'', '[a b c d]'),
+        ('--title="" now', '[--title=][now]'),
+        ('"" now', '[][now]'),
     ],
 )
-def test_arguments_are_split_like_in_a_shell(args):
+def test_arguments_are_split_like_in_a_shell(args, expected):
     """`--title="CPU high"` was split into `--title=` and `CPU high`."""
-    cmd = f'printf [%s] {args}'
-    assert secure_popen(cmd) == subprocess.check_output(['sh', '-c', cmd], text=True)
+    assert secure_popen(f'printf [%s] {args}') == expected
 
 
 def test_an_unpaired_quote_is_kept():
