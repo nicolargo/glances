@@ -202,3 +202,25 @@ def test_virsh_extra_option_is_inserted_after_binary():
     ext = VmExtension('-c qemu:///system')
     assert ext._virsh_cmd('domstats', 'vm1') == [VIRSH_PATH, '-c', 'qemu:///system', 'domstats', 'vm1']
     assert VmExtension()._virsh_cmd('list') == [VIRSH_PATH, 'list']
+
+
+def test_update_stats_keeps_equals_sign_in_value():
+    """A disk path with '=' must not break the stats of the domain (and hide all the VMs)."""
+    stdout = (
+        b"Domain: 'web'\n"
+        b'  vcpu.current=2\n'
+        b'  block.0.name=vda\n'
+        b'  block.0.path=/var/lib/libvirt/images/env=prod.qcow2\n'
+        b'  block.0.rd.reqs=42\n'
+        b'\n'
+    )
+    with patch('glances.plugins.vms.engines.virsh.subprocess_run') as mock_run:
+        mock_run.return_value = type('R', (), {'returncode': 0, 'stdout': stdout, 'stderr': b''})()
+        stats = _make_extension().update_stats('web')
+
+    assert stats == {
+        'vcpu.current': '2',
+        'block.0.name': 'vda',
+        'block.0.path': '/var/lib/libvirt/images/env=prod.qcow2',
+        'block.0.rd.reqs': '42',
+    }

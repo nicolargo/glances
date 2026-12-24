@@ -221,7 +221,8 @@ class VmExtension(VmsExtension):
 
         ret = {}
         for line in lines:
-            k, v = re.split(r'\s*=\s*', line.lstrip())
+            # A value can contain '=' too (ex: a disk path)
+            k, v = re.split(r'\s*=\s*', line.lstrip(), maxsplit=1)
             ret[k] = v
 
         return ret
