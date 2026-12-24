@@ -227,7 +227,7 @@ Glances can export its stats to:
    * - 📁 **Files**
      - |csv| |json| |graph|
    * - 📈 **Time series**
-     - |influxdb| |prometheus| |timescaledb| |graphite| |opentsdb| |statsd| |riemann|
+     - |influxdb| |prometheus| |timescaledb| |questdb| |graphite| |opentsdb| |statsd| |riemann|
    * - 🗄️ **Databases**
      - |elasticsearch| |clickhouse| |duckdb| |mongodb| |cassandra| |couchdb|
    * - 📨 **Message brokers**
@@ -253,6 +253,9 @@ Glances can export its stats to:
 .. |timescaledb| image:: https://img.shields.io/badge/PostgreSQL%2FTimescaleDB-4169E1?logo=postgresql&logoColor=white
     :target: https://glances.readthedocs.io/en/develop/gw/timescaledb.html
     :alt: PostgreSQL/TimescaleDB
+.. |questdb| image:: https://img.shields.io/badge/QuestDB-D14671
+    :target: https://glances.readthedocs.io/en/develop/gw/questdb.html
+    :alt: QuestDB
 .. |graphite| image:: https://img.shields.io/badge/Graphite-5A5A5A
     :target: https://glances.readthedocs.io/en/develop/gw/graphite.html
     :alt: Graphite
