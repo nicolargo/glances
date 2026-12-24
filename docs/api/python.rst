@@ -214,7 +214,7 @@ Glances cpu
 
 Cpu fields:
 
-* ``total``: Sum of all CPU percentages (except idle). (unit is *percent*)
+* ``total``: Sum of all CPU percentages (except idle and iowait). (unit is *percent*)
 * ``system``: Percent time spent in kernel space. System CPU time is the time spent running code in the operating system kernel. (unit is *percent*)
 * ``user``: Percent time spent in user space. User CPU time is the time spent on the processor running the program's code (or code in libraries). (unit is *percent*)
 * ``iowait``: (Linux) Percent time spent by the CPU waiting for I/O operations to complete. (unit is *percent*)

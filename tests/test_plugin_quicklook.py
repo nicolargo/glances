@@ -78,6 +78,7 @@ async def test_grab_stats_shape(store, config, monkeypatch):
 
     class _Sample:
         idle = 80.0
+        iowait = 5.0
 
     class _FakeSampler:
         cpu_count = 4
@@ -107,7 +108,7 @@ async def test_grab_stats_shape(store, config, monkeypatch):
     )
 
     stats = await p._grab_stats()
-    assert stats["cpu"] == 20.0  # 100 - idle(80)
+    assert stats["cpu"] == 15.0  # 100 - idle(80) - iowait(5)
     assert stats["mem"] == 42.0
     assert stats["swap"] == 10.0
     assert stats["load"] == 25.0

@@ -36,7 +36,7 @@ from typing import Any, ClassVar
 
 import psutil
 
-from glances.cpu_sampler import sampler
+from glances.cpu_sampler import busy_percent, sampler
 from glances.logger import logger
 from glances.plugins.fs.zfs import reclaimable_arc, zfs_enable, zfs_stats
 from glances.plugins.plugin.base import GlancesPluginBase
@@ -311,7 +311,7 @@ class PluginModel(GlancesPluginBase[dict]):
 
         try:
             agg = await sampler.get_aggregate()
-            out["cpu"] = round(100.0 - float(agg.idle), 1)
+            out["cpu"] = busy_percent(agg)
         except (OSError, RuntimeError, AttributeError):
             pass
 
