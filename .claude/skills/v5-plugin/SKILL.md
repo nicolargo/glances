@@ -83,10 +83,7 @@ class PluginModel(GlancesPluginBase[list]):
 
     async def _grab_stats(self) -> list:
         counters = await asyncio.to_thread(psutil.net_io_counters, pernic=True)
-        return [
-            {"interface_name": iface, "rx": c.bytes_recv, "tx": c.bytes_sent}
-            for iface, c in counters.items()
-        ]
+        return [{"interface_name": iface, "rx": c.bytes_recv, "tx": c.bytes_sent} for iface, c in counters.items()]
 ```
 
 ## Class attributes (`ClassVar`) a plugin may set

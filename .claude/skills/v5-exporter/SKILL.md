@@ -57,9 +57,7 @@ backend client is blocking, so the coroutine boundary lives one level up.
 class GlancesExportBase(ABC):
     export_name: ClassVar[str] = ""  # "csv", "influxdb2" — matches glances_<name>/
 
-    def __init__(
-        self, config: GlancesConfig, args: argparse.Namespace | None = None
-    ) -> None: ...
+    def __init__(self, config: GlancesConfig, args: argparse.Namespace | None = None) -> None: ...
 
     def update(self, plugins: list[GlancesPluginBase]) -> None:
         """get_export() of every exportable plugin → build_export() → export()."""
