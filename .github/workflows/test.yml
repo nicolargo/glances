@@ -76,7 +76,8 @@ jobs:
     timeout-minutes: 15
     strategy:
       matrix:
-        python-version: ["3.15"]
+        # With Python 3.15 / ERROR: No matching distribution found for windows-curses (from glances)
+        python-version: ["3.14"]
 
     permissions:
       contents: read
