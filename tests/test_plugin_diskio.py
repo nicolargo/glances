@@ -10,6 +10,7 @@
 
 from __future__ import annotations
 
+import sys
 from collections import namedtuple
 from unittest.mock import patch
 
@@ -257,6 +258,59 @@ async def test_alias_published_for_matching_disk(tmp_path, monkeypatch, store):
     assert data["sda"]["alias"] == "SystemDisk"
     assert "alias" not in data["sdb"]
     assert data["sda"]["disk_name"] == "sda"  # primary key untouched
+
+
+@pytest.fixture
+def by_uuid(tmp_path, monkeypatch):
+    if sys.platform == "win32":
+        pytest.skip("symbolic links need a privilege on Windows")
+    directory = tmp_path / "disk" / "by-uuid"
+    directory.mkdir(parents=True)
+    monkeypatch.setattr("glances.plugins.diskio.model._BY_UUID", directory)
+    return directory
+
+
+async def test_uuid_alias_follows_the_partition_when_device_names_change(tmp_path, monkeypatch, store, by_uuid):
+    config = _config_with(tmp_path, monkeypatch, "[diskio]\nalias=UUID/abcd-1234:Backup\n")
+    plugin = PluginModel(store, config)
+    # FAT UUIDs can be upper case on disk. Both kernel names stay in use.
+    link = by_uuid / "ABCD-1234"
+    iomap = {"sda1": _io(), "sdb1": _io()}
+    unaliased = dict.fromkeys(iomap)
+    with patch("glances.plugins.diskio.model.psutil.disk_io_counters", return_value=iomap):
+        for name in iomap:
+            (tmp_path / name).touch()
+            link.symlink_to(f"../../{name}")
+            await plugin.update()
+            data = store.get("diskio")["data"]
+            assert {d["disk_name"]: d.get("alias") for d in data} == {**unaliased, name: "Backup"}
+            link.unlink()
+
+        by_uuid.rmdir()
+        await plugin.update()
+        assert {d["disk_name"]: d.get("alias") for d in store.get("diskio")["data"]} == unaliased
+
+
+@pytest.mark.parametrize("pattern, expected", [("show=Backup", ["dm-0"]), ("hide=Backup", ["sda1"])])
+async def test_uuid_alias_is_available_to_disk_filters(pattern, expected, tmp_path, monkeypatch, store, by_uuid):
+    config = _config_with(tmp_path, monkeypatch, f"[diskio]\nalias=UUID/ABCD-1234:Backup\n{pattern}\n")
+    (tmp_path / "dm-0").touch()
+    (by_uuid / "ABCD-1234").symlink_to("../../dm-0")
+    plugin = PluginModel(store, config)
+    with patch("glances.plugins.diskio.model.psutil.disk_io_counters", return_value={"dm-0": _io(), "sda1": _io()}):
+        await plugin.update()
+    assert [d["disk_name"] for d in store.get("diskio")["data"]] == expected
+
+
+async def test_device_alias_takes_priority_and_broken_uuid_links_are_ignored(tmp_path, monkeypatch, store, by_uuid):
+    config = _config_with(tmp_path, monkeypatch, "[diskio]\nalias=sda1:System,UUID/aaaa:Other,UUID/bbbb:Missing\n")
+    (tmp_path / "sda1").touch()
+    (by_uuid / "aaaa").symlink_to("../../sda1")
+    (by_uuid / "bbbb").symlink_to("../../sdb1")
+    plugin = PluginModel(store, config)
+    with patch("glances.plugins.diskio.model.psutil.disk_io_counters", return_value={"sda1": _io(), "sdb1": _io()}):
+        await plugin.update()
+    assert {d["disk_name"]: d.get("alias") for d in store.get("diskio")["data"]} == {"sda1": "System", "sdb1": None}
 
 
 # ---------------------------------------------------------- hide_zero / hide_threshold_bytes (design §5.1)
