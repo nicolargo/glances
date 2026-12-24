@@ -141,7 +141,7 @@ class PluginModel(GlancesPluginBase[list]):
 
     def _all_tag(self) -> bool:
         raw = self.config.get("vms", "all", "False")
-        return str(raw).strip().lower() in ("true", "1", "yes")
+        return str(raw).strip().lower() in ("true", "1", "yes", "on")
 
     @staticmethod
     def _compute_memory_percent(vm: dict[str, Any]) -> None:

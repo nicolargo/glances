@@ -41,7 +41,7 @@ class GlancesPortsList:
 
             # Add default gateway on top of the ports_list lists
             default_gateway = config.get_value(self._section, 'port_default_gateway', default='False')
-            if default_gateway.lower().startswith('true'):
+            if default_gateway.lower().startswith(('true', '1', 'yes', 'on')):
                 new_port = {}
                 # ICMP
                 new_port['host'] = get_default_gateway()

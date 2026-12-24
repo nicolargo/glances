@@ -112,6 +112,11 @@ class GlancesAmp:
             return self.configs[key]
         return None
 
+    def _is_true(self, key):
+        """Return True if the boolean option `key` is set to true, 1, yes or on."""
+        # load_config() stores a numeric value as a float: `1` is read as 1.0
+        return str(self.get(key)).lower().startswith(('true', '1', 'yes', 'on'))
+
     def allow_operators(self):
         """Return False when config-sourced command operators must be disabled.
 
@@ -125,10 +130,7 @@ class GlancesAmp:
 
     def enable(self):
         """Return True|False if the AMP is enabled in the configuration file (enable=true|false)."""
-        ret = self.get('enable')
-        if ret is None:
-            return False
-        return ret.lower().startswith('true')
+        return self._is_true('enable')
 
     def regex(self):
         """Return regular expression used to identified the current application."""
@@ -159,10 +161,7 @@ class GlancesAmp:
 
     def one_line(self):
         """Return True|False if the AMP should be displayed in one line (one_line=true|false)."""
-        ret = self.get('one_line')
-        if ret is None:
-            return False
-        return ret.lower().startswith('true')
+        return self._is_true('one_line')
 
     def time_until_refresh(self):
         """Return time in seconds until refresh."""
