@@ -151,6 +151,8 @@ A few rules keep a command safe when the values come from monitored data
 - A value always lands in exactly one argument of the command, whatever it
   contains, but a value starting with ``-`` is still read as an option by the
   command: write ``ls -- {{{name}}}``.
+- An operator within single or double quotes is plain text:
+  ``notify-send "cpu > 90"`` is not a redirection.
 - One redirection per command, either ``>`` (truncate) or ``>>`` (append).
   Write the file in a folder owned by the user running Glances
   (``/var/log/glances`` in the examples), never in a shared folder such as
