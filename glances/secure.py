@@ -70,11 +70,9 @@ def secure_popen(cmd, allow_operators=True, timeout=None, render=None):
 
 
 def __split_operator(cmd, operator):
-    """Split a command string on an operator, except within single or double quotes.
-
-    The quotes are kept: they are removed later, by __split_args. As there, a
-    quote that is never closed is an ordinary character.
-    """
+    """Split a command string on an operator, except within single or double quotes."""
+    # The quotes are kept: they are removed later, by __split_args. As there, a
+    # quote that is never closed is an ordinary character.
     parts = ['']
     # The capturing group puts the quoted strings at the odd positions
     for i, chunk in enumerate(re.split(r'(".*?"|\'.*?\')', cmd)):
