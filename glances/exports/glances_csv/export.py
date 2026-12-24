@@ -75,6 +75,8 @@ class Export(GlancesExportBase):
         # number of rotations actually performed.
         self._rotation_index = 0
 
+        self._needs_separator = False
+
         # Overwrite, or append to an existing file after a header check.
         if not os.path.isfile(self.csv_filename) or args.export_csv_overwrite:
             file_mode = "w"
@@ -84,6 +86,9 @@ class Export(GlancesExportBase):
             try:
                 with open(self.csv_filename, newline="") as existing:
                     self.old_header = next(csv.reader(existing), None)
+                    if self.old_header is not None and existing.seekable():
+                        existing.buffer.seek(-1, os.SEEK_END)
+                        self._needs_separator = existing.buffer.read(1) not in (b"\r", b"\n")
             except OSError as e:
                 logger.critical("Cannot open existing CSV file: %s", e)
                 sys.exit(2)
@@ -207,6 +212,10 @@ class Export(GlancesExportBase):
             # matches `committed_header`) rather than corrupting the file.
             return
 
+        # Preserve the last record if the existing file lacks a final newline.
+        if self._needs_separator:
+            self.writer.writerow([])  # Emit just the CSV dialect's line terminator.
+            self._needs_separator = False
         self.writer.writerow(_safe_row(csv_data))
         self.csv_file.flush()
 
@@ -260,6 +269,7 @@ class Export(GlancesExportBase):
         self.csv_file = new_file
         self.writer = csv.writer(self.csv_file)
         self.csv_filename = new_path
+        self._needs_separator = False
         self.committed_header = list(new_header)
 
         self.writer.writerow(_safe_row(new_header))
