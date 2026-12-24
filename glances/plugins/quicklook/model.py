@@ -93,7 +93,9 @@ def _collect_sync() -> dict[str, Any]:
         out["cpu_log_core"] = log_core
         load15 = psutil.getloadavg()[2]
         out["load"] = round(load15 / log_core * 100.0, 1)
-    except (AttributeError, OSError, IndexError):
+    except (AttributeError, OSError, RuntimeError, IndexError):
+        # Windows raises RuntimeError when its performance counters are
+        # disabled (#2045).
         pass
 
     try:
