@@ -219,9 +219,11 @@ class DockerStatsFetcher:
         # Read the ior/iow stats (in bytes)
         try:
             # Read IOR and IOW value in the structure list of dict
-            cumulative_ior = [i for i in io_service_bytes_recursive if i['op'].lower() == 'read'][0]['value']
-            cumulative_iow = [i for i in io_service_bytes_recursive if i['op'].lower() == 'write'][0]['value']
-        except (TypeError, IndexError, KeyError, AttributeError) as e:
+            # Note: there is one read and one write entry per block device
+            # so all the devices should be aggregated, as docker stats does
+            cumulative_ior = sum(i['value'] for i in io_service_bytes_recursive if i['op'].lower() == 'read')
+            cumulative_iow = sum(i['value'] for i in io_service_bytes_recursive if i['op'].lower() == 'write')
+        except (TypeError, KeyError, AttributeError) as e:
             self._log_debug("Can't grab blockIO usage", e)  # stats do not have io information
             return None
 
