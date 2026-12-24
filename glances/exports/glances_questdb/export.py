@@ -111,13 +111,32 @@ class Export(GlancesExportBase):
         try:
             self.ssl_verify: bool | str = self.config.get_bool_value("questdb", "ssl_verify")
         except ValueError:
-            self.ssl_verify = self.config.get_value("questdb", "ssl_verify")
+            # An empty value means the default.
+            self.ssl_verify = self.config.get_value("questdb", "ssl_verify") or True
 
         # The hostname is always added as a tag.
         self.hostname: str = node().split(".")[0]
 
         self.url = f"{self.protocol.lower()}://{self.host}:{self.port}/write"
         self.session = self.init()
+
+    def _redact(self, error: Exception) -> str:
+        """The error text, with the token masked too."""
+        text = super()._redact(error)
+        if self.token:
+            # Requests quotes a header it refuses, so the token may be escaped.
+            for secret in (self.token, repr(self.token)[1:-1]):
+                text = text.replace(secret, "***")
+        return text
+
+    def _post(self, session: Any, data: bytes) -> None:
+        """Send `data`, and raise unless the server itself accepted it."""
+        # A redirect is refused: followed, it can turn the write into a GET
+        # and lose the data without an error.
+        response = session.post(self.url, params={"precision": "s"}, data=data, timeout=5, allow_redirects=False)
+        response.raise_for_status()
+        if response.is_redirect:
+            raise RuntimeError(f"unexpected redirect, HTTP status {response.status_code}")
 
     def init(self) -> Any:
         """Open the HTTP session and check that the server answers."""
@@ -132,8 +151,7 @@ class Export(GlancesExportBase):
 
         try:
             # An empty write is accepted and touches no table.
-            response = session.post(self.url, params={"precision": "s"}, data=b"", timeout=5)
-            response.raise_for_status()
+            self._post(session, b"")
         except Exception as e:
             logger.critical("Cannot connect to the QuestDB server %s (%s)", self.url, self._redact(e))
             sys.exit(2)
@@ -157,13 +175,8 @@ class Export(GlancesExportBase):
         if not lines:
             return
         try:
-            response = self.session.post(
-                self.url,
-                params={"precision": "s"},
-                data=("\n".join(lines) + "\n").encode("utf-8"),
-                timeout=5,
-            )
-            response.raise_for_status()
+            # A process name may hold bytes which are not valid UTF-8.
+            self._post(self.session, ("\n".join(lines) + "\n").encode("utf-8", errors="replace"))
         except Exception as e:
             # Warning, not error: a momentary outage must not read as a bug (#1561).
             logger.warning("Cannot export %s stats to QuestDB (%s)", name, self._redact(e))

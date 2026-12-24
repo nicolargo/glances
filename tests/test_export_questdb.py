@@ -19,8 +19,10 @@ from glances.stats_store import StatsStore
 
 
 class FakeResponse:
-    def __init__(self, error: Exception | None = None):
+    def __init__(self, error: Exception | None = None, status_code: int = 204):
         self.error = error
+        self.status_code = status_code
+        self.is_redirect = status_code in (301, 302, 303, 307, 308)
 
     def raise_for_status(self):
         if self.error is not None:
@@ -36,12 +38,15 @@ class FakeSession:
         self.closed = False
         self.fail_with: Exception | None = None  # no answer from the server
         self.refuse_with: Exception | None = None  # an HTTP error status
+        self.status_code = 204
 
-    def post(self, url, params=None, data=None, timeout=None):
+    def post(self, url, params=None, data=None, timeout=None, allow_redirects=True):
         if self.fail_with is not None:
             raise self.fail_with
-        self.posts.append({"url": url, "params": params, "data": data, "timeout": timeout})
-        return FakeResponse(self.refuse_with)
+        self.posts.append(
+            {"url": url, "params": params, "data": data, "timeout": timeout, "redirects": allow_redirects}
+        )
+        return FakeResponse(self.refuse_with, self.status_code)
 
     def close(self):
         self.closed = True
@@ -126,6 +131,15 @@ def test_questdb_ssl_verify_path_is_passed_as_the_ca_bundle(sessions):
     Export(make_config(sections), args=None)
 
     assert sessions[0].verify == "/etc/ssl/private-ca.pem"
+
+
+def test_questdb_an_empty_ssl_verify_means_the_default(sessions):
+    from glances.exports.glances_questdb.export import Export
+
+    sections = {"questdb": dict(SECTION["questdb"], protocol="https", ssl_verify="")}
+    Export(make_config(sections), args=None)
+
+    assert sessions[0].verify is True
 
 
 def test_questdb_sends_basic_credentials(sessions):
@@ -266,6 +280,49 @@ async def test_questdb_logs_a_refused_write_without_the_password(sessions, caplo
 
     assert "Cannot export fakecollection stats to QuestDB (400 Client Error" in caplog.text
     assert "s3cret" not in caplog.text
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("shown", ["to\nken", "to\\nken"])
+async def test_questdb_masks_the_token_in_the_log(sessions, caplog, shown):
+    from glances.exports.glances_questdb.export import Export
+
+    store = StatsStore()
+    config = make_config({"questdb": dict(SECTION["questdb"], token="to\nken")})
+    plugin = FakeCollectionPlugin(store, config)
+    await plugin.update()
+
+    exporter = Export(config, args=None)
+    sessions[0].fail_with = ValueError(f"Invalid header value: 'Bearer {shown}'")
+    exporter.update([plugin])
+
+    assert "Invalid header value: 'Bearer ***'" in caplog.text
+
+
+@pytest.mark.asyncio
+async def test_questdb_reports_a_redirect_as_a_failed_write(sessions, caplog):
+    from glances.exports.glances_questdb.export import Export
+
+    store = StatsStore()
+    config = make_config(SECTION)
+    plugin = FakeCollectionPlugin(store, config)
+    await plugin.update()
+
+    exporter = Export(config, args=None)
+    sessions[0].status_code = 302
+    exporter.update([plugin])
+
+    assert sessions[0].posts[-1]["redirects"] is False
+    assert "Cannot export fakecollection stats to QuestDB (unexpected redirect, HTTP status 302)" in caplog.text
+
+
+def test_questdb_writes_a_name_which_is_not_valid_utf8(sessions):
+    from glances.exports.glances_questdb.export import Export
+
+    exporter = Export(make_config(SECTION), args=None)
+    exporter.export("processlist", ["cpu_percent", "name"], [1.0, "ev\udcff"])
+
+    assert ",name=ev? " in written_lines(sessions[0])[0]
 
 
 def test_questdb_closes_the_session_on_exit(sessions):
