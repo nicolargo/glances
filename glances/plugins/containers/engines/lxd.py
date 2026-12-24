@@ -38,10 +38,11 @@ class LxdStatsFetcher:
 
         # Store previous stats for rate calculations
         self._old_computed_stats = {}
-        self._last_stats_computed_time = time.time()
+        self._old_sampled_at = None
 
         # Latest polled state
         self._state = None
+        self._sampled_at = 0
         self._state_lock = threading.Lock()
 
         # Polling thread
@@ -56,6 +57,7 @@ class LxdStatsFetcher:
                 state = self._instance.state()
                 with self._state_lock:
                     self._state = state
+                    self._sampled_at = time.monotonic()
             except Exception as e:
                 logger.debug(f"containers (LXD) Instance({self._instance.name}): Failed to poll state ({e})")
             self._stopper.wait(self._poll_interval)
@@ -65,20 +67,22 @@ class LxdStatsFetcher:
 
     @property
     def activity_stats(self) -> dict[str, dict[str, Any]]:
-        """Compute activity stats from the latest polled state."""
-        computed = self._compute_activity_stats()
-        self._old_computed_stats = computed
-        self._last_stats_computed_time = time.time()
-        return computed
+        """Compute activity stats from the latest polled state.
+
+        Until the next poll, the last result is kept.
+        """
+        with self._state_lock:
+            if self._sampled_at != self._old_sampled_at:
+                self._old_computed_stats = self._compute_activity_stats()
+                self._old_sampled_at = self._sampled_at
+        return self._old_computed_stats
 
     @property
     def time_since_update(self) -> float:
-        return max(1, time.time() - self._last_stats_computed_time)
+        return self._sampled_at - self._old_sampled_at
 
     def _compute_activity_stats(self) -> dict[str, dict[str, Any]]:
-        with self._state_lock:
-            state = self._state
-
+        state = self._state
         if state is None:
             return {"cpu": {}, "memory": {}, "io": {}, "network": {}}
 
@@ -102,7 +106,8 @@ class LxdStatsFetcher:
 
             old_cpu = self._old_computed_stats.get("cpu", {})
             if "cumulative_ns" in old_cpu:
-                delta_ns = cumulative_cpu_ns - old_cpu["cumulative_ns"]
+                # The counter restarts from 0 with the instance
+                delta_ns = max(0, cumulative_cpu_ns - old_cpu["cumulative_ns"])
                 delta_seconds = self.time_since_update
                 # Convert ns delta to a percentage (assuming 1 core = 100%)
                 stats["total"] = (delta_ns / (delta_seconds * 1e9)) * 100.0
@@ -155,7 +160,7 @@ class LxdStatsFetcher:
 
                 old_io = self._old_computed_stats.get("io", {})
                 if "cumulative_ior" in old_io:
-                    stats["time_since_update"] = round(self.time_since_update)
+                    stats["time_since_update"] = self.time_since_update
                     stats["ior"] = max(0, cumulative_disk - old_io["cumulative_ior"])
                     stats["iow"] = 0
         except (KeyError, TypeError) as e:
@@ -184,7 +189,7 @@ class LxdStatsFetcher:
 
                 old_net = self._old_computed_stats.get("network", {})
                 if "cumulative_rx" in old_net:
-                    stats["time_since_update"] = round(self.time_since_update)
+                    stats["time_since_update"] = self.time_since_update
                     stats["rx"] = max(0, cumulative_rx - old_net["cumulative_rx"])
                     stats["tx"] = max(0, cumulative_tx - old_net["cumulative_tx"])
         except (KeyError, TypeError) as e:
@@ -331,12 +336,12 @@ class LxdEngineMonitor:
         stats['memory_limit'] = stats['memory'].get('limit')
 
         if all(k in stats['io'] for k in ('ior', 'iow', 'time_since_update')):
-            stats['io_rx'] = stats['io']['ior'] // max(1, stats['io']['time_since_update'])
-            stats['io_wx'] = stats['io']['iow'] // max(1, stats['io']['time_since_update'])
+            stats['io_rx'] = int(stats['io']['ior'] / stats['io']['time_since_update'])
+            stats['io_wx'] = int(stats['io']['iow'] / stats['io']['time_since_update'])
 
         if all(k in stats['network'] for k in ('rx', 'tx', 'time_since_update')):
-            stats['network_rx'] = stats['network']['rx'] // max(1, stats['network']['time_since_update'])
-            stats['network_tx'] = stats['network']['tx'] // max(1, stats['network']['time_since_update'])
+            stats['network_rx'] = int(stats['network']['rx'] / stats['network']['time_since_update'])
+            stats['network_tx'] = int(stats['network']['tx'] / stats['network']['time_since_update'])
 
         # Ports from proxy devices (e.g. listen=tcp:0.0.0.0:80 connect=tcp:127.0.0.1:80)
         try:

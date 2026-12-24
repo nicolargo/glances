@@ -9,7 +9,6 @@
 
 """Tests for the Podman engine stats stream and parsing."""
 
-import time
 from threading import Event
 from types import SimpleNamespace
 
@@ -116,8 +115,7 @@ class TestPodmanContainerStatsFetcher:
         monitor.container_stats_fetchers = {'deadbeef': fetcher}
 
         def rates(raw_stats):
-            # last_update_time: Glances reads the sample one second after its previous read
-            fetcher._streamer = SimpleNamespace(stats=raw_stats, last_update_time=time.time() + 1)
+            fetcher._streamer = SimpleNamespace(stats=raw_stats)
             stats = monitor.generate_stats(fetcher._container)
             return stats['io_rx'], stats['io_wx'], stats['network_rx'], stats['network_tx']
 

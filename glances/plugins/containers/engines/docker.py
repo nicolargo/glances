@@ -8,8 +8,8 @@
 
 """Docker Engine Monitoring unit for Glances' Containers plugin."""
 
-import time
 from concurrent.futures import ThreadPoolExecutor
+from datetime import datetime
 from typing import Any
 
 from glances.globals import nativestr, pretty_date, replace_special_chars
@@ -48,9 +48,6 @@ class DockerStatsFetcher:
         # We store time data to enable IoR/s & IoW/s calculations to avoid complexity for consumers of the APIs exposed.
         self._old_computed_stats = {}
 
-        # Last time when output stats (results) were computed
-        self._last_stats_computed_time = 0
-
         # Threaded Streamer
         stats_iterable = container.stats(decode=True)
         self._streamer = ThreadedIterableStreamer(stats_iterable, initial_stream_value={})
@@ -70,7 +67,6 @@ class DockerStatsFetcher:
         """
         computed_activity_stats = self._compute_activity_stats()
         self._old_computed_stats = computed_activity_stats
-        self._last_stats_computed_time = time.time()
         return computed_activity_stats
 
     def _compute_activity_stats(self) -> dict[str, dict[str, Any]]:
@@ -87,10 +83,24 @@ class DockerStatsFetcher:
             "cpu": cpu_stats or {"total": 0.0},
         }
 
-    @property
-    def time_since_update(self) -> float:
-        # In case no update, default to 1
-        return max(1, self._streamer.last_update_time - self._last_stats_computed_time)
+    def _compute_deltas(self, name: str, **counters) -> dict[str, Any]:
+        """Return the counters with their increase since the previous sample.
+
+        Docker sends totals since the container start, in a new sample every second or more.
+        Until the next one, the last result is kept.
+        """
+        sampled_at = datetime.fromisoformat(self._streamer.stats['read']).timestamp()
+        old = self._old_computed_stats.get(name)
+        if old and old['sampled_at'] == sampled_at:
+            return old
+
+        stats = {'sampled_at': sampled_at}
+        stats.update({f'cumulative_{key}': value for key, value in counters.items()})
+        if old:
+            stats['time_since_update'] = max(1, sampled_at - old['sampled_at'])
+            # The counters restart from 0 with the container
+            stats.update({key: max(0, value - old[f'cumulative_{key}']) for key, value in counters.items()})
+        return stats
 
     def _get_cpu_stats(self) -> dict[str, float] | None:
         """Return the container CPU usage.
@@ -115,7 +125,8 @@ class DockerStatsFetcher:
             return None
 
         try:
-            cpu_delta = cpu['total'] - precpu['total']
+            # The counter restarts from 0 with the container
+            cpu_delta = max(0, cpu['total'] - precpu['total'])
             system_cpu_delta = cpu['system'] - precpu['system']
             # CPU usage % = (cpu_delta / system_cpu_delta) * number_cpus * 100.0
             stats['total'] = (cpu_delta / system_cpu_delta) * cpu['nb_core'] * 100.0
@@ -166,7 +177,7 @@ class DockerStatsFetcher:
 
         Output: a dict {'time_since_update': 3000, 'rx': 10, 'tx': 65}.
         with:
-            time_since_update: number of seconds elapsed between the latest grab
+            time_since_update: number of seconds elapsed between the two samples
             rx: Number of bytes received
             tx: Number of bytes transmitted
         """
@@ -185,27 +196,18 @@ class DockerStatsFetcher:
             return None
 
         # Read the rx/tx stats (in bytes), summed over all the container interfaces
-        stats = {
-            'cumulative_rx': sum(interface_stats['rx_bytes'] for interface_stats in valid_interfaces),
-            'cumulative_tx': sum(interface_stats['tx_bytes'] for interface_stats in valid_interfaces),
-        }
-
-        # Using previous stats to calculate rates
-        old_network_stats = self._old_computed_stats.get("network")
-        if old_network_stats:
-            stats['time_since_update'] = round(self.time_since_update)
-            stats['rx'] = stats['cumulative_rx'] - old_network_stats["cumulative_rx"]
-            stats['tx'] = stats['cumulative_tx'] - old_network_stats['cumulative_tx']
-
-        # Return the stats
-        return stats
+        return self._compute_deltas(
+            'network',
+            rx=sum(interface_stats['rx_bytes'] for interface_stats in valid_interfaces),
+            tx=sum(interface_stats['tx_bytes'] for interface_stats in valid_interfaces),
+        )
 
     def _get_io_stats(self) -> dict[str, float] | None:
         """Return the container IO usage using the Docker API (v1.0 or higher).
 
         Output: a dict {'time_since_update': 3000, 'ior': 10, 'iow': 65}.
         with:
-            time_since_update: number of seconds elapsed between the latest grab
+            time_since_update: number of seconds elapsed between the two samples
             ior: Number of bytes read
             iow: Number of bytes written
         """
@@ -225,17 +227,7 @@ class DockerStatsFetcher:
             self._log_debug("Can't grab blockIO usage", e)  # stats do not have io information
             return None
 
-        stats = {'cumulative_ior': cumulative_ior, 'cumulative_iow': cumulative_iow}
-
-        # Using previous stats to calculate difference
-        old_io_stats = self._old_computed_stats.get("io")
-        if old_io_stats:
-            stats['time_since_update'] = round(self.time_since_update)
-            stats['ior'] = stats['cumulative_ior'] - old_io_stats["cumulative_ior"]
-            stats['iow'] = stats['cumulative_iow'] - old_io_stats["cumulative_iow"]
-
-        # Return the stats
-        return stats
+        return self._compute_deltas('io', ior=cumulative_ior, iow=cumulative_iow)
 
 
 class DockerEngineMonitor:
@@ -458,12 +450,12 @@ class DockerEngineMonitor:
         stats['memory_limit'] = stats['memory'].get('limit')
 
         if all(k in stats['io'] for k in ('ior', 'iow', 'time_since_update')):
-            stats['io_rx'] = stats['io']['ior'] // stats['io']['time_since_update']
-            stats['io_wx'] = stats['io']['iow'] // stats['io']['time_since_update']
+            stats['io_rx'] = int(stats['io']['ior'] / stats['io']['time_since_update'])
+            stats['io_wx'] = int(stats['io']['iow'] / stats['io']['time_since_update'])
 
         if all(k in stats['network'] for k in ('rx', 'tx', 'time_since_update')):
-            stats['network_rx'] = stats['network']['rx'] // stats['network']['time_since_update']
-            stats['network_tx'] = stats['network']['tx'] // stats['network']['time_since_update']
+            stats['network_rx'] = int(stats['network']['rx'] / stats['network']['time_since_update'])
+            stats['network_tx'] = int(stats['network']['tx'] / stats['network']['time_since_update'])
 
         started_at = container.attrs['State']['StartedAt']
         stats['uptime'] = pretty_date(parser.parse(started_at).astimezone(tz.tzlocal()).replace(tzinfo=None))
