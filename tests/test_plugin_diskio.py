@@ -271,7 +271,7 @@ def by_uuid(tmp_path, monkeypatch):
 
 
 async def test_uuid_alias_follows_the_partition_when_device_names_change(tmp_path, monkeypatch, store, by_uuid):
-    config = _config_with(tmp_path, monkeypatch, "[diskio]\nalias=UUID=abcd-1234:Backup\n")
+    config = _config_with(tmp_path, monkeypatch, "[diskio]\nalias=UUID/abcd-1234:Backup\n")
     plugin = PluginModel(store, config)
     # FAT UUIDs can be upper case on disk. Both kernel names stay in use.
     link = by_uuid / "ABCD-1234"
@@ -293,9 +293,9 @@ async def test_uuid_alias_follows_the_partition_when_device_names_change(tmp_pat
 
 @pytest.mark.parametrize("pattern, expected", [("show=Backup", ["dm-0"]), ("hide=Backup", ["sda1"])])
 async def test_uuid_alias_is_available_to_disk_filters(pattern, expected, tmp_path, monkeypatch, store, by_uuid):
-    config = _config_with(tmp_path, monkeypatch, f"[diskio]\nalias=UUID=1111-2222:Backup\n{pattern}\n")
+    config = _config_with(tmp_path, monkeypatch, f"[diskio]\nalias=UUID/ABCD-1234:Backup\n{pattern}\n")
     (tmp_path / "dm-0").touch()
-    (by_uuid / "1111-2222").symlink_to("../../dm-0")
+    (by_uuid / "ABCD-1234").symlink_to("../../dm-0")
     plugin = PluginModel(store, config)
     with patch("glances.plugins.diskio.model.psutil.disk_io_counters", return_value={"dm-0": _io(), "sda1": _io()}):
         await plugin.update()
@@ -303,7 +303,7 @@ async def test_uuid_alias_is_available_to_disk_filters(pattern, expected, tmp_pa
 
 
 async def test_device_alias_takes_priority_and_broken_uuid_links_are_ignored(tmp_path, monkeypatch, store, by_uuid):
-    config = _config_with(tmp_path, monkeypatch, "[diskio]\nalias=sda1:System,UUID=aaaa:Other,UUID=bbbb:Missing\n")
+    config = _config_with(tmp_path, monkeypatch, "[diskio]\nalias=sda1:System,UUID/aaaa:Other,UUID/bbbb:Missing\n")
     (tmp_path / "sda1").touch()
     (by_uuid / "aaaa").symlink_to("../../sda1")
     (by_uuid / "bbbb").symlink_to("../../sdb1")

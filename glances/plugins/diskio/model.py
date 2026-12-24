@@ -190,7 +190,7 @@ class PluginModel(GlancesPluginBase[list]):
         self.show_ramfs: bool = bool(self.config.get(self.plugin_name, "show_ramfs", False))
 
         self._configured_aliases = self._alias_map
-        self._has_uuid_aliases = any(key.startswith("uuid=") for key in self._configured_aliases)
+        self._has_uuid_aliases = any(key.startswith("uuid/") for key in self._configured_aliases)
 
     def _resolve_uuid_aliases(self) -> dict[str, str]:
         """Map Linux filesystem UUIDs to current device names, keeping explicit device aliases."""
@@ -203,7 +203,7 @@ class PluginModel(GlancesPluginBase[list]):
 
         for link in links:
             # Alias keys are lowercased by the base class, but FAT UUIDs can be uppercase.
-            alias = self._configured_aliases.get(f"uuid={link.name.lower()}")
+            alias = self._configured_aliases.get(f"uuid/{link.name.lower()}")
             if alias is None:
                 continue
             try:

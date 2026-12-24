@@ -56,7 +56,7 @@ if its device name changes from ``sda1`` to ``sdb1``.
 .. code-block:: ini
 
     [diskio]
-    alias=UUID=bc9d62ba-6521-4f7e-a57d-7c95b13a735b:Backup
+    alias=UUID/ABCD-1234:Backup
 
 Use the UUID shown by ``lsblk -f``. Glances checks ``/dev/disk/by-uuid``
 on each update when a UUID alias is configured. The link and its target
