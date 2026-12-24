@@ -51,7 +51,9 @@ def secure_popen(cmd, allow_operators=True, timeout=None, render=None):
         forge an operator, so it always lands in exactly one argument
         (GHSA-56xw-p9qm-r437).
 
-    :return: the result of the command(s) (str)
+    :return: the result of the command(s) (str), or an error string. That
+        string never quotes `cmd`: the AMPs publish it through the API, and
+        the command line may hold a credential (GHSA-h4jw-v5r2-v63f).
     """
     if not allow_operators:
         # Run the whole command as a single process: '&&', '|' and '>' are
@@ -104,7 +106,7 @@ def __run_argv(cmd, timeout=None, render=None):
     p = Popen(__split_args(cmd, render), shell=False, stdin=DEVNULL, stdout=PIPE, stderr=PIPE)
     p_ret = __communicate([p], timeout)
     if p_ret is None:
-        return f'Glances error: command timeout after {timeout}s ({cmd})'
+        return f'Glances error: command timeout after {timeout}s'
     if nativestr(p_ret[1]) == '':
         return nativestr(p_ret[0])
     return nativestr(p_ret[1])
@@ -135,14 +137,14 @@ def __secure_popen(cmd, timeout=None, render=None):
     redirect_append = '>>' in cmd
     cmd_split_redirect = cmd.split('>>' if redirect_append else '>')
     if len(cmd_split_redirect) > 2 or (redirect_append and any('>' in _ for _ in cmd_split_redirect)):
-        return f'Glances error: Only one file redirection allowed ({cmd})'
+        return 'Glances error: Only one file redirection allowed'
     if len(cmd_split_redirect) == 2:
         stdout_redirect = cmd_split_redirect[1].strip()
         if render is not None:
             # The redirection target may itself be templated
             stdout_redirect = __render_redirect_target(stdout_redirect, render)
             if stdout_redirect is None:
-                return f'Glances error: Rendered value not allowed in the redirection target ({cmd})'
+                return 'Glances error: Rendered value not allowed in the redirection target'
         cmd = cmd_split_redirect[0]
     else:
         stdout_redirect = None
@@ -175,7 +177,7 @@ def __secure_popen(cmd, timeout=None, render=None):
 
     p_ret = __communicate(p_list, timeout)
     if p_ret is None:
-        return f'Glances error: command timeout after {timeout}s ({cmd})'
+        return f'Glances error: command timeout after {timeout}s'
     # Reap the upstream processes of the pipeline (they exited on their own).
     # Bounded by the same `timeout`: `__communicate` only waits on the LAST
     # stage, so when an earlier stage in the pipe is the one that hangs

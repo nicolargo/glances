@@ -69,7 +69,12 @@ class Amp(GlancesAmp):
         # Comma separated commands can be executed
         try:
             self.set_result(secure_popen(res, allow_operators=self.allow_operators(), timeout=self.timeout()).rstrip())
+        except OSError as e:
+            # secure_popen() raises the OSError of a command it cannot start.
+            # str(e) would name the file, i.e. a part of the command line, which
+            # may hold a credential: the result is public (GHSA-h4jw-v5r2-v63f).
+            logger.debug(f'{self.NAME}: Error while executing command ({e})')
+            self.set_result(f'[Errno {e.errno}] {e.strerror}')
         except Exception as e:
-            # secure_popen() raises the OSError of a command it cannot start
             self.set_result(str(e))
         return self.result()
