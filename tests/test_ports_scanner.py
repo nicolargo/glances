@@ -80,11 +80,10 @@ class TestIcmpPingCommand:
         return build
 
     def test_macos_ipv6_address_uses_ping6(self, ping_call):
-        """macOS ping only knows IPv4 ('cannot resolve ::1: Unknown host'), so IPv6 needs ping6.
-
-        ping6 has no timeout option on macOS (-t is a node information query
-        there), so the timeout is put on the process instead.
-        """
+        """Check that an IPv6 address is pinged with ping6 on macOS."""
+        # macOS ping only knows IPv4 ('cannot resolve ::1: Unknown host'). ping6 has
+        # no timeout option there (-t is a node information query), so the timeout
+        # is put on the process instead.
         cmd, kwargs = ping_call('MACOS', '2001:db8::1')
         assert cmd == ['ping6', '-c', '1', '2001:db8::1']
         assert kwargs.get('timeout') == 3
