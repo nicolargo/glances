@@ -34,13 +34,14 @@ class FakeSession:
         self.verify = True
         self.posts: list[dict] = []
         self.closed = False
-        self.fail_with: Exception | None = None
+        self.fail_with: Exception | None = None  # no answer from the server
+        self.refuse_with: Exception | None = None  # an HTTP error status
 
     def post(self, url, params=None, data=None, timeout=None):
         if self.fail_with is not None:
             raise self.fail_with
         self.posts.append({"url": url, "params": params, "data": data, "timeout": timeout})
-        return FakeResponse()
+        return FakeResponse(self.refuse_with)
 
     def close(self):
         self.closed = True
@@ -180,6 +181,23 @@ def test_questdb_exits_when_the_server_is_unreachable(sessions, monkeypatch):
     assert excinfo.value.code == 2
 
 
+def test_questdb_exits_when_the_server_refuses_the_credentials(sessions, monkeypatch):
+    import requests
+
+    from glances.exports.glances_questdb.export import Export
+
+    def factory():
+        session = FakeSession()
+        session.refuse_with = RuntimeError("401 Client Error: Unauthorized")
+        return session
+
+    monkeypatch.setattr(requests, "Session", factory)
+
+    with pytest.raises(SystemExit) as excinfo:
+        Export(make_config(SECTION), args=None)
+    assert excinfo.value.code == 2
+
+
 @pytest.mark.asyncio
 async def test_questdb_writes_one_line_per_measurement(sessions, monkeypatch):
     from glances.exports.glances_questdb import export as questdb_export
@@ -233,6 +251,23 @@ async def test_questdb_logs_a_warning_when_the_write_fails(sessions, caplog):
     assert "Cannot export fakecollection stats to QuestDB" in caplog.text
 
 
+@pytest.mark.asyncio
+async def test_questdb_logs_a_refused_write_without_the_password(sessions, caplog):
+    from glances.exports.glances_questdb.export import Export
+
+    store = StatsStore()
+    config = make_config({"questdb": dict(SECTION["questdb"], user="admin", password="s3cret")})
+    plugin = FakeCollectionPlugin(store, config)
+    await plugin.update()
+
+    exporter = Export(config, args=None)
+    sessions[0].refuse_with = RuntimeError("400 Client Error for url: http://admin:s3cret@localhost:9000/write")
+    exporter.update([plugin])
+
+    assert "Cannot export fakecollection stats to QuestDB (400 Client Error" in caplog.text
+    assert "s3cret" not in caplog.text
+
+
 def test_questdb_closes_the_session_on_exit(sessions):
     from glances.exports.glances_questdb.export import Export
 
@@ -264,6 +299,15 @@ def test_questdb_line_escapes_tags_and_quotes_strings():
     assert line == (
         'fs,hostname=box,mnt_point=/mnt/my\\ disk\\,a\\=b used=12.5,device_name="sd\\"a\\\\1",ok=true 1798100000'
     )
+
+
+def test_questdb_line_escapes_a_backslash_in_a_tag():
+    from glances.exports.glances_questdb.export import to_line
+
+    line = to_line({"measurement": "fs", "tags": {"mnt_point": "C:\\"}, "fields": {"used": 1.0}}, 1798100000)
+
+    # A lone backslash would escape the space which ends the tags.
+    assert line == "fs,mnt_point=C:\\\\ used=1.0 1798100000"
 
 
 def test_questdb_a_line_break_cannot_start_a_second_line():
