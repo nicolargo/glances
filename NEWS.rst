@@ -11,6 +11,10 @@ Bugs corrected:
 * Column names in ``[containers] disable_stats`` are now case-insensitive, so
   ``disable_stats=Command`` hides the Command column in both the TUI and WebUI #3011
 
+Enhancements:
+
+* QuestDB export module (``--export questdb``) #1989
+
 =============
 Version 5.0.0
 =============
