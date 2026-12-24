@@ -8,11 +8,121 @@ Version 5.0.1
 
 Bugs corrected:
 
-* Column names in ``[containers] disable_stats`` are now case-insensitive, so
-  ``disable_stats=Command`` hides the Command column in both the TUI and WebUI #3011
+* Docker images: listen on ``0.0.0.0``, as documented, the shipped configuration file
+  left them on ``127.0.0.1`` (already fixed in 5.0.0.1) #3903
+* The ``show`` and ``hide`` patterns match the whole name again, as in Glances 4:
+  ``hide=docker.*,lo`` no longer hides ``wlo1``. A 5.0.0 configuration which relies on
+  a partial match (``hide=veth``) must be changed (``hide=veth.*``) #3914
 * The total CPU usage (cpu, percpu and quicklook plugins) no longer counts the time
   spent waiting for I/O, as in htop and top. On Linux, the values are lower than in
-  5.0.0 on a host with a high iowait, which keeps its own field and alert #3997
+  5.0.0 on a host with a high iowait, which keeps its own field and alert #3997 #4001
+* Processlist: one process whose stats can not be read no longer empties the list #3935
+* Processlist: ``--hide-kernel-threads`` no longer hides all the processes of root #3972
+* Processlist: match the process filters against the whole command line, not only the
+  executable #3971
+* Processlist: match the ``key:regexp`` filters on numeric fields (``pid:1234``) #3890
+* Processlist: honour the ``key:regexp`` entries in ``[processlist] export`` and
+  ``--export-process-filter`` #3933
+* Processlist: keep the user name sort when a process has no user name #3924
+* Processlist: keep the memory and I/O columns aligned just below 100 units #3984
+* Containers: keep the list when the first Podman stats sample is not available yet #3893
+* Containers: keep the list when a Podman container has no image #3974
+* Containers: compute the Podman I/O and network rates between two samples, the I/O
+  columns showed the total since the start of the container #3978
+* Containers: compute the Docker and LXD rates between two samples #3998
+* Containers: count the disk I/O of all the block devices of a Docker container #4000
+* Containers: handle a zero Docker system CPU delta #3942
+* Containers: handle the Docker image timeouts and an empty health state #3927
+* Containers: column names in ``[containers] disable_stats`` are now case-insensitive, so
+  ``disable_stats=Command`` hides the Command column in both the TUI and WebUI #3011
+* VMs: keep the virsh list when a disk path contains ``=`` #3988
+* Quicklook: count the reclaimable ZFS ARC as available memory, like the mem plugin #3947
+* Quicklook: keep the panel when psutil can not read the CPU frequency (Apple M5) #3915
+* Quicklook and load: handle the Windows performance counters being disabled #3975
+* GPU: do not count the idle frequency of an Intel GPU as load #3967
+* GPU: compute the VideoCore (v3d) memory usage over the system memory (Raspberry Pi 5) #3943
+* GPU: colour only the memory value, not the ``mem`` label #3929
+* NPU: find the Intel NPU when another vendor's accelerator is listed first #3937
+* Sensors: keep the plugin working without ``/sys/class/power_supply`` (Synology DSM) #3905
+* Sensors: keep the labels unique when several chips share one #3991
+* Sensors: query the battery only once per update #3926
+* Folders: count a symbolic link itself, not its target, in the folder size #3940
+* Fs: skip the short lines of the ZFS stats files #3925
+* Ports: check the TCP ports of IPv6 hosts #3964
+* Ports: report a host name that does not resolve as offline #3973
+* Ports: skip a default route without a gateway (WireGuard, PPP) #3962
+* AMPs: do not split a regex or a command at its commas #3969
+* AMPs: show the error when a command cannot start #3960
+* AMPs: sum the CPU and memory when a process stat is missing #3961
+* Actions and AMPs: do not interpret an operator (``&&``, ``|``, ``>``) written within
+  quotes #3993
+* TUI: the ``l`` key hides the alerts again #3922
+* TUI: keep the precision of large integers #3948
+* WebUI: show the host name in the browser tab title #3951
+* WebUI: fix the API link when Glances is served under a URL prefix #3916
+* CSV export: append to the existing file after a restart, instead of starting a new
+  one #3992
+* CSV export: start a new line when the last one of the existing file is not ended #3980
+* Stdout CSV: keep the columns aligned when the export of a plugin fails #3945
+* DuckDB and TimescaleDB exports: align the rows of the collection plugins with their
+  columns, and accept the non-primitive types #3895
+* CouchDB, Cassandra and DuckDB exports: store UTC times. On a host which is not in UTC,
+  the new points are shifted from the older ones by the UTC offset #3976 #3989
+* InfluxDB exports: keep the fields of a VLAN out of its parent interface #3819
+* Prometheus export: remove the series of the items that are gone #3990
+* Name the missing module and the ``glances[server]`` extra when the server
+  dependencies are not installed #3899
+* Whitespace handling when splitting a string with a maximum number of items #3889 #3985
+
+Enhancements:
+
+* Containers and VMs: all the items are displayed, as in Glances 4, the process list gives
+  way first. The new ``max_display`` key (``[containers]`` and ``[vms]``) limits
+  their number in the TUI and WebUI #3911
+* ``[outputs] left_menu`` is back: choose the plugins of the left sidebar, and their order,
+  in the TUI and WebUI #3910
+* ``[outputs] frame_ancestors``: list the origins allowed to embed the WebUI in a frame
+  (Organizr, Homepage...). Framing is still refused by default #3958
+* Disk I/O: ``[diskio] alias`` accepts a filesystem UUID on Linux
+  (``alias=UUID/ABCD-1234:Backup``) #2750
+* Processlist: highlight process owners with ``[processlist] username_warning`` and
+  ``username_critical`` #3983
+* TUI: ``Ctrl-U`` clears the process filter input #3966
+
+Security patches:
+
+* An unauthenticated client using many source addresses could queue password checks without
+  end, blocking new logins and exhausting the server memory. At most 32 checks are now
+  pending: past that, a new login gets a ``503`` answer - GHSA-r8cv-8799-x5hw
+* The command line of an AMP, with its inline credentials, was disclosed through
+  ``/api/5/amps`` when the command timed out or could not start - GHSA-h4jw-v5r2-v63f
+* Do not use orjson any more (unpatched vulnerabilities), nor ujson: JSON is handled by the
+  Python standard library #3934
+* Update the pinned MCP SDK (CVE-2026-59951, CVE-2026-116684, CVE-2026-116685,
+  CVE-2026-116686 and CVE-2026-115563) #3957
+
+Continuous integration and documentation:
+
+* Open a pull request with the latest Python and JavaScript dependencies #3901
+* Migrate the remaining core helper tests to pytest #3220
+* Skip the Docker container tests when the Docker dependencies are missing #3928
+* Document the login of a Docker server through a ``.env`` file #3658
+* Fix the ``fs-critical.py`` example of the actions documentation #3970
+* Fix typos #3904
+* Align the Claude Code rules and skills with Glances 5 #3919 #3959
+
+And finally a big thank to all the contributors:
+Luis Figueroa (LuisFigueroaG), adityajai119 (adityajai119), XXXXXQ-0206 (XXXXXQ-0206),
+Trần Hoài Phú (TranHoaiPhu), NginxL (NginxL), Jay Pokale (JayPokale), HyunJI
+(stella-h-choi), Faris Basha TM (farisbasha), Swastik Tripathi (SwastikTripathi),
+gavloz-dev (gavloz-dev), Dennis Havermans (dennishavermans), Dhruv Patel (DHRUV6029),
+Leo (luxiaoyu070), Sohan Bhat (sohan-bhat), Samuel (SamuelIVX), Vishvjeet Jakhar
+(VJakharDev), Chorispora (Chorispora), Kushal Dhakla (searchformyusername), Andrew
+Stellman (andrewstellman), Santhi Prakash (santhiprakash), Belal Embaby (Bembaby),
+plushieslolll (plushieslolll), Turkish (TurkishTM), Iain (NotAFlightRisk), Meer Khurram
+(imeerkhurram), bujishx (bujishx), mdemrc (mdemrc), Enes Uygur (Enesuygurs), Artur
+(arturict), goddaehee (goddaehee), BASIL K AJI (basil-k-aji-dev), Karthik Reddy
+(karthikodes) and Parth Rathod (PaRth0566).
 
 =============
 Version 5.0.0
