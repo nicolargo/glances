@@ -86,7 +86,10 @@ class Export(GlancesExportBase):
         else:
             file_mode = "a"
             try:
-                with open(self.csv_filename, newline="") as existing:
+                # errors="replace": a file written by an older version in the
+                # locale encoding must not stop the exporter. An undecodable
+                # header simply no longer matches, and the file is rotated.
+                with open(self.csv_filename, encoding="utf-8", errors="replace", newline="") as existing:
                     self.old_header = next(csv.reader(existing), None)
                     if self.old_header is not None and existing.seekable():
                         existing.buffer.seek(-1, os.SEEK_END)
@@ -96,7 +99,7 @@ class Export(GlancesExportBase):
                 sys.exit(2)
 
         try:
-            self.csv_file = open(self.csv_filename, file_mode, newline="")
+            self.csv_file = open(self.csv_filename, file_mode, encoding="utf-8", newline="")
         except OSError as e:
             logger.critical("Cannot create the CSV file: %s", e)
             sys.exit(2)
@@ -271,7 +274,7 @@ class Export(GlancesExportBase):
 
         new_file = None
         try:
-            new_file = open(new_path, "w", newline="")
+            new_file = open(new_path, "w", encoding="utf-8", newline="")
             new_writer = csv.writer(new_file)
             new_writer.writerow(_safe_row(new_header))
             new_file.flush()  # A buffered write can succeed even on a full disk.
