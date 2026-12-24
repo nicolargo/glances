@@ -19,11 +19,9 @@ def build_fetcher(networks, old_stats=None):
     fetcher = DockerStatsFetcher.__new__(DockerStatsFetcher)
     fetcher._container = SimpleNamespace(id='deadbeef')
     fetcher._streamer = SimpleNamespace(
-        stats={'networks': networks} if networks is not None else {},
-        last_update_time=100.0,
+        stats={'read': '2026-01-01T00:00:03Z', 'networks': networks} if networks is not None else {},
     )
     fetcher._old_computed_stats = old_stats or {}
-    fetcher._last_stats_computed_time = 97.0
     return fetcher
 
 
@@ -100,7 +98,7 @@ class TestDockerNetworkStatsRates:
                 'eth0': {'rx_bytes': 100, 'tx_bytes': 200},
                 'eth1': {'rx_bytes': 50, 'tx_bytes': 25},
             },
-            old_stats={'network': {'cumulative_rx': 40, 'cumulative_tx': 25}},
+            old_stats={'network': {'sampled_at': 1767225600.0, 'cumulative_rx': 40, 'cumulative_tx': 25}},
         )
         stats = fetcher._get_network_stats()
         assert stats['rx'] == 110

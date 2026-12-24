@@ -52,7 +52,7 @@ def build_podman_fetcher():
     fetcher._inspect_data = {'HostConfig': {}}
     fetcher._old_computed_stats = {}
     fetcher._last_stats_computed_time = 0.0
-    fetcher._streamer = SimpleNamespace(stats=None, last_update_time=100.0)
+    fetcher._streamer = SimpleNamespace(stats=None)
     fetcher.get_streamed_stats = lambda: {
         'CPU': 0.0,
         'MemUsage': '1MB',
