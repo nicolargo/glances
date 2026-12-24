@@ -4692,6 +4692,34 @@ def test_every_backspace_a_terminal_sends_erases(erase, monkeypatch, fake_store,
     assert tui._popup_input(MagicMock(), "filter: ") == "a"
 
 
+def test_ctrl_u_clears_the_whole_line_before_retyping(monkeypatch, fake_store, fake_alerts, fake_config):
+    """The hidden prefix of a scrolling field must go too."""
+    from glances.outputs import glances_curses as tui_mod
+
+    tui = _make_tui(tui_mod, fake_store, fake_alerts, fake_config)
+    seed = "a" * (tui._INPUT_FIELD + 5)
+    _typed(monkeypatch, tui, [21, ord("x"), ord("\n")])
+
+    assert tui._popup_input(MagicMock(), "filter: ", seed) == "x"
+
+
+@pytest.mark.parametrize("finish, expected", [([10], None), ([27, None], "python")], ids=["submit", "cancel"])
+def test_ctrl_u_only_changes_the_active_filter_on_submit(
+    finish, expected, monkeypatch, filtered, fake_store, fake_alerts, fake_config
+):
+    from glances.outputs import glances_curses as tui_mod
+
+    tui = _make_tui(tui_mod, fake_store, fake_alerts, fake_config)
+    tui._set_filter("python")
+    window = _typed(monkeypatch, tui, [21, *finish])
+
+    tui._edit_filter(MagicMock())
+
+    assert not window.exhausted
+    assert window.drawn[-1].strip() == ""
+    assert filtered.process_filter == expected
+
+
 def test_backspace_on_an_empty_field_is_harmless(monkeypatch, fake_store, fake_alerts, fake_config):
     from glances.outputs import glances_curses as tui_mod
 

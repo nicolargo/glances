@@ -191,6 +191,10 @@ It's possible to filter the processes list using the ``F4`` key (the
 ``E`` key erases the current filter). The filter can also be set from the
 command line with the ``--process-filter`` option.
 
+In the ``F4`` prompt, press ``Ctrl-U`` to clear the entire line. Press
+``Enter`` to apply the new filter (an empty line removes the filter) or
+``Esc`` to keep the original filter.
+
 Glances filter syntax is the following (examples):
 
 - ``python``: Filter processes name or command line starting with
