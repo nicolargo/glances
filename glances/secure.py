@@ -106,14 +106,14 @@ def __secure_popen(cmd, render=None):
     # Split by redirection '>'
     cmd_split_redirect = cmd.split('>')
     if len(cmd_split_redirect) > 2:
-        return f'Glances error: Only one file redirection allowed ({cmd})'
+        return 'Glances error: Only one file redirection allowed'
     if len(cmd_split_redirect) == 2:
         stdout_redirect = cmd_split_redirect[1].strip()
         if render is not None:
             # The redirection target may itself be templated
             stdout_redirect = __render_redirect_target(stdout_redirect, render)
             if stdout_redirect is None:
-                return f'Glances error: Rendered value not allowed in the redirection target ({cmd})'
+                return 'Glances error: Rendered value not allowed in the redirection target'
         cmd = cmd_split_redirect[0]
     else:
         stdout_redirect = None
