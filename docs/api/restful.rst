@@ -53,6 +53,10 @@ until a try comes back. ``[outputs] rate_limit_per_minute`` and
 ``rate_limit_burst`` limit every request the same way; they are off by
 default. ``/status`` and ``/healthz`` are never limited.
 
+When too many passwords are being checked at once, whatever the addresses, a
+login gets ``503 Service Unavailable``, with ``Retry-After``. Clients already
+logged in are still served.
+
 Routes
 ------
 

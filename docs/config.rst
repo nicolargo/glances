@@ -207,7 +207,9 @@ per /64):
 - ``auth_fail_per_minute`` (default ``10``, ``0`` disables it): failed
   authentications allowed per minute. Past the limit, the address gets HTTP
   429 before its credentials are checked; requests carrying credentials
-  already known good are still served.
+  already known good are still served. Whatever the address, at most 32
+  password checks are pending at a time: past that, a new login gets HTTP 503
+  and does not count as a failure.
 - ``rate_limit_per_minute`` (default ``0``, off): general limit, in requests
   per minute. A WebUI tab polls about 30 times a minute, a ``glances -c``
   client about 90.

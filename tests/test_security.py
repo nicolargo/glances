@@ -274,6 +274,37 @@ async def test_password_checks_run_at_most_two_at_a_time(monkeypatch):
     assert peak[0] == 2
 
 
+async def test_password_checks_waiting_for_a_slot_are_bounded(monkeypatch):
+    """GHSA-r8cv-8799-x5hw: two checks ran at a time, but any number could wait,
+    each holding its request in memory and delaying the next login."""
+    checked = []
+    monkeypatch.setattr(security, "verify_password", lambda p, h: checked.append(p) or True)
+    limit = security._MAX_PENDING_CHECKS
+    results = await asyncio.gather(
+        *[security.verify_password_in_thread(str(n), "h") for n in range(limit + 5)], return_exceptions=True
+    )
+    assert results[:limit] == [True] * limit
+    assert [type(r) for r in results[limit:]] == [security.PasswordCheckBusy] * 5
+    assert len(checked) == limit, "a refused check never reaches PBKDF2"
+    assert await security.verify_password_in_thread("later", "h") is True, "the places are free again"
+
+
+async def test_a_failed_or_cancelled_password_check_frees_its_place(monkeypatch):
+    def broken(plaintext, stored):
+        time.sleep(0.05)
+        raise RuntimeError("boom")
+
+    monkeypatch.setattr(security, "verify_password", broken)
+    with pytest.raises(RuntimeError):
+        await security.verify_password_in_thread("p", "h")
+    tasks = [asyncio.create_task(security.verify_password_in_thread("p", "h")) for _ in range(6)]
+    await asyncio.sleep(0.01)
+    for task in tasks:
+        task.cancel()
+    await asyncio.gather(*tasks, return_exceptions=True)
+    assert security._pending_checks == 0
+
+
 def test_verify_password_refuses_a_stored_value_that_is_not_hex():
     """I-4: a non-ASCII (or non-hex) stored value raised in compare_digest, a 500 on every login."""
     assert verify_password("x", "abcd$café") is False
