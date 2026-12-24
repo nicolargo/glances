@@ -7,7 +7,8 @@
 # SPDX-License-Identifier: LGPL-3.0-only
 #
 
-"""Glances v5 — QuestDB export module.
+"""
+Glances v5 — QuestDB export module.
 
 QuestDB ingests the InfluxDB Line Protocol over HTTP and creates the table
 and any missing column on the first write, so no schema has to be declared
@@ -88,6 +89,7 @@ class Export(GlancesExportBase):
     export_name = "questdb"
 
     def __init__(self, config: GlancesConfig, args: argparse.Namespace | None = None) -> None:
+        """Load the `[questdb]` section and open the HTTP session."""
         super().__init__(config, args)
 
         # Optional keys. Assigned BEFORE load_conf(): an absent optional key

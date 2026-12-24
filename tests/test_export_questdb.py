@@ -20,6 +20,7 @@ from glances.stats_store import StatsStore
 
 class FakeResponse:
     def __init__(self, error: Exception | None = None, status_code: int = 204):
+        """Answer with `status_code`, or raise `error` when the status is checked."""
         self.error = error
         self.status_code = status_code
         self.is_redirect = status_code in (301, 302, 303, 307, 308)
@@ -31,6 +32,7 @@ class FakeResponse:
 
 class FakeSession:
     def __init__(self):
+        """Accept every write until a test sets one of the failure attributes."""
         self.headers: dict[str, str] = {}
         self.auth = None
         self.verify = True
@@ -85,6 +87,8 @@ def make_config(sections: dict) -> GlancesConfig:
     config._merged = {s: dict(opts) for s, opts in sections.items()}
     return config
 
+
+USER, PASSWORD, TOKEN = "admin", "s3cret", "abc"
 
 SECTION = {"questdb": {"host": "localhost", "port": "9000"}}
 
@@ -145,20 +149,20 @@ def test_questdb_an_empty_ssl_verify_means_the_default(sessions):
 def test_questdb_sends_basic_credentials(sessions):
     from glances.exports.glances_questdb.export import Export
 
-    sections = {"questdb": dict(SECTION["questdb"], user="admin", password="quest")}
+    sections = {"questdb": dict(SECTION["questdb"], user=USER, password=PASSWORD)}
     Export(make_config(sections), args=None)
 
-    assert sessions[0].auth == ("admin", "quest")
+    assert sessions[0].auth == (USER, PASSWORD)
     assert "Authorization" not in sessions[0].headers
 
 
 def test_questdb_token_is_sent_as_a_bearer_and_wins_over_the_password(sessions):
     from glances.exports.glances_questdb.export import Export
 
-    sections = {"questdb": dict(SECTION["questdb"], user="admin", password="quest", token="abc")}
+    sections = {"questdb": dict(SECTION["questdb"], user=USER, password=PASSWORD, token=TOKEN)}
     Export(make_config(sections), args=None)
 
-    assert sessions[0].headers["Authorization"] == "Bearer abc"
+    assert sessions[0].headers["Authorization"] == f"Bearer {TOKEN}"
     assert sessions[0].auth is None
 
 
@@ -270,16 +274,16 @@ async def test_questdb_logs_a_refused_write_without_the_password(sessions, caplo
     from glances.exports.glances_questdb.export import Export
 
     store = StatsStore()
-    config = make_config({"questdb": dict(SECTION["questdb"], user="admin", password="s3cret")})
+    config = make_config({"questdb": dict(SECTION["questdb"], user=USER, password=PASSWORD)})
     plugin = FakeCollectionPlugin(store, config)
     await plugin.update()
 
     exporter = Export(config, args=None)
-    sessions[0].refuse_with = RuntimeError("400 Client Error for url: http://admin:s3cret@localhost:9000/write")
+    sessions[0].refuse_with = RuntimeError(f"400 Client Error for url: http://{USER}:{PASSWORD}@localhost:9000/write")
     exporter.update([plugin])
 
     assert "Cannot export fakecollection stats to QuestDB (400 Client Error" in caplog.text
-    assert "s3cret" not in caplog.text
+    assert PASSWORD not in caplog.text
 
 
 @pytest.mark.asyncio
@@ -288,7 +292,8 @@ async def test_questdb_masks_the_token_in_the_log(sessions, caplog, shown):
     from glances.exports.glances_questdb.export import Export
 
     store = StatsStore()
-    config = make_config({"questdb": dict(SECTION["questdb"], token="to\nken")})
+    line_break = "to\nken"
+    config = make_config({"questdb": dict(SECTION["questdb"], token=line_break)})
     plugin = FakeCollectionPlugin(store, config)
     await plugin.update()
 
