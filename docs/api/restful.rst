@@ -1608,7 +1608,7 @@ Get the plugin stats:
 Fields (``/info`` serves them as JSON):
 
 * ``cpu_number``: CPU core number (zero-based logical core index). (unit is *number*)
-* ``total``: Sum of CPU percentages (except idle) for this core. (unit is *percent*)
+* ``total``: Sum of CPU percentages (except idle and iowait) for this core. (unit is *percent*)
 * ``system``: Percent time spent in kernel space on this core. System CPU time is the time spent running code in the operating system kernel. (unit is *percent*)
 * ``user``: Percent time spent in user space on this core. User CPU time is the time spent on the processor running the program's code. (unit is *percent*)
 * ``idle``: Percent time this core was idle. (unit is *percent*)

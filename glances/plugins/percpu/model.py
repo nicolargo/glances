@@ -34,7 +34,7 @@ from __future__ import annotations
 import sys
 from typing import Any, ClassVar
 
-from glances.cpu_sampler import sampler
+from glances.cpu_sampler import busy_percent, sampler
 from glances.plugins.plugin.base import GlancesPluginBase
 
 
@@ -81,7 +81,7 @@ class PluginModel(GlancesPluginBase[list]):
             "primary_key": True,
         },
         "total": {
-            "description": "Sum of CPU percentages (except idle) for this core.",
+            "description": "Sum of CPU percentages (except idle and iowait) for this core.",
             "unit": "percent",
             **_COLOURED,
         },
@@ -213,10 +213,9 @@ class PluginModel(GlancesPluginBase[list]):
         out: list[dict[str, Any]] = []
         for cpu_number, cpu_times in enumerate(per_core):
             entry: dict[str, Any] = {"cpu_number": cpu_number}
-            # `total` = 100 - idle, rounded as in v4 cpu_percent.py.
-            idle = getattr(cpu_times, "idle", None)
-            if idle is not None:
-                entry["total"] = round(100.0 - float(idle), 1)
+            # Same formula as the `cpu` plugin: neither idle nor iowait.
+            if hasattr(cpu_times, "idle"):
+                entry["total"] = busy_percent(cpu_times)
             for name in (
                 "user",
                 "system",

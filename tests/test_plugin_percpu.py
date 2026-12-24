@@ -128,13 +128,13 @@ async def test_update_assigns_cpu_number_zero_based(store, config):
     assert [c["cpu_number"] for c in data] == [0, 1, 2]
 
 
-async def test_total_is_one_hundred_minus_idle(store, config):
+async def test_total_leaves_idle_and_iowait_out(store, config):
     plugin = PluginModel(store, config)
     with _patch_sampler([_core(idle=70.0), _core(idle=20.0)]):
         await plugin.update()
     data = store.get("percpu")["data"]
-    assert data[0]["total"] == 30.0
-    assert data[1]["total"] == 80.0
+    assert data[0]["total"] == 28.0  # 100 - idle(70) - iowait(2)
+    assert data[1]["total"] == 78.0
 
 
 async def test_steal_and_guest_nice_land_in_their_own_fields(store, config):
@@ -224,7 +224,7 @@ async def test_get_export_returns_list(store, config):
     assert isinstance(exported, list)
     assert len(exported) == 2
     assert exported[0]["cpu_number"] == 0
-    assert exported[0]["total"] == 30.0
+    assert exported[0]["total"] == 28.0
 
 
 def test_the_model_publishes_the_configured_cap(tmp_path, monkeypatch, store):
