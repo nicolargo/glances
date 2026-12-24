@@ -15,6 +15,7 @@ Tests cover:
 """
 
 import os
+import subprocess
 import tempfile
 from unittest.mock import MagicMock, patch
 
@@ -259,3 +260,37 @@ def test_an_unpaired_quote_does_not_hide_an_operator(tmp_path):
     target = tmp_path / 'out.log'
     secure_popen(f"echo -n it's full > {target}")
     assert target.read_text() == "it's full"
+
+
+# ---------------------------------------------------------------------------
+# Tests: a quoted string is a part of the argument it touches
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    'args',
+    [
+        '--title="CPU high" now',
+        "--title='CPU high' now",
+        '-H"X-Level: critical"',
+        '"disk "full',
+        '"a b"\' c d\'',
+        '--title="" now',
+        '"" now',
+    ],
+)
+def test_arguments_are_split_like_in_a_shell(args):
+    """`--title="CPU high"` was split into `--title=` and `CPU high`."""
+    cmd = f'printf [%s] {args}'
+    assert secure_popen(cmd) == subprocess.check_output(['sh', '-c', cmd], text=True)
+
+
+def test_an_unpaired_quote_is_kept():
+    assert secure_popen('printf [%s] " it\'s') == '["][it\'s]'
+
+
+def test_a_rendered_value_stays_in_the_argument_it_touches():
+    value = 'a" b \'c'
+    assert secure_popen('printf [%s] --title="{{v}}" now', render=lambda arg: arg.replace('{{v}}', value)) == (
+        f'[--title={value}][now]'
+    )
