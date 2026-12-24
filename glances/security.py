@@ -26,10 +26,12 @@ Two primitives, both kept algorithmically equivalent to v4 (CVE-2026-32596
   which the rate limiter lets through and the auth middleware does not
   re-check with PBKDF2.
 - ``decode_basic(header)`` / ``check_basic(...)`` — the one Basic decoder
-  (UTF-8) and the one credential check, shared by the auth middleware and
-  ``/api/5/token``. The check always runs PBKDF2, so the answer takes as
-  long for a wrong user name as for a wrong password (security audit
-  2026-10-17, B-1 / W-3).
+  (UTF-8) and the one credential check. The check always runs PBKDF2, so the
+  answer takes as long for a wrong user name as for a wrong password
+  (security audit 2026-10-17, B-1 / W-3).
+- ``check_login(header, ...)`` — both of them behind ``KnownCredentials``,
+  shared by the auth middleware and ``/api/5/token``. Raises ``PasswordCheckBusy``
+  when too many checks are already pending.
 
 The v4 modules are intentionally not imported — v5 keeps a clean boundary.
 Stored password hashes are *not* byte-compatible across v4 ↔ v5 because v4
@@ -345,3 +347,23 @@ class KnownCredentials:
 
     def _digest(self, authorization: str) -> bytes:
         return hmac.new(self._key, authorization.encode(), hashlib.sha256).digest()
+
+
+async def check_login(authorization: str, known: KnownCredentials, username: str, password_hash: str) -> bool:
+    """Whether a ``Basic`` header holds the configured credentials.
+
+    One proven good before needs no second PBKDF2, so a client that renews
+    its token never waits behind the guesses of others. Any other scheme is
+    refused, a valid Bearer token included: it must not buy a new token.
+
+    Raises `PasswordCheckBusy` when too many checks are pending.
+    """
+    credentials = decode_basic(authorization)
+    if credentials is None:
+        return False
+    if known.is_known(authorization):
+        return True
+    if not await check_basic(*credentials, username, password_hash):
+        return False
+    known.remember(authorization)
+    return True
