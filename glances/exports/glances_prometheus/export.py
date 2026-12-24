@@ -68,6 +68,8 @@ class Export(GlancesExportBase):
         # Metric name -> Gauge. Gauges are created once and reused: creating
         # the same metric name twice raises in prometheus_client.
         self._metric_dict: dict[str, Any] = {}
+        # Labelled series written during the current cycle: (metric name, label values).
+        self._series: set[tuple[str, tuple[str, ...]]] = set()
         # Plugin name -> primary key field name (None for scalar plugins).
         # Refreshed every cycle by update(), like v4.
         self.keys_name: dict[str, str | None] = {}
@@ -86,9 +88,16 @@ class Export(GlancesExportBase):
         logger.info("Start Prometheus exporter on %s:%s", self.host, self.port)
 
     def update(self, plugins: list[GlancesPluginBase]) -> None:
-        """Refresh the primary-key map, then run the standard export cycle."""
+        """Refresh the primary-key map, then run the standard export cycle.
+
+        A series not written during this cycle (container stopped, disk
+        unplugged...) is removed: its gauge would keep the last value forever.
+        """
         self.keys_name = {plugin.plugin_name: getattr(plugin, "_primary_key", None) for plugin in plugins}
+        previous, self._series = self._series, set()
         super().update(plugins)
+        for metric_name, label_values in previous - self._series:
+            self._metric_dict[metric_name].remove(*label_values)
 
     def export(self, name: str, columns: list[str], points: list[Any]) -> None:
         """Write one plugin's numeric fields to their gauges."""
@@ -135,6 +144,7 @@ class Export(GlancesExportBase):
             if parsed_labels:
                 # Add the labels (see issue #1255)
                 gauge.labels(**parsed_labels).set(value)
+                self._series.add((metric_name, tuple(parsed_labels.values())))
             else:
                 # No configured label and no key: the gauge carries no label
                 # names, and calling labels() on it would raise.

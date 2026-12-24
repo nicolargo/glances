@@ -175,7 +175,7 @@ codespell: ## Run codespell to fix common misspellings in text files
 	$(UV_RUN) run codespell -S .git,./docs/_build,./Glances.egg-info,./venv*,./glances/outputs,*.svg -L hart,bu,te,statics -w
 
 semgrep: ## Run semgrep to find bugs and enforce code standards
-	$(UV_RUN) run semgrep scan --config=auto
+	$(UV_RUN) tool run semgrep scan --config=auto
 
 profiling-%: SLEEP = 3
 profiling-%: TIMES = 30

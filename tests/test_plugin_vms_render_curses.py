@@ -236,3 +236,39 @@ def test_status_cell_colour_untouched_by_levels():
     rows = render(payload)
     status_cell = [c for c in rows[1].cells if "running" in c.text][0]
     assert status_cell.color == ColorRole.OK
+
+
+def _capped(n, cap):
+    return {**_payload(_many_vms(n)), "max_display": cap}
+
+
+def test_max_display_caps_rows_and_shows_counter():
+    rows = render(_capped(12, 7), {})
+    assert len(rows) == 1 + 7
+    assert "VM 7/12" in _flat([rows[0]])
+
+
+def test_max_display_and_smaller_budget_takes_the_budget():
+    rows = render(_capped(12, 7), {}, view={"row_budget": {"vms": 3}})
+    assert len(rows) == 1 + 3
+    assert "VM 3/12" in _flat([rows[0]])
+
+
+def test_max_display_zero_means_no_cap():
+    rows = render(_capped(12, 0), {})
+    assert len(rows) == 1 + 12
+    assert "/" not in _flat([rows[0]]).split("Status")[0]
+
+
+def test_max_display_above_count_means_no_cap():
+    rows = render(_capped(12, 30), {})
+    assert len(rows) == 1 + 12
+    assert "/" not in _flat([rows[0]]).split("Status")[0]
+
+
+def test_max_display_bool_is_ignored():
+    assert len(render(_capped(12, True), {})) == 1 + 12
+
+
+def test_zero_budget_still_hides_with_max_display():
+    assert render(_capped(12, 7), {}, view={"row_budget": {"vms": 0}}) == []

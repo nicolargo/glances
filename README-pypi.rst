@@ -468,7 +468,7 @@ Authors and Contributors 🔥
 
 Glances has been created by Nicolas Hennion (@nicolargo) <nicolas@nicolargo.com>
 
-and developed by a wonderfull contributors_ community.
+and developed by a wonderful contributors_ community.
 
 License 📜
 ==========

@@ -30,13 +30,15 @@ CpuTimesPercent = namedtuple(
 CpuStats = namedtuple("scpustats", ["ctx_switches", "interrupts", "soft_interrupts", "syscalls"])
 
 
-def _agg(idle: float = 70.0, system: float = 15.0, user: float = 10.0, steal: float = 0.0) -> CpuTimesPercent:
+def _agg(
+    idle: float = 70.0, system: float = 15.0, user: float = 10.0, steal: float = 0.0, iowait: float = 2.0
+) -> CpuTimesPercent:
     return CpuTimesPercent(
         user=user,
         system=system,
         idle=idle,
         nice=0.5,
-        iowait=2.0,
+        iowait=iowait,
         irq=0.1,
         softirq=0.1,
         steal=steal,
@@ -205,8 +207,8 @@ async def test_update_writes_aggregate_fields(store, config):
     assert payload["user"] == 10.0
     assert payload["system"] == 15.0
     assert payload["idle"] == 70.0
-    # total = 100 - idle (single source of truth, no extra psutil call)
-    assert payload["total"] == 30.0
+    # total = 100 - idle - iowait (single source of truth, no extra psutil call)
+    assert payload["total"] == 28.0
     assert payload["cpucore"] == 4
 
 
@@ -272,9 +274,20 @@ async def test_total_level_uses_default_thresholds(store, config):
     with _patch_sampler(agg=_agg(idle=20.0, user=50.0, system=30.0)):
         await plugin.update()
     payload = store.get("cpu")
-    # total = 100 - 20 = 80 → between warning (70) and critical (90) → warning
-    assert payload["total"] == 80.0
+    # total = 100 - 20 - 2 = 78 → between warning (70) and critical (90) → warning
+    assert payload["total"] == 78.0
     assert payload["_levels"]["total"] == {"level": "warning", "prominent": True}
+
+
+async def test_waiting_for_io_does_not_raise_the_total(store, config):
+    """A host that only waits for its disks is not a busy CPU (v4 parity, `psutil.cpu_percent`)."""
+    plugin = PluginModel(store, config)
+    with _patch_sampler(agg=_agg(idle=2.0, user=3.0, system=2.0, iowait=93.0)):
+        await plugin.update()
+    payload = store.get("cpu")
+    assert payload["total"] == 5.0
+    assert payload["_levels"]["total"]["level"] == "ok"
+    assert payload["_levels"]["iowait"]["level"] == "critical"
 
 
 async def test_steal_strict_thresholds(store, config):
@@ -373,4 +386,4 @@ async def test_get_export_strips_internals_and_levels(store, config):
     exported = plugin.get_export()
     assert "_levels" not in exported
     assert "time_since_update" not in exported
-    assert exported["total"] == 30.0
+    assert exported["total"] == 28.0

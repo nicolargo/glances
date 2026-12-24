@@ -15,8 +15,9 @@ from __future__ import annotations
 
 import importlib
 import logging
+import time
 import types
-from datetime import datetime
+from datetime import UTC, datetime, timedelta
 
 import pytest
 
@@ -207,6 +208,17 @@ def test_couchdb_creates_the_db_and_saves_typed_timestamped_documents(backend):
     assert collection["eth0.rx"] == 10 and collection[f"{HOSTILE_NAME}.rx"] == 20
     exporter.exit()
     assert backend.closed
+
+
+@pytest.mark.skipif(not hasattr(time, "tzset"), reason="needs time.tzset()")
+def test_couchdb_time_is_utc_whatever_the_local_timezone(monkeypatch, backend):
+    with monkeypatch.context() as m:
+        m.setenv("TZ", "UTC-9")
+        time.tzset()
+        run("couchdb")
+    time.tzset()
+    stamp = datetime.fromisoformat(backend.writes[0]["time"])
+    assert abs(datetime.now(UTC) - stamp) < timedelta(minutes=5)
 
 
 # ---------------------------------------------------------- elasticsearch

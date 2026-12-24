@@ -7,11 +7,18 @@
 # SPDX-License-Identifier: LGPL-3.0-only
 #
 
-"""Tests for the Podman engine stats parsing (unknown units must not raise)."""
+"""Tests for the Podman engine stats stream and parsing."""
+
+from threading import Event
+from types import SimpleNamespace
 
 import pytest
 
-from glances.plugins.containers.engines.podman import PodmanPodStatsFetcher
+from glances.plugins.containers.engines.podman import (
+    PodmanContainerStatsFetcher,
+    PodmanEngineMonitor,
+    PodmanPodStatsFetcher,
+)
 
 
 def build_fetcher():
@@ -19,6 +26,109 @@ def build_fetcher():
     fetcher = PodmanPodStatsFetcher.__new__(PodmanPodStatsFetcher)
     fetcher._log_debug = lambda msg, exception=None: None
     return fetcher
+
+
+class TestPodmanContainerStatsFetcher:
+    def test_stats_are_available_after_the_first_stream_sample(self, caplog):
+        release_sample = Event()
+        sample_published = Event()
+        api_stats = {
+            'CPU': 1.5,
+            'MemUsage': 20,
+            'MemLimit': 50,
+            'BlockInput': 1,
+            'BlockOutput': 2,
+            'NetInput': 3,
+            'NetOutput': 4,
+            'SystemNano': 10_000_000_000,
+        }
+
+        def stream_stats(*, decode):
+            assert decode is True
+            release_sample.wait()
+            yield {'Stats': [api_stats]}
+            # The streamer requests the next item after publishing the sample.
+            sample_published.set()
+
+        container = SimpleNamespace(
+            id='deadbeef',
+            inspect=lambda: {'HostConfig': {'NanoCpus': 2_000_000_000}},
+            stats=stream_stats,
+        )
+        fetcher = PodmanContainerStatsFetcher(container)
+        try:
+            caplog.set_level('ERROR')
+            assert fetcher.activity_stats == {'cpu': {}, 'memory': {}, 'io': {}, 'network': {}}
+            assert not caplog.records
+
+            release_sample.set()
+            assert sample_published.wait(timeout=5)
+            assert fetcher.activity_stats == {
+                'cpu': {'total': 1.5, 'limit': 2.0},
+                'memory': {'usage': 20, 'limit': 50},
+                # Totals since the container start: no rate before the second sample
+                'io': {'sampled_at': 10_000_000_000, 'cumulative_ior': 1, 'cumulative_iow': 2},
+                'network': {'sampled_at': 10_000_000_000, 'cumulative_rx': 3, 'cumulative_tx': 4},
+            }
+        finally:
+            release_sample.set()
+            fetcher.stop()
+
+    @pytest.mark.parametrize('raw_stats', [None, {'Error': 'stats unavailable'}])
+    def test_failed_stream_sample_returns_empty_stats(self, raw_stats, caplog):
+        fetcher = PodmanContainerStatsFetcher.__new__(PodmanContainerStatsFetcher)
+        fetcher._container = SimpleNamespace(id='deadbeef')
+        fetcher._streamer = SimpleNamespace(stats=raw_stats)
+
+        assert fetcher.activity_stats == {'cpu': {}, 'memory': {}, 'io': {}, 'network': {}}
+        assert 'Stats fetching failed' in caplog.text
+
+    @pytest.mark.parametrize(
+        'network',
+        [
+            # Podman 4 and older
+            lambda rx, tx: {'NetInput': rx, 'NetOutput': tx},
+            # Podman 5
+            lambda rx, tx: {'Network': {'eth0': {'RxBytes': rx, 'TxBytes': tx}}},
+        ],
+    )
+    def test_io_and_network_are_rates_between_two_samples(self, network):
+        def sample(second, ior, iow, rx, tx):
+            stats = {'CPU': 1.5, 'MemUsage': 20, 'MemLimit': 50, 'SystemNano': second * 1_000_000_000}
+            stats.update({'BlockInput': ior, 'BlockOutput': iow})
+            return {'Stats': [{**stats, **network(rx, tx)}]}
+
+        fetcher = PodmanContainerStatsFetcher.__new__(PodmanContainerStatsFetcher)
+        fetcher._container = SimpleNamespace(
+            id='deadbeef',
+            name='db',
+            attrs={'State': 'running', 'Created': '', 'StartedAt': 1_700_000_000},
+            image=SimpleNamespace(tags=['db:latest']),
+            ports={},
+        )
+        fetcher._inspect_data = {'HostConfig': {}}
+        fetcher._has_healthcheck = False
+        fetcher._old_computed_stats = {}
+        monitor = PodmanEngineMonitor.__new__(PodmanEngineMonitor)
+        monitor.engine_url = 'unix:///podman.sock'
+        monitor.image_cache = {}
+        monitor.container_stats_fetchers = {'deadbeef': fetcher}
+
+        def rates(raw_stats):
+            fetcher._streamer = SimpleNamespace(stats=raw_stats)
+            stats = monitor.generate_stats(fetcher._container)
+            return stats['io_rx'], stats['io_wx'], stats['network_rx'], stats['network_tx']
+
+        assert rates(sample(10, 5_000_000, 8_000_000, 1_000_000, 2_000_000)) == (None, None, None, None)
+        # 5 seconds later: 5000, 10000, 15000 and 20000 more bytes
+        second = sample(15, 5_005_000, 8_010_000, 1_015_000, 2_020_000)
+        assert rates(second) == (1000, 2000, 3000, 4000)
+        # Glances refreshes faster than Podman: same sample, same rates
+        assert rates(second) == (1000, 2000, 3000, 4000)
+        # Idle container
+        assert rates(sample(20, 5_005_000, 8_010_000, 1_015_000, 2_020_000)) == (0, 0, 0, 0)
+        # Restarted container: the counters start again from 0
+        assert rates(sample(25, 100, 100, 100, 100)) == (0, 0, 0, 0)
 
 
 class TestPodmanStatsParsing:

@@ -12,9 +12,7 @@
 		error anywhere. Keep every comment INSIDE this root. -->
 		<template #body>
 			<tbody>
-				<!-- The truncation marker below renders with an empty name, so it
-				cannot key on `name` like a real AMP row does. -->
-				<tr v-for="item in displayRows" :key="item.truncation ? '\u0000more' : item.name">
+				<tr v-for="item in rows" :key="item.name">
 					<td>
 						<!-- The tier comes from the item's `count` level and lands on the
 						NAME, as the TUI does (amps/render_curses.py:78-79). -->
@@ -46,13 +44,6 @@ const TITLE = "AMPS";
 export default {
 	name: "PluginAmps",
 	components: { CollectionBlock },
-	// `rowBudget` reaches every consumer via provide/inject, never a prop --
-	// same reasoning as PluginProcesslist.vue's own `rowBudget` inject
-	// (AppShell.vue's provide()). `{}` means no budget, which must never
-	// truncate anything (design 4.8).
-	inject: {
-		rowBudget: { default: () => ({}) },
-	},
 	props: { ...PLUGIN_PROPS },
 	computed: {
 		TITLE: () => TITLE,
@@ -63,42 +54,6 @@ export default {
 		// items exist by construction, not by coincidence.
 		rows() {
 			return ampsVisibleRows(this.payload?.data);
-		},
-		// Ladder step j (row_budget.js SHRINK_STEPS, curses_renderer.py:957):
-		// `rowBudget.amps` is present only once the ladder has truncated this
-		// block, and is the total LINE budget, truncation marker included
-		// (row_budget() docstring, curses_renderer.py:1008-1010 -- amps has
-		// no header row, unlike every other elastic block, so its budget counts
-		// ALL of its rows). amps/render_curses.py:98-105 truncates a flat
-		// per-LINE row list and keeps the marker as the LAST budgeted line:
-		// "The marker consumes the last budgeted line, so `budget` rows are
-		// emitted in total." This WebUI puts each AMP's whole multi-line result
-		// in ONE `pre-line` cell instead of one row per line (spec D6), so
-		// clamping means trimming LINES out of a cell -- and, once a cell has
-		// nothing left, dropping its row -- rather than dropping whole rows.
-		displayRows() {
-			const budget = this.rowBudget?.amps;
-			const items = this.rows;
-			if (!Number.isInteger(budget)) return items;
-			const totalLines = items.reduce((total, item) => total + String(item.result).split("\n").length, 0);
-			// Same guard as row_budget(): `0 < budget < len(rows)` (amps/render_curses.py:99).
-			if (budget <= 0 || budget >= totalLines) return items;
-			const contentLines = budget - 1;
-			let remaining = contentLines;
-			const out = [];
-			for (const item of items) {
-				if (remaining <= 0) break;
-				const lines = String(item.result).split("\n");
-				const take = Math.min(remaining, lines.length);
-				out.push({ ...item, result: lines.slice(0, take).join("\n") });
-				remaining -= take;
-			}
-			const hidden = totalLines - contentLines;
-			// Exact marker text amps/render_curses.py:105 emits. `truncation`
-			// is this component's own flag, not a payload field: it keys the row
-			// (the marker's name is deliberately empty) and nothing else reads it.
-			out.push({ name: "", count: null, regex: false, result: `… +${hidden} lines`, truncation: true });
-			return out;
 		},
 	},
 	methods: {

@@ -32,7 +32,7 @@ from __future__ import annotations
 from typing import Any
 
 from glances.globals import auto_unit
-from glances.outputs.curses_renderer import _LEVEL_TO_ROLE, Cell, ColorRole, Row, row_budget
+from glances.outputs.curses_renderer import _LEVEL_TO_ROLE, Cell, ColorRole, Row, max_display_cap, row_budget
 
 _DEFAULT_MAX_NAME_SIZE = 20
 _STATUS_WIDTH = 10
@@ -166,10 +166,13 @@ def render(
 
     total = len(items)
     budget = row_budget(view, "vms", None)
-    if isinstance(budget, int):
-        if budget <= 0:
-            return []
-        items = items[:budget]
+    cap = max_display_cap(payload)
+    if isinstance(budget, int) and budget <= 0:
+        # Step n of the vertical cascade (or a zero budget): the block is dropped entirely.
+        return []
+    limits = [x for x in (budget, cap) if isinstance(x, int)]
+    if limits:
+        items = items[: min(limits)]
     truncated = len(items) < total
     name_label = f"VM {len(items)}/{total}" if truncated else "VM"
     name_w = max(name_w, len(name_label))

@@ -14,7 +14,7 @@ from __future__ import annotations
 import importlib.util
 import time
 from types import SimpleNamespace
-from unittest.mock import MagicMock, call, patch
+from unittest.mock import MagicMock, PropertyMock, call, patch
 
 import pytest
 
@@ -253,11 +253,32 @@ def test_stop_one_raising_monitor_does_not_block_others(store_with, config_with)
     assert good.stopped
 
 
-def test_metadata_carries_disable_stats_and_max_name_size(store_with, config_with):
-    p = PluginModel(store_with(), config_with({"containers": {"disable_stats": "command", "max_name_size": "12"}}))
+@pytest.mark.parametrize(
+    ("raw", "expected"),
+    [
+        ("command", ["command"]),
+        ("Command", ["command"]),
+        (" , Command , networkIO , , MEM , ", ["command", "networkio", "mem"]),
+    ],
+)
+def test_metadata_carries_disable_stats_and_max_name_size(store_with, config_with, raw, expected):
+    # Blank *_urls keep this metadata test independent of live container engines.
+    section = {"docker_urls": "", "podman_urls": "", "lxd_urls": "", "disable_stats": raw, "max_name_size": "12"}
+    p = _mk(store_with, config_with, section)
     p._add_metadata()
-    assert "command" in p._metadata["disable_stats"]
+    assert p.monitors == []
+    assert p._metadata["disable_stats"] == expected
     assert p._metadata["max_name_size"] == 12
+
+
+@pytest.mark.parametrize(
+    ("conf", "expected"),
+    [({"max_display": "12"}, 12), ({}, 0), ({"max_display": "abc"}, 0), ({"max_display": "-4"}, 0)],
+)
+def test_metadata_carries_max_display(store_with, config_with, conf, expected):
+    p = PluginModel(store_with(), config_with({"containers": conf}))
+    p._add_metadata()
+    assert p._metadata["max_display"] == expected
 
 
 @pytest.mark.parametrize(
@@ -373,6 +394,14 @@ _STARTED_AT = 1791273600
 _ACTIVITY = {"cpu": {"total": 1.0}, "memory": {"usage": 100}, "io": {}, "network": {}}
 
 
+# glances.plugins.containers.engines.docker imports these together: if any is
+# missing the module is disabled and names such as `parser` are undefined.
+requires_docker_deps = pytest.mark.skipif(
+    any(importlib.util.find_spec(m) is None for m in ("docker", "requests", "dateutil")),
+    reason="docker, requests or dateutil is not installed (optional)",
+)
+
+
 def _docker_monitor():
     m = model_mod.DockerEngineMonitor.__new__(model_mod.DockerEngineMonitor)
     m.engine_url = None
@@ -426,7 +455,7 @@ def _lxd_instance(status, last_used_at="2026-10-06T08:00:00Z"):
     return i
 
 
-@pytest.mark.skipif(importlib.util.find_spec("dateutil") is None, reason="dateutil is not installed (optional)")
+@requires_docker_deps
 def test_docker_started_at_is_the_start_timestamp():
     stats = _docker_monitor().generate_stats(_docker_container("running"))
     assert stats["started_at"] == _STARTED_AT
@@ -437,7 +466,7 @@ def test_docker_started_at_is_none_when_not_running():
     assert stats["started_at"] is None
 
 
-@pytest.mark.skipif(importlib.util.find_spec("dateutil") is None, reason="dateutil is not installed (optional)")
+@requires_docker_deps
 @pytest.mark.parametrize("health", ["starting", "healthy", "unhealthy"])
 def test_docker_running_container_with_healthcheck_has_stats(health):
     stats = _docker_monitor().generate_stats(_docker_container("running", health))
@@ -528,7 +557,7 @@ def test_lxd_started_at_is_none_without_a_start(status, last_used_at):
     assert stats["started_at"] is None
 
 
-@pytest.mark.skipif(importlib.util.find_spec("dateutil") is None, reason="dateutil is not installed (optional)")
+@requires_docker_deps
 @pytest.mark.asyncio
 async def test_grab_publishes_started_at_and_no_uptime(store_with, config_with):
     m = _docker_monitor()
@@ -562,3 +591,72 @@ def test_configured_podman_sock_still_wins(store_with, config_with, monkeypatch)
     p = _mk(store_with, config_with, {"podman_sock": "unix:///srv/podman.sock"})
     monkeypatch.setattr(model_mod.os, "geteuid", lambda: 0, raising=False)
     assert p._podman_sock() == "unix:///srv/podman.sock"
+
+
+def test_podman_container_without_image_does_not_hide_the_others():
+    m = _podman_monitor()
+    m.ext_name, m.disable, m.client = "containers (Podman)", False, MagicMock()
+    m.pods_stats_fetcher = SimpleNamespace(activity_stats={})
+
+    def container(name, image, error=None):
+        c = _podman_container("running")
+        c.id = c.name = name
+        c.attrs["Image"] = image
+        if error:
+            type(c).image = PropertyMock(side_effect=error)
+        m.container_stats_fetchers[name] = m.container_stats_fetchers["c1"]
+        return c
+
+    # What podman-py raises for a container without image (podman run --rootfs, pod infra
+    # container), and for an image which lost its tag
+    rootfs = container("rootfs", "", Exception("Can't create Image from []"))
+    untagged = container("untagged", "localhost/app:1", OSError("404 Client Error: Not Found"))
+    web = container("web", "web:latest")
+    m.container_stats_fetchers.pop("c1")
+    m.client.containers.list.return_value = [rootfs, untagged, web]
+
+    _, stats = m.update(all_tag=False)
+    images = {"rootfs": "", "untagged": "localhost/app:1", "web": "web:latest"}
+    assert {s["name"]: s["image"] for s in stats} == images
+    # Cached: the failing API calls are not repeated on every refresh
+    assert m.image_cache == images
+
+
+@requires_docker_deps
+def test_docker_get_image_handles_timeout_and_docker_error():
+    import docker.errors
+    import requests
+
+    m = _docker_monitor()
+
+    class _TimeoutContainer:
+        id = "timeout123456789"
+
+        @property
+        def image(self):
+            raise requests.exceptions.ReadTimeout("timed out")
+
+    c_timeout = _TimeoutContainer()
+    assert m._get_image(c_timeout) == ""
+    # Transient RequestException must not poison the cache permanently.
+    assert c_timeout.id not in m.image_cache
+
+    class _MissingImageContainer:
+        id = "missing123456789"
+
+        @property
+        def image(self):
+            raise docker.errors.ImageNotFound("image pruned")
+
+    c_missing = _MissingImageContainer()
+    assert m._get_image(c_missing) == ""
+    assert m.image_cache[c_missing.id] == ""
+
+
+@requires_docker_deps
+def test_docker_generate_stats_handles_null_health():
+    m = _docker_monitor()
+    c = _docker_container("running")
+    c.attrs["State"]["Health"] = None
+    stats = m.generate_stats(c)
+    assert stats["status"] == "running"

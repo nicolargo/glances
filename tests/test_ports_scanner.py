@@ -133,9 +133,94 @@ class TestTcpScanSocket:
 
         assert scanner._port_scan_tcp(tcp_port) is None
 
+    @pytest.mark.parametrize('previous_status', [None, 0.012])
+    def test_a_name_that_does_not_resolve_is_reported_offline(self, scanner, tcp_port, monkeypatch, previous_status):
+        """The entry must not stay 'Scanning', nor keep the last round-trip time."""
+
+        def no_address(*args, **kwargs):
+            raise socket.gaierror(socket.EAI_NONAME, "Name or service not known")
+
+        monkeypatch.setattr(ports_mod.socket, 'gethostbyname', no_address)
+        monkeypatch.setattr(ports_mod.socket, 'getaddrinfo', no_address)
+        monkeypatch.setattr(ports_mod.socket.socket, 'connect_ex', no_address)
+        scanner.plugin_name = 'ports'
+        tcp_port.update(host='no-such-host.invalid', status=previous_status)
+        scanner._port_scan_tcp(tcp_port)
+
+        assert tcp_port['status'] is False
+
     def test_a_closed_port_is_still_reported_offline(self, scanner, tcp_port, monkeypatch):
         """The scan result itself must be unchanged by how the timeout is set."""
         monkeypatch.setattr(ThreadScanner, '_resolv_name', lambda self, host: host)
         scanner._port_scan_tcp(tcp_port)
 
         assert tcp_port['status'] is False
+
+
+def _ipv6_loopback_listener():
+    """Return a listening socket on [::1], or None if IPv6 is not available."""
+    if not socket.has_ipv6:
+        return None
+    try:
+        listener = socket.socket(socket.AF_INET6, socket.SOCK_STREAM)
+        listener.bind(('::1', 0))
+        listener.listen(1)
+    except OSError:
+        return None
+    return listener
+
+
+class TestTcpScanIpv6:
+    """Test that a TCP scan also works for IPv6 hosts."""
+
+    @pytest.fixture
+    def listener(self):
+        """Return a socket listening on [::1], or skip without IPv6."""
+        listener = _ipv6_loopback_listener()
+        if listener is None:
+            pytest.skip("IPv6 loopback is not available")
+        yield listener
+        listener.close()
+
+    def test_an_open_ipv6_port_is_reported_online(self, scanner, listener):
+        """An IPv6 address must not stay 'Scanning' forever."""
+        scanner.plugin_name = 'ports'
+        entry = {'host': '::1', 'port': listener.getsockname()[1], 'timeout': 3, 'status': None, 'indice': 'port_1'}
+
+        assert scanner._port_scan_tcp(entry) == 0
+        assert entry['status'] is not False
+        assert isinstance(entry['status'], float)
+
+    def test_a_closed_ipv6_port_is_reported_offline(self, scanner, listener):
+        """A closed port on an IPv6 host is offline, not unknown."""
+        scanner.plugin_name = 'ports'
+        port = listener.getsockname()[1]
+        listener.close()
+        entry = {'host': '::1', 'port': port, 'timeout': 3, 'status': None, 'indice': 'port_1'}
+
+        scanner._port_scan_tcp(entry)
+
+        assert entry['status'] is False
+
+    def test_a_name_with_only_an_ipv6_address_is_resolved(self, scanner, monkeypatch):
+        """gethostbyname() is IPv4-only; an AAAA-only name must still resolve."""
+
+        def no_ipv4(hostname):
+            raise socket.gaierror(socket.EAI_NONAME, "no IPv4 address")
+
+        def ipv6_only(hostname, port, family=0, type=0, *args):
+            assert family == socket.AF_INET6
+            return [(socket.AF_INET6, socket.SOCK_STREAM, 6, '', ('2001:db8::17', 0, 0, 0))]
+
+        monkeypatch.setattr(ports_mod.socket, 'gethostbyname', no_ipv4)
+        monkeypatch.setattr(ports_mod.socket, 'getaddrinfo', ipv6_only)
+        scanner.plugin_name = 'ports'
+
+        assert scanner._resolv_name('v6only.example.net') == '2001:db8::17'
+
+    def test_an_ipv4_name_still_resolves_to_ipv4(self, scanner, monkeypatch):
+        """The IPv6 fallback must not change names that have an IPv4 address."""
+        monkeypatch.setattr(ports_mod.socket, 'gethostbyname', lambda hostname: '192.0.2.10')
+        scanner.plugin_name = 'ports'
+
+        assert scanner._resolv_name('dual.example.net') == '192.0.2.10'

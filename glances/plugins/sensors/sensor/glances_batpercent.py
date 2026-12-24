@@ -39,17 +39,22 @@ class GlancesGrabBat:
     def __init__(self):
         """Init batteries stats."""
         self.bat_list = []
+        self.bat = None
 
         if batinfo_tag:
-            self.bat = batinfo.batteries()
+            try:
+                self.bat = batinfo.batteries()
+            except OSError as e:
+                # No /sys/class/power_supply, e.g. in a container on Synology DSM
+                logger.debug(f"Cannot grab battery status with batinfo {e}.")
         elif psutil_tag:
             self.bat = psutil
-        else:
-            self.bat = None
 
     def update(self):
         """Update the stats."""
         self.bat_list = []
+        if self.bat is None:
+            return
         if batinfo_tag:
             # Use the batinfo lib to grab the stats
             # Compatible with multiple batteries
@@ -69,17 +74,19 @@ class GlancesGrabBat:
                         'status': b.status,
                     }
                 )
-        elif psutil_tag and hasattr(self.bat.sensors_battery(), 'percent'):
-            # Use psutil to grab the stats
-            # Give directly the battery percent
-            self.bat_list = [
-                {
-                    'label': 'Battery',
-                    'value': int(self.bat.sensors_battery().percent),
-                    'unit': '%',
-                    'status': 'Charging' if self.bat.sensors_battery().power_plugged else 'Discharging',
-                }
-            ]
+        elif psutil_tag:
+            bat = self.bat.sensors_battery()
+            if bat is not None and hasattr(bat, 'percent'):
+                # Use psutil to grab the stats
+                # Give directly the battery percent
+                self.bat_list = [
+                    {
+                        'label': 'Battery',
+                        'value': int(bat.percent),
+                        'unit': '%',
+                        'status': 'Charging' if bat.power_plugged else 'Discharging',
+                    }
+                ]
 
     def get(self):
         """Get the stats."""
@@ -88,7 +95,7 @@ class GlancesGrabBat:
     @property
     def battery_percent(self):
         """Get batteries capacity percent."""
-        if not batinfo_tag or not self.bat.stat:
+        if not batinfo_tag or self.bat is None or not self.bat.stat:
             return []
 
         # Init the b_sum (sum of percent)

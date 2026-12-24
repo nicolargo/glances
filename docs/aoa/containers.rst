@@ -34,6 +34,8 @@ under the ``[containers]`` section:
     #show=showthisone,andthose.*
     # Define the maximum containers size name (default is 20 chars)
     max_name_size=20
+    # Maximum number of containers displayed (TUI and WebUI). 0 or commented = all.
+    #max_display=20
     # List of stats to disable (not display)
     # Following stats can be disabled: name,status,uptime,cpu,mem,diskio,networkio,ports,command
     disable_stats=command
@@ -60,6 +62,12 @@ under the ``[containers]`` section:
     # Define Podman sock (legacy fallback if podman_urls is not set)
     #podman_sock=unix:///run/user/1000/podman/podman.sock
 
+Every container is shown unless the right column runs out of height: the
+process list (down to 3 rows) and resolved alerts give way first, then the list
+is cut and the ``CONTAINER`` header shows ``N/M`` (``N`` displayed out of ``M``).
+Set ``max_display`` to limit the list yourself (TUI and WebUI); the REST API,
+MCP and exports always carry every container.
+
 To avoid opening stats streams and starting background threads for selected
 Docker containers, set ``no_stats`` to a comma-separated list of container names
 or regular expressions. Matching is case-insensitive, as with ``hide`` and
@@ -80,7 +88,7 @@ When omitted, all containers continue to be collected, regardless of the
     percentage of each container's memory **limit**. Action keys use the
     stat names instead: ``<name>_cpu_percent_<level>_action`` and
     ``<name>_memory_percent_<level>_action``.
-    ``disable_stats`` accepts any of
+    ``disable_stats`` accepts any of the following (case-insensitive):
     ``name,status,uptime,cpu,mem,diskio,networkio,ports,command``.
 
 You can use all the variables ({{foo}}) available in the containers plugin.

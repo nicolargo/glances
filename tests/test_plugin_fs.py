@@ -377,3 +377,14 @@ async def test_hide_still_matches_the_mount_point(tmp_path, monkeypatch, store):
     with _patch_psutil([_root(), _home()]):
         await plugin.update()
     assert [item["mnt_point"] for item in store.get("fs")["data"]] == ["/"]
+
+
+def test_zfs_stats_skips_blank_and_short_lines(tmp_path):
+    from glances.plugins.fs.zfs import zfs_stats
+
+    arcstats = tmp_path / "arcstats"
+    arcstats.write_text("10 1 0x01 -1 0 1234 0\nname type data\nhits 4 100\n\nshort_line 4\nmisses 4 25\n")
+    assert zfs_stats([str(arcstats)]) == {
+        "arcstats.hits": 100,
+        "arcstats.misses": 25,
+    }

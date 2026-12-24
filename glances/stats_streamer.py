@@ -31,8 +31,6 @@ class ThreadedIterableStreamer:
         self._stopper = threading.Event()
         # Lock to avoid the daemon thread updating stats when main thread reads the stats
         self.result_lock = threading.Lock()
-        # Last result streamed time (initial val 0)
-        self._last_update_time = 0
         # Time to sleep before next iteration
         self._sleep_duration = sleep_duration
 
@@ -71,15 +69,9 @@ class ThreadedIterableStreamer:
 
     def _post_update_hook(self):
         """Hook that runs after worker thread updates the raw_stats"""
-        self._last_update_time = time.time()
         self.result_lock.release()
 
     @property
     def stats(self):
         """Raw Stats getter."""
         return self._raw_result
-
-    @property
-    def last_update_time(self):
-        """Raw Stats getter."""
-        return self._last_update_time

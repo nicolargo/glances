@@ -7,7 +7,6 @@
 
 """Podman Engine Monitoring unit for Glances' Containers plugin."""
 
-import time
 from datetime import datetime
 from typing import Any
 
@@ -52,9 +51,6 @@ class PodmanContainerStatsFetcher:
         # We store time data to enable rate calculations to avoid complexity for consumers of the APIs exposed.
         self._old_computed_stats = {}
 
-        # Last time when output stats (results) were computed
-        self._last_stats_computed_time = 0
-
         # Threaded Streamer
         stats_iterable = container.stats(decode=True)
         self._streamer = ThreadedIterableStreamer(stats_iterable, initial_stream_value={})
@@ -62,14 +58,15 @@ class PodmanContainerStatsFetcher:
     def stop(self):
         self._streamer.stop()
 
-    def get_streamed_stats(self) -> dict[str, Any]:
+    def get_streamed_stats(self) -> dict[str, Any] | None:
         stats = self._streamer.stats
         if stats is None or stats.get("Error", False):
             logger.error(f"containers (Podman) Container({self._container.id}): Stats fetching failed")
             logger.debug(f"containers (Podman) Container({self._container.id}): ", stats)
             return None
 
-        return stats["Stats"][0]
+        samples = stats.get("Stats")
+        return samples[0] if samples else None
 
     def health_status(self) -> str | None:
         """Return the healthcheck status (starting, healthy or unhealthy), or None."""
@@ -90,17 +87,13 @@ class PodmanContainerStatsFetcher:
         """
         computed_activity_stats = self._compute_activity_stats()
         self._old_computed_stats = computed_activity_stats
-        self._last_stats_computed_time = time.time()
         return computed_activity_stats
 
     def _compute_activity_stats(self) -> dict[str, dict[str, Any]]:
         stats = {"cpu": {}, "memory": {}, "io": {}, "network": {}}
         api_stats = self.get_streamed_stats()
 
-        # Glances breaks if Podman container is started while it is running See #3199
         if api_stats is None:
-            # If stats fetching failed, return empty stats
-            logger.error(f"containers (Podman) Container({self._container.id}): Failed to fetch stats")
             return stats
 
         if any(field not in api_stats for field in self.MANDATORY_FIELDS) or (
@@ -128,30 +121,24 @@ class PodmanContainerStatsFetcher:
             stats["memory"]["usage"] = api_stats["MemUsage"]
             stats["memory"]["limit"] = api_stats["MemLimit"]
 
-            stats["io"]["ior"] = api_stats["BlockInput"]
-            stats["io"]["iow"] = api_stats["BlockOutput"]
-            stats["io"]["time_since_update"] = 1
-            # Hardcode `time_since_update` to 1 as podman already sends at the same fixed rate per second
+            sampled_at = api_stats.get("SystemNano")
+            stats["io"] = self._compute_deltas(
+                "io", sampled_at, ior=api_stats["BlockInput"], iow=api_stats["BlockOutput"]
+            )
 
             if "Network" not in api_stats:
-                # For podman rooted mode
-                stats["network"]["rx"] = api_stats["NetInput"]
-                stats["network"]["tx"] = api_stats["NetOutput"]
-                stats["network"]["time_since_update"] = 1
-                # Hardcode to 1 as podman already sends at the same fixed rate per second
+                # Podman 4 and older: one total for all the interfaces
+                stats["network"] = self._compute_deltas(
+                    "network", sampled_at, rx=api_stats["NetInput"], tx=api_stats["NetOutput"]
+                )
             elif api_stats["Network"] is not None:
                 # api_stats["Network"] can be None if the infra container of the pod is killed
-                # For podman in rootless mode
-                stats["network"] = {
-                    "cumulative_rx": sum(interface["RxBytes"] for interface in api_stats["Network"].values()),
-                    "cumulative_tx": sum(interface["TxBytes"] for interface in api_stats["Network"].values()),
-                }
-                # Using previous stats to calculate rates
-                old_network_stats = self._old_computed_stats.get("network")
-                if old_network_stats:
-                    stats["network"]["time_since_update"] = round(self.time_since_update)
-                    stats["network"]["rx"] = stats["network"]["cumulative_rx"] - old_network_stats["cumulative_rx"]
-                    stats["network"]["tx"] = stats["network"]["cumulative_tx"] - old_network_stats["cumulative_tx"]
+                stats["network"] = self._compute_deltas(
+                    "network",
+                    sampled_at,
+                    rx=sum(interface["RxBytes"] for interface in api_stats["Network"].values()),
+                    tx=sum(interface["TxBytes"] for interface in api_stats["Network"].values()),
+                )
 
         except ValueError as e:
             logger.error(
@@ -161,10 +148,24 @@ class PodmanContainerStatsFetcher:
 
         return stats
 
-    @property
-    def time_since_update(self) -> float:
-        # In case no update (at startup), default to 1
-        return max(1, self._streamer.last_update_time - self._last_stats_computed_time)
+    def _compute_deltas(self, name: str, sampled_at: int | None, **counters) -> dict[str, Any]:
+        """Return the counters with their increase since the previous sample.
+
+        Podman sends totals since the container start, in a new sample every 5 seconds.
+        `sampled_at` is the time of the sample (in ns, Podman clock): until the next one,
+        the last result is kept.
+        """
+        old = self._old_computed_stats.get(name)
+        if old and old["sampled_at"] == sampled_at:
+            return old
+
+        stats = {"sampled_at": sampled_at}
+        stats.update({f"cumulative_{key}": value for key, value in counters.items()})
+        if old:
+            stats["time_since_update"] = max(1, round((sampled_at - old["sampled_at"]) / 1e9))
+            # The counters restart from 0 with the container
+            stats.update({key: max(0, value - old[f"cumulative_{key}"]) for key, value in counters.items()})
+        return stats
 
 
 class PodmanPodStatsFetcher:
@@ -420,8 +421,14 @@ class PodmanEngineMonitor:
         API call per container on every refresh.
         """
         if container.id not in self.image_cache:
-            # Access container.image only once (it triggers an inspect_image API call)
-            tags = container.image.tags
+            try:
+                # Access container.image only once (it triggers an inspect_image API call)
+                tags = container.image.tags
+            except Exception as e:
+                # No image (pod infra container, see issue #3498, or podman run --rootfs) or
+                # its tag was removed: use the name given by Podman, as podman ps does
+                logger.debug(f"{self.ext_name} plugin - Can't get image for container {container.id[:12]} ({e})")
+                tags = [container.attrs.get("Image", "")]
             self.image_cache[container.id] = ",".join(tags if tags else [])
         return self.image_cache[container.id]
 

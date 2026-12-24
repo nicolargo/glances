@@ -355,3 +355,39 @@ def test_header_and_data_rows_stay_cell_aligned_after_drops():
     assert len(rows[0].cells) == len(rows[1].cells)
     for header_cell, data_cell in zip(rows[0].cells, rows[1].cells):
         assert len(header_cell.text) == len(data_cell.text)
+
+
+def _capped(n, cap):
+    return {**_payload(_many(n)), "max_display": cap}
+
+
+def test_max_display_caps_rows_and_shows_counter():
+    rows = render(_capped(25, 7), {})
+    assert len(rows) == 1 + 7
+    assert "CONTAINER 7/25" in _texts(rows[0])
+
+
+def test_max_display_and_smaller_budget_takes_the_budget():
+    rows = render(_capped(25, 7), {}, view={"row_budget": {"containers": 3}})
+    assert len(rows) == 1 + 3
+    assert "CONTAINER 3/25" in _texts(rows[0])
+
+
+def test_max_display_zero_means_no_cap():
+    rows = render(_capped(25, 0), {})
+    assert len(rows) == 1 + 25
+    assert "/" not in _texts(rows[0]).split("Status")[0]
+
+
+def test_max_display_above_count_means_no_cap():
+    rows = render(_capped(25, 30), {})
+    assert len(rows) == 1 + 25
+    assert "/" not in _texts(rows[0]).split("Status")[0]
+
+
+def test_max_display_bool_is_ignored():
+    assert len(render(_capped(25, True), {})) == 1 + 25
+
+
+def test_zero_budget_still_hides_with_max_display():
+    assert render(_capped(25, 7), {}, view={"row_budget": {"containers": 0}}) == []

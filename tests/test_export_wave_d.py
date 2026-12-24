@@ -18,8 +18,12 @@ text. DuckDB is also exercised for real when it is installed.
 from __future__ import annotations
 
 import asyncio
+import calendar
 import importlib
 import sys
+import time
+from collections import namedtuple
+from datetime import UTC, datetime, timedelta
 
 import pytest
 
@@ -279,6 +283,50 @@ def test_timescaledb_exit_closes(monkeypatch):
     assert _PgConnection.instances[0].events == ["close"]
 
 
+def test_timescaledb_aligns_heterogeneous_collection_items(monkeypatch):
+    _fake_psycopg(monkeypatch)
+    from glances.exports.glances_timescaledb.export import Export
+
+    exporter = Export(make_config({"timescaledb": {**TIMESCALE, "hostname": "box"}}))
+    payload = [
+        {"name": "eth0", "rx": 10, "speed": None, "key": "name"},
+        {"rx": 20, "name": "eth1", "speed": 1000, "pod_name": "web", "key": "name"},
+        {"name": "lo", "key": "name"},
+    ]
+    built = exporter._rows("network", payload)
+    assert built is not None
+    columns, _, rows = built
+    col_types = dict(columns)
+    assert col_types["speed"] == "BIGINT NULL"
+    assert col_types["pod_name"] == "TEXT NULL"
+    col_names = [name for name, _ in columns]
+    assert all(len(row) == len(col_names) for row in rows)
+    assert [dict(zip(col_names[1:], row[1:])) for row in rows] == [
+        {"hostname_id": "box", "key_id": "name", "name": "eth0", "rx": 10, "speed": None, "pod_name": None},
+        {"hostname_id": "box", "key_id": "name", "name": "eth1", "rx": 20, "speed": 1000, "pod_name": "web"},
+        {"hostname_id": "box", "key_id": "name", "name": "lo", "rx": None, "speed": None, "pod_name": None},
+    ]
+
+
+def test_timescaledb_handles_dict_and_namedtuple_fields(monkeypatch):
+    _fake_psycopg(monkeypatch)
+    from glances.exports.glances_timescaledb.export import Export
+
+    pmem = namedtuple("pmem", ["rss", "vms"])
+    exporter = Export(make_config({"timescaledb": {**TIMESCALE, "hostname": "box"}}))
+    payload = [{"pid": 1, "cpu_times": {"user": 1.5}, "memory_info": pmem(100, 200), "key": "pid"}]
+    built = exporter._rows("processlist", payload)
+    assert built is not None
+    columns, _, rows = built
+    col_types = dict(columns)
+    assert col_types["cpu_times"] == "TEXT NULL"
+    assert col_types["memory_info"] == "TEXT NULL"
+    col_names = [name for name, _ in columns]
+    row = dict(zip(col_names, rows[0]))
+    assert isinstance(row["cpu_times"], str)
+    assert row["memory_info"] == "100, 200"
+
+
 # ================================================================ duckdb
 
 
@@ -351,6 +399,21 @@ def test_duckdb_binds_every_value_and_quotes_every_identifier(monkeypatch):
     assert all(text.endswith("VALUES (?, ?, ?, ?, ?, ?, ?);") for text in texts if '"fakecollection" VALUES' in text)
 
 
+def test_duckdb_time_is_in_utc(monkeypatch):
+    # DuckDB takes a naive datetime for UTC when it fills the TIMETZ column.
+    _fake_duckdb(monkeypatch)
+    from glances.exports.glances_duckdb.export import Export
+
+    config = make_config({"duckdb": {"database": ":memory:"}})
+    Export(config).update(plugins(config))
+    inserts = [rows for text, rows in _DuckConnection.instances[0].statements if text.startswith("INSERT INTO")]
+    times = [row[0] for rows in inserts for row in rows]
+    assert times
+    for stored in times:
+        assert stored.utcoffset() == timedelta(0)
+        assert abs(datetime.now(UTC) - stored) < timedelta(seconds=60)
+
+
 def test_duckdb_failing_write_is_one_warning_per_plugin(monkeypatch, caplog):
     _fake_duckdb(monkeypatch)
     from glances.exports.glances_duckdb.export import Export
@@ -402,6 +465,72 @@ def test_duckdb_exit_closes(monkeypatch):
 
     Export(make_config({"duckdb": {"database": ":memory:"}})).exit()
     assert _DuckConnection.instances[0].events[-1] == "close"
+
+
+def test_duckdb_aligns_heterogeneous_collection_items(monkeypatch):
+    _fake_duckdb(monkeypatch)
+    from glances.exports.glances_duckdb.export import Export
+
+    exporter = Export(make_config({"duckdb": {"database": ":memory:", "hostname": "box"}}))
+    payload = [
+        {"name": "eth0", "rx": 10, "speed": None, "key": "name"},
+        {"rx": 20, "name": "eth1", "speed": 1000, "pod_name": "web", "key": "name"},
+        {"name": "lo", "key": "name"},
+    ]
+    built = exporter._rows(payload)
+    assert built is not None
+    columns, rows = built
+    assert '"speed" BIGINT' in columns
+    assert '"pod_name" VARCHAR' in columns
+    col_names = [c.split('" ')[0].strip('"') for c in columns]
+    assert all(len(row) == len(col_names) for row in rows)
+    assert [dict(zip(col_names[1:], row[1:])) for row in rows] == [
+        {
+            "hostname_id": "box",
+            "key_id": "name",
+            "name": "eth0",
+            "rx": 10,
+            "speed": None,
+            "key": "name",
+            "pod_name": None,
+        },
+        {
+            "hostname_id": "box",
+            "key_id": "name",
+            "name": "eth1",
+            "rx": 20,
+            "speed": 1000,
+            "key": "name",
+            "pod_name": "web",
+        },
+        {
+            "hostname_id": "box",
+            "key_id": "name",
+            "name": "lo",
+            "rx": None,
+            "speed": None,
+            "key": "name",
+            "pod_name": None,
+        },
+    ]
+
+
+def test_duckdb_handles_dict_and_namedtuple_fields(monkeypatch):
+    _fake_duckdb(monkeypatch)
+    from glances.exports.glances_duckdb.export import Export
+
+    pmem = namedtuple("pmem", ["rss", "vms"])
+    exporter = Export(make_config({"duckdb": {"database": ":memory:", "hostname": "box"}}))
+    payload = [{"pid": 1, "cpu_times": {"user": 1.5}, "memory_info": pmem(100, 200), "key": "pid"}]
+    built = exporter._rows(payload)
+    assert built is not None
+    columns, rows = built
+    assert '"cpu_times" VARCHAR' in columns
+    assert '"memory_info" VARCHAR' in columns
+    col_names = [c.split('" ')[0].strip('"') for c in columns]
+    row = dict(zip(col_names, rows[0]))
+    assert isinstance(row["cpu_times"], str)
+    assert isinstance(row["memory_info"], str)
 
 
 def test_duckdb_real_database_stores_hostile_strings_as_data(monkeypatch, tmp_path):
@@ -567,6 +696,23 @@ def test_cassandra_binds_every_value(monkeypatch):
     assert inserts["fakescalar"][2] == {"total": 12.5, "history_size": 28800.0}, "numbers only, as floats"
     assert inserts["fakecollection"][2][f"{HOSTILE_NAME}.rx"] == 20.0
     assert inserts["fakecollection"][1] == "uuid"
+
+
+@pytest.mark.skipif(not hasattr(time, "tzset"), reason="needs time.tzset()")
+def test_cassandra_time_is_utc_whatever_the_local_timezone(monkeypatch):
+    _fake_cassandra(monkeypatch)
+    # How the driver reads the datetime it is given
+    fake_module(monkeypatch, "cassandra.util", uuid_from_time=lambda when: calendar.timegm(when.utctimetuple()))
+    from glances.exports.glances_cassandra.export import Export
+
+    config = make_config({"cassandra": CASSANDRA})
+    with monkeypatch.context() as m:
+        m.setenv("TZ", "UTC-9")
+        time.tzset()
+        Export(config).update(plugins(config))
+    time.tzset()
+    stamp = next(params[1] for _, params in _Cluster.instances[0].session.statements if params)
+    assert abs(time.time() - stamp) < 300
 
 
 @pytest.mark.parametrize(

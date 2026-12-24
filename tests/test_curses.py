@@ -2290,6 +2290,27 @@ def test_alert_block_is_appended_exactly_once(make_tui_with_body):
     assert [b.name for b in frame.right].count("alert") == 1
 
 
+def test_alert_hotkey_hides_block_and_reclaims_rows(make_tui_with_body):
+    """Hiding active alerts frees the header and separator as well as incident rows."""
+    tui = make_tui_with_body()
+    tui.alerts.get_ongoing.return_value = {("cpu", "core0", "total"): "warning"}
+    tui.store.as_dict.return_value["processlist"]["data"] = [_proc(pid=i) for i in range(1, 51)]
+
+    shown = tui._build_fitted_frame(max_x=120, max_y=24)
+    assert shown.right[-1].name == "alert"
+    assert shown.right[-1].data_pinned == 1
+
+    tui._handle_key(ord("l"))
+    hidden = tui._build_fitted_frame(max_x=120, max_y=24)
+    assert [b.name for b in hidden.right] == ["processlist"]
+    assert hidden.right[0].height == tui._body_geometry(hidden, 24)[1]
+
+    tui._handle_key(ord("l"))
+    restored = tui._build_fitted_frame(max_x=120, max_y=24)
+    assert restored.right[-1].name == "alert"
+    assert restored.right[-1].data_pinned == 1
+
+
 def test_alert_block_never_overflows_the_right_column(make_tui_with_body):
     """No emitted row exceeds the painted block width, at any terminal size.
 
@@ -4671,6 +4692,34 @@ def test_every_backspace_a_terminal_sends_erases(erase, monkeypatch, fake_store,
     assert tui._popup_input(MagicMock(), "filter: ") == "a"
 
 
+def test_ctrl_u_clears_the_whole_line_before_retyping(monkeypatch, fake_store, fake_alerts, fake_config):
+    """The hidden prefix of a scrolling field must go too."""
+    from glances.outputs import glances_curses as tui_mod
+
+    tui = _make_tui(tui_mod, fake_store, fake_alerts, fake_config)
+    seed = "a" * (tui._INPUT_FIELD + 5)
+    _typed(monkeypatch, tui, [21, ord("x"), ord("\n")])
+
+    assert tui._popup_input(MagicMock(), "filter: ", seed) == "x"
+
+
+@pytest.mark.parametrize("finish, expected", [([10], None), ([27, None], "python")], ids=["submit", "cancel"])
+def test_ctrl_u_only_changes_the_active_filter_on_submit(
+    finish, expected, monkeypatch, filtered, fake_store, fake_alerts, fake_config
+):
+    from glances.outputs import glances_curses as tui_mod
+
+    tui = _make_tui(tui_mod, fake_store, fake_alerts, fake_config)
+    tui._set_filter("python")
+    window = _typed(monkeypatch, tui, [21, *finish])
+
+    tui._edit_filter(MagicMock())
+
+    assert not window.exhausted
+    assert window.drawn[-1].strip() == ""
+    assert filtered.process_filter == expected
+
+
 def test_backspace_on_an_empty_field_is_harmless(monkeypatch, fake_store, fake_alerts, fake_config):
     from glances.outputs import glances_curses as tui_mod
 
@@ -5298,3 +5347,108 @@ def test_repaint_paints_the_window_over_the_stats_frame(monkeypatch, fake_store,
     tui._view.show_llm_report = True
     tui._repaint(stdscr)
     assert order == ["stats", "stats", "window"]
+
+
+def test_prefit_budget_does_not_cap_workloads():
+    """The plan never caps vms/containers (spec 4.1): a pre-fit cap would force
+    a rebuild every cycle on a host with many containers."""
+    from glances.outputs import glances_curses as tui_mod
+
+    budget = tui_mod.Tui._PREFIT_ROW_BUDGET
+    assert "vms" not in budget
+    assert "containers" not in budget
+    for name in ("processlist", "programlist", "alert"):
+        assert name in budget
+
+
+def test_tui_reads_left_menu_from_config_and_toggles_with_hotkey_2(fake_alerts):
+    """[outputs] left_menu filters and orders the TUI left column and works with hotkey 2."""
+    from glances.outputs import glances_curses as tui_mod
+
+    store = MagicMock()
+    store.as_dict.return_value = {
+        "network": {"data": [{"interface_name": "eth0", "bytes_recv_rate_per_sec": 0, "bytes_sent_rate_per_sec": 0}]},
+        "diskio": {"data": [{"disk_name": "nvme0n1", "read_bytes_rate_per_sec": 0, "write_bytes_rate_per_sec": 0}]},
+        "sensors": {"data": [{"label": "cpu_thermal", "value": 45, "unit": "C", "type": "temperature_core"}]},
+    }
+    cfg = MagicMock()
+    cfg.get.side_effect = lambda section, key, default=None: (
+        ["sensors", "diskio"] if (section, key) == ("outputs", "left_menu") else default
+    )
+    registry = [("network", True), ("diskio", True), ("sensors", True)]
+    fields = {name: {} for name, _ in registry}
+
+    tui = tui_mod.Tui(
+        store=store,
+        alerts=fake_alerts,
+        config=cfg,
+        registry=registry,
+        fields_by_plugin=fields,
+        refresh_interval=0.01,
+    )
+    assert [b.name for b in tui._build_frame().left] == ["sensors", "diskio"]
+
+    # Pressing 'n' (omitted from left_menu) must not invert hotkey '2' on the configured sidebar.
+    tui._handle_key(ord("n"))
+    tui._handle_key(ord("2"))
+    assert tui._build_frame().left == []
+
+    # Pressing '2' again restores the configured left sidebar in its configured order.
+    tui._handle_key(ord("2"))
+    assert [b.name for b in tui._build_frame().left] == ["sensors", "diskio"]
+
+
+def test_tui_hotkey_2_safe_when_left_menu_has_no_left_plugins(fake_store, fake_alerts):
+    """A left_menu naming only non-left or unknown plugins ignores hotkey 2 cleanly."""
+    from glances.outputs import glances_curses as tui_mod
+
+    for value in (["cpu"], ["nonexistent"]):
+        cfg = MagicMock()
+        cfg.get.side_effect = lambda section, key, default=None, v=value: (
+            v if (section, key) == ("outputs", "left_menu") else default
+        )
+        tui = tui_mod.Tui(
+            store=fake_store,
+            alerts=fake_alerts,
+            config=cfg,
+            registry=[],
+            fields_by_plugin={},
+            refresh_interval=0.01,
+        )
+        assert tui._handle_key(ord("2")) == "ignored"
+        assert tui._view.hidden_plugins == set()
+
+
+def test_tui_hotkey_2_ignores_leading_unknown_or_disabled_left_menu_entries(fake_alerts):
+    """Leading unknown or disabled left_menu names must not stall hotkey 2 after -2 + s."""
+    from glances.outputs import glances_curses as tui_mod
+
+    store = MagicMock()
+    store.as_dict.return_value = {
+        "sensors": {"data": [{"label": "cpu_thermal", "value": 45, "unit": "C", "type": "temperature_core"}]},
+    }
+    cfg = MagicMock()
+    cfg.get.side_effect = lambda section, key, default=None: (
+        ["typo", "wifi", "sensors"] if (section, key) == ("outputs", "left_menu") else default
+    )
+    # Neither `typo` nor disabled `wifi` is in `registry`.
+    registry = [("sensors", True)]
+    fields = {"sensors": {}}
+
+    tui = tui_mod.Tui(
+        store=store,
+        alerts=fake_alerts,
+        config=cfg,
+        registry=registry,
+        fields_by_plugin=fields,
+        refresh_interval=0.01,
+        startup_hidden_flags={"disable_left_sidebar"},
+    )
+    assert tui._view.hidden_plugins == {"sensors"}
+    assert tui._build_frame().left == []
+
+    # Unhide sensors via 's', then pressing '2' once must hide sensors immediately.
+    tui._handle_key(ord("s"))
+    assert [b.name for b in tui._build_frame().left] == ["sensors"]
+    assert tui._handle_key(ord("2")) == "changed"
+    assert tui._build_frame().left == []

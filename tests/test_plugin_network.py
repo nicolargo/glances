@@ -417,7 +417,7 @@ async def test_hide_drops_matching_interfaces(tmp_path, monkeypatch, store):
 
 
 async def test_show_keeps_only_matching_interfaces(tmp_path, monkeypatch, store):
-    config = _config_with(tmp_path, monkeypatch, "[network]\nshow=^eth\n")
+    config = _config_with(tmp_path, monkeypatch, "[network]\nshow=eth.*\n")
     plugin = PluginModel(store, config)
     with _patch_psutil(
         io_counters={"eth0": _io(), "eth1": _io(), "wlan0": _io()},

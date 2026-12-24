@@ -49,7 +49,9 @@ from glances.outputs.curses_renderer import (
     PluginBlock,
     Row,
     build_frame,
+    parse_left_menu,
     plan_right_column,
+    slot_for,
     with_truncation_counter,
 )
 from glances.plugins.processlist.render_curses import process_extra_rows, summarise
@@ -659,10 +661,12 @@ class Tui(threading.Thread):
         self._view.diskio_iops = bool(diskio_iops)
         # -0 / --disable-irix seeds `0`.
         self._view.load_irix = bool(load_irix)
+        # `[outputs] left_menu`: custom left-sidebar plugin list and order (None = LEFT_SLOT).
+        self._left_menu = parse_left_menu(self.config.get("outputs", "left_menu", []))
         # -2 / -3 / -5 / --disable-process / --light: their keys, pressed once.
         for flag in startup_hidden_flags:
             for key in self._STARTUP_HIDE_KEYS.get(flag, ()):
-                self._view.hidden_plugins.update(self._HOTKEYS[key]["hide"])
+                self._view.hidden_plugins.update(self._hide_targets(self._HOTKEYS[key]["hide"]))
         # --disable-bold / --disable-bg (+ `[outputs] disable_bg`, v4
         # `glances_curses.py:226`): applied when the colours are initialised.
         # Each flag can only turn its feature OFF, whatever the file says.
@@ -730,6 +734,13 @@ class Tui(threading.Thread):
 
     # ----------------------------------------------------------- input
 
+    def _hide_targets(self, names: tuple[str, ...]) -> tuple[str, ...]:
+        if names is LEFT_SLOT and self._left_menu is not None:
+            registered_left = {name for name, _ in self.registry if slot_for(name) == "left"}
+            allowed = registered_left or frozenset(LEFT_SLOT)
+            return tuple(name for name in self._left_menu if name in allowed)
+        return names
+
     def _handle_key(self, key: int) -> str:
         """Dispatch a single keypress. Returns one of:
 
@@ -795,7 +806,9 @@ class Tui(threading.Thread):
             # its FIRST member, so a compound key (`f` → fs+folders) can never
             # land half-hidden however its members were toggled individually
             # beforehand.
-            names = action["hide"]
+            names = self._hide_targets(action["hide"])
+            if not names:
+                return "ignored"
             if names[0] in self._view.hidden_plugins:
                 self._view.hidden_plugins.difference_update(names)
             else:
@@ -1450,6 +1463,7 @@ class Tui(threading.Thread):
     # ^H, which some still do.
     _INPUT_SUBMIT = (ord("\n"), curses.KEY_ENTER, 10, 13)
     _INPUT_ERASE = (curses.KEY_BACKSPACE, 127, 8)
+    _INPUT_CLEAR = 21  # Ctrl-U
 
     def _popup_input(self, stdscr, message: str, value: str = "") -> str | None:
         """Ask for a line of text. Returns it, or None if the user cancelled.
@@ -1496,6 +1510,9 @@ class Tui(threading.Thread):
                     return None
                 if key in self._INPUT_SUBMIT:
                     return text
+                if key == self._INPUT_CLEAR:
+                    text = ""
+                    continue
                 if key in self._INPUT_ERASE:
                     text = text[:-1]
                     continue
@@ -2013,7 +2030,9 @@ class Tui(threading.Thread):
         return frame
 
     # RIGHT-column blocks whose height the vertical budget controls. Anything
-    # else in the column (currently `processcount`) is non-elastic.
+    # else in the column (currently `processcount`) is non-elastic. `amps`
+    # stays listed so it is kept out of static_heights (it is passed as
+    # amps_height), even though the budget no longer truncates it.
     _ELASTIC_RIGHT = frozenset({"vms", "containers", "processlist", "programlist", "alert", "amps"})
 
     def _fit_right_column(self, view: dict[str, Any], frame: Frame, max_y: int) -> Frame:
@@ -2021,8 +2040,8 @@ class Tui(threading.Thread):
         allows, then rebuild once if that changes anything.
 
         Mirrors ``_fit_right_width`` on the vertical axis: the plan is
-        computed by the pure ``plan_right_column`` solver from the real item
-        counts (``PluginBlock.data_count``), so a single rebuild settles it.
+        computed by the pure ``plan_right_column`` solver from the displayable item
+        counts (capped by ``max_display``) (``PluginBlock.data_count``), so a single rebuild settles it.
         """
         _, body_height = self._body_geometry(frame, max_y)
         if body_height <= 0:
@@ -2044,7 +2063,7 @@ class Tui(threading.Thread):
             n_vms=count("vms"),
             n_containers=count("containers"),
             n_processes=n_processes,
-            n_alerts=count("alert"),
+            n_alerts=count("alert") if "alert" in by_name else None,
             n_ongoing=by_name["alert"].data_pinned if "alert" in by_name else 0,
             # The `e` block and the filtered summary sit inside the process
             # block but cost rows the solver's "one line per data row" model
@@ -2058,7 +2077,7 @@ class Tui(threading.Thread):
         # the item count renders exactly the same block, and rebuilding for
         # that would cost one extra frame on every single cycle.
         def effective(budget: dict[str, int], name: str) -> int:
-            available = count(name) if name != "amps" else (by_name["amps"].height if "amps" in by_name else 0)
+            available = count(name)
             quota = budget.get(name)
             return available if quota is None else min(available, quota)
 
@@ -2133,11 +2152,11 @@ class Tui(threading.Thread):
 
     # Pre-fit row budget: a cost bound only. The vertical fit pass replaces it
     # with the exact, height-driven budget — but without it the first frame of
-    # every cycle would render every process and every container just to throw
-    # the rows away.
+    # every cycle would render every process just to throw the rows away.
+    # vms and containers are deliberately absent: the plan never caps them
+    # (spec 4.1), so a pre-fit cap would make the fit pass rebuild the frame
+    # every cycle on a host with many containers.
     _PREFIT_ROW_BUDGET = {
-        "vms": 10,
-        "containers": 10,
         "processlist": 20,
         "programlist": 20,
         "alert": 10,
@@ -2191,6 +2210,8 @@ class Tui(threading.Thread):
         # cannot be a back door onto the live ViewState (the fit loops copy
         # and mutate `view` freely).
         view["user_hidden"] = frozenset(self._view.hidden_plugins)
+        if self._left_menu is not None:
+            view["left_menu"] = self._left_menu
         # Full mode: bars span (almost) the whole width; compact: a column.
         view["quicklook_width"] = max(20, max_x - 8) if self._full_quicklook else self._QUICKLOOK_COMPACT_WIDTH
         view["row_budget"] = dict(self._PREFIT_ROW_BUDGET)

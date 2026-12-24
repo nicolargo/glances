@@ -95,6 +95,8 @@ than a second one concerning the user interface:
     #--------------------
     # Separator in the Curses interface (between top and others plugins)
     separator=True
+    # Set the Curses and WebUI interface left menu plugin list (comma-separated)
+    #left_menu=network,ports,wifi,connections,diskio,fs,irq,folders,raid,smart,sensors
     # Limit the number of processes to display (in the WebUI)
     max_processes_display=25
     # Plugin title colour in the Curses interface, tuned for your terminal
@@ -156,6 +158,16 @@ than a second one concerning the user interface:
     #rate_limit_burst=0
     # DNS rebinding protection (allowed HTTP Host headers)
     #webui_allowed_hosts=localhost,127.0.0.1,myserver.example.com
+    #
+    # Clickjacking protection
+    # The WebUI is served with X-Frame-Options: DENY, so no web page can embed it
+    # in a frame. Comma-separated list of the origins allowed to embed it instead
+    # (a self-hosted dashboard such as Organizr): each entry is a CSP source,
+    # https://dashboard.example.com, *.home.example or 'self'. When the list is
+    # set, the server sends Content-Security-Policy: frame-ancestors with these
+    # sources in place of X-Frame-Options: DENY.
+    # Default is no list: framing is refused.
+    #frame_ancestors=https://dashboard.example.com
 
 The server options are detailed in the next section.
 
@@ -195,7 +207,9 @@ per /64):
 - ``auth_fail_per_minute`` (default ``10``, ``0`` disables it): failed
   authentications allowed per minute. Past the limit, the address gets HTTP
   429 before its credentials are checked; requests carrying credentials
-  already known good are still served.
+  already known good are still served. Whatever the address, at most 32
+  password checks are pending at a time: past that, a new login gets HTTP 503
+  and does not count as a failure.
 - ``rate_limit_per_minute`` (default ``0``, off): general limit, in requests
   per minute. A WebUI tab polls about 30 times a minute, a ``glances -c``
   client about 90.
@@ -255,10 +269,20 @@ headers ``Authorization`` and ``Content-Type``).
 ``cors_allow_credentials`` (default ``False``) is ignored when the list
 contains ``*``, which the CORS specification forbids.
 
+**Clickjacking.** Every response carries ``X-Frame-Options: DENY``, so no web
+page can embed the WebUI. ``frame_ancestors`` lists the origins allowed to
+embed it instead (a self-hosted dashboard such as Organizr): with the key set,
+the server sends ``Content-Security-Policy: frame-ancestors`` with those
+sources and drops the ``X-Frame-Options`` header, a browser that reads both
+following the CSP. Each entry is a CSP source: an origin
+(``https://dashboard.example.com``), a host or wildcard (``*.home.example``),
+or ``'self'``. An entry that is none of those is ignored with a warning; when
+no valid source is left, framing stays denied.
+
 **Configuration endpoint.** ``/api/5/config`` serves the configuration. When
 no password is set, it only exposes the options the WebUI needs
 (``[global] refresh`` and ``[outputs] max_processes_display``,
-``api_doc``). The WebUI theme is served apart, by ``/api/5/theme``, because
+``api_doc``, ``left_menu``). The WebUI theme is served apart, by ``/api/5/theme``, because
 ``[outputs] theme`` can be a file path. With a password, authenticated clients get the whole
 configuration, with the options whose *name* designates a secret (passwords,
 tokens, keys...) and the credentials embedded in URL values redacted. A

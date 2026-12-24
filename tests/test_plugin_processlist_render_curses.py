@@ -33,7 +33,7 @@ def fields():
     return {
         "pid": {"unit": "number", "primary_key": True},
         "name": {"unit": "string"},
-        "username": {"unit": "string"},
+        "username": {"unit": "string", "watched": True, "threshold_type": "categorical"},
         "status": {"unit": "string", "watched": True, "threshold_type": "categorical"},
         "nice": {"unit": "number", "watched": True, "threshold_type": "categorical"},
         "num_threads": {"unit": "number"},
@@ -145,6 +145,14 @@ def test_render_res_column_shows_human_bytes(payload, fields):
     rows = render(payload, fields)
     # rss = 32 MiB → "32.0M"
     assert "M" in rows[1].cells[RES_COL].text
+
+
+@pytest.mark.parametrize("size", [102370, 104847114])
+def test_render_memory_columns_keep_their_width_just_below_100(size, fields):
+    payload = {"data": [_proc(pid=1, memory_info={"rss": size, "vms": size})], "_levels": {}}
+    rows = render(payload, fields)
+    assert len(rows[1].cells[VIRT_COL].text) == len(rows[0].cells[VIRT_COL].text)
+    assert len(rows[1].cells[RES_COL].text) == len(rows[0].cells[RES_COL].text)
 
 
 def test_render_memory_info_missing_renders_question(fields):
@@ -294,6 +302,17 @@ def test_render_sort_by_cpu_num_underlines_the_cpu_column(payload, fields):
 
 
 # ---------------------------------------------------------- categorical colour
+
+
+def test_render_username_colours_only_the_matching_process(fields):
+    payload = {
+        "data": [_proc(pid=1, username="administrator"), _proc(pid=2, username="administrative")],
+        "_levels": {1: {"username": {"level": "warning", "prominent": False}}},
+    }
+    rows = render(payload, fields)
+    assert rows[1].cells[USER_COL].text == rows[2].cells[USER_COL].text == "administr+"
+    assert rows[1].cells[USER_COL].color == ColorRole.WARNING
+    assert rows[2].cells[USER_COL].color == ColorRole.DEFAULT
 
 
 def test_render_status_cell_inherits_categorical_level(fields):

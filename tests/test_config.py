@@ -672,6 +672,19 @@ def test_public_view_never_serves_a_key_outside_the_allowlist(env: Path) -> None
         assert set(options) <= GlancesConfig.PUBLIC_OPTIONS[section]
 
 
+def test_public_view_exposes_outputs_left_menu(env: Path) -> None:
+    """`[outputs] left_menu` reaches `/api/5/config` for the WebUI, case-insensitively."""
+    write(
+        etc_path(env),
+        """
+        [outputs]
+        Left_Menu = sensors, diskio, fs, network
+    """,
+    )
+    public = GlancesConfig().as_dict_public()
+    assert public["outputs"]["left_menu"] == "sensors, diskio, fs, network"
+
+
 # ============================================================================
 # reload()
 # ============================================================================

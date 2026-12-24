@@ -525,10 +525,11 @@ class GlancesPluginBase(Generic[T], ABC):
     def _filter_collection(self, items: list[dict[str, Any]]) -> list[dict[str, Any]]:
         """Drop items whose primary-key value does not pass show/hide filters.
 
-        Pattern matching uses `re.search` (substring-friendly), ignoring case
-        like v4 (`plugin/model.py:1062,1077`). When `show` is set, only
-        matching items pass. `hide` is then applied to drop matches. Both are
-        optional and independent.
+        A pattern must match the whole value (`re.fullmatch`), ignoring case,
+        like v4 (`plugin/model.py:1062,1077`): `hide=lo` drops `lo` but not
+        `wlo1`, `show=/` keeps the root mount point only. When `show` is set,
+        only matching items pass. `hide` is then applied to drop matches. Both
+        are optional and independent.
 
         A configured alias (design §5.5) is matched too — v4 parity,
         `plugin/model.py:1044,1059`. `_alias_map` is looked up directly
@@ -546,9 +547,9 @@ class GlancesPluginBase(Generic[T], ABC):
             if alias_value is not None:
                 candidates.append(alias_value)
             candidates.extend(str(item[f]) for f in self.FILTER_EXTRA_FIELDS if item.get(f) is not None)
-            if self._show_patterns and not any(p.search(c) for p in self._show_patterns for c in candidates):
+            if self._show_patterns and not any(p.fullmatch(c) for p in self._show_patterns for c in candidates):
                 continue
-            if self._hide_patterns and any(p.search(c) for p in self._hide_patterns for c in candidates):
+            if self._hide_patterns and any(p.fullmatch(c) for p in self._hide_patterns for c in candidates):
                 continue
             kept.append(item)
         return kept

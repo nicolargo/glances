@@ -176,6 +176,41 @@ def test_intel_temperature_from_hwmon(tmp_path):
     assert intel.get_temperature(str(card)) == 43
 
 
+def test_intel_proc_freq_fallback_ignores_the_idle_floor(tmp_path):
+    """The i915 idle floor (gt_min_freq_mhz) must not count as load (#3967)."""
+    from glances.plugins.gpu.cards import intel
+
+    card = tmp_path / "card0"
+    card.mkdir()
+    (card / "gt_min_freq_mhz").write_text("850\n")
+    (card / "gt_max_freq_mhz").write_text("1350\n")
+
+    # Idle: parked at the hardware minimum (reported as 63 % before the fix).
+    (card / "gt_act_freq_mhz").write_text("850\n")
+    assert intel.get_proc(str(card)) == 0
+
+    (card / "gt_act_freq_mhz").write_text("1100\n")
+    assert intel.get_proc(str(card)) == 50
+
+    (card / "gt_act_freq_mhz").write_text("1350\n")
+    assert intel.get_proc(str(card)) == 100
+
+    # Turbo above the reported max clamps to 100.
+    (card / "gt_act_freq_mhz").write_text("1400\n")
+    assert intel.get_proc(str(card)) == 100
+
+
+def test_intel_proc_freq_fallback_without_min_freq(tmp_path):
+    """Without gt_min_freq_mhz the fallback stays the raw act/max ratio."""
+    from glances.plugins.gpu.cards import intel
+
+    card = tmp_path / "card0"
+    card.mkdir()
+    (card / "gt_act_freq_mhz").write_text("300\n")
+    (card / "gt_max_freq_mhz").write_text("1450\n")
+    assert intel.get_proc(str(card)) == INTEL_FREQ_FALLBACK
+
+
 @pytest.fixture
 def intel_gpu():
     """Return an IntelGPU instance wired to the test fixtures."""

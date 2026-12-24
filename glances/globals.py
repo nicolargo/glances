@@ -16,8 +16,8 @@
 import base64
 import errno
 import functools
-import importlib
 import ipaddress
+import json
 import multiprocessing
 import os
 import platform
@@ -38,35 +38,19 @@ from urllib.request import Request, urlopen
 
 import psutil
 
-# Prefer faster libs for JSON (de)serialization
-# Preference Order: orjson > ujson > json (builtin)
-try:
-    import orjson as json
-
-    json.dumps = functools.partial(json.dumps, option=json.OPT_NON_STR_KEYS)
-except ImportError:
-    # Need to log info but importing logger will cause cyclic imports
-    pass
-
-if 'json' not in globals():
-    try:
-        # Note: ujson is not officially supported
-        # Available as a fallback to allow orjson's unsupported platforms to use a faster serialization lib
-        import ujson as json
-    except ImportError:
-        import json
-
-    # To allow ujson & json dumps to serialize datetime
-    def _json_default(v: Any) -> Any:
-        if isinstance(v, datetime):
-            return v.isoformat()
-        return v
-
-    json.dumps = functools.partial(json.dumps, default=_json_default)
-
 ##############
 # GLOBALS VARS
 ##############
+
+
+# To allow ujson & json dumps to serialize datetime
+def _json_default(v: Any) -> Any:
+    if isinstance(v, datetime):
+        return v.isoformat()
+    return v
+
+
+json.dumps = functools.partial(json.dumps, default=_json_default)
 
 # OS constants (some libraries/features are OS-dependent)
 BSD = sys.platform.find('bsd') != -1
@@ -570,7 +554,7 @@ def folder_size(path, errno=0):
                         visited.add((st.st_dev, st.st_ino))
                         stack.append(f.path)
                 else:
-                    ret_size += f.stat().st_size
+                    ret_size += f.stat(follow_symlinks=False).st_size
             except OSError as e:
                 ret_err = e.errno
     return ret_size, ret_err
@@ -692,7 +676,7 @@ def _validate_split_esc_params(input_string, sep, maxsplit, esc):
 def _skip_whitespace(input_string, i):
     """Return the number of whitespace characters to skip starting at position i."""
     n = 1
-    while i + n + 1 < len(input_string) and input_string[i + n : i + n + 1].isspace():
+    while i + n < len(input_string) and input_string[i + n : i + n + 1].isspace():
         n += 1
     return n
 
@@ -739,7 +723,8 @@ def split_esc(input_string, sep=None, maxsplit=-1, esc='\\'):
             elif sep is None and input_string[i].isspace():
                 # Consume as much whitespace as possible
                 n = _skip_whitespace(input_string, i)
-                ret.append('')
+                if ret[-1]:
+                    ret.append('')
                 i += n
             elif sep is not None and input_string[i : i + len(sep)] == sep:
                 # Consume the separator
@@ -842,19 +827,29 @@ def get_default_gateway(ipv6=False):
         default_dest = '00000000000000000000000000000000'
         dest_field = 0
         gateway_field = 4
+        mask_field = 1
+        default_mask = '00'
         converter = convert_ipv6
     else:
         route_file = '/proc/net/route'
         default_dest = '00000000'
         dest_field = 1
         gateway_field = 2
+        mask_field = 7
+        default_mask = '00000000'
         converter = convert_ipv4
 
     try:
         with open(route_file) as f:
             for line in f:
                 fields = line.strip().split()
-                if fields[dest_field] == default_dest:
+                # The mask tells the default route (/0) from a VPN route for
+                # half of the addresses (0.0.0.0/1 or ::/1).
+                if fields[dest_field] != default_dest or fields[mask_field] != default_mask:
+                    continue
+                # A default route through a device only (VPN, PPP, the IPv6
+                # reject route on lo) has an all-zero gateway: not a gateway.
+                if int(fields[gateway_field], 16):
                     return converter(fields[gateway_field])
     except (FileNotFoundError, IndexError, ValueError):
         return None

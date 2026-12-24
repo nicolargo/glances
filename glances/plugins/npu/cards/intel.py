@@ -41,7 +41,11 @@ class IntelNPU:
         self.npu_root_folder = npu_root_folder
 
         device_paths = glob.glob(os.path.join(self.npu_root_folder, 'sys/class/accel/accel*/device'))
-        self.device_folder = device_paths[0] if device_paths else None
+        # /sys/class/accel is shared by accelerators from different vendors.
+        self.device_folder = next(
+            (path for path in device_paths if read_npu_file(os.path.join(path, 'vendor')) == '0x8086'),
+            None,
+        )
 
         logger.debug(f"Intel NPU device folder: {self.device_folder}")
 

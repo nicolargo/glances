@@ -46,6 +46,10 @@ sort_for_human = {
 }
 
 
+# Flag set by the Linux kernel on its own threads (PF_KTHREAD in include/linux/sched.h)
+PF_KTHREAD = 0x00200000
+
+
 class GlancesProcesses:
     """Get processed stats using the psutil library."""
 
@@ -535,7 +539,8 @@ class GlancesProcesses:
     @staticmethod
     def process_iter(attrs):
         # Same as psutil.process_iter(attrs=attrs, ad_value=None) but skip a process raising
-        # SystemError instead of aborting the whole list (see psutil issue #3024 and issue #3811)
+        # NoSuchProcess or SystemError instead of aborting the whole list (see psutil
+        # issue #3024 and issue #3811)
         # Yield (process, info) pairs: setting Process.info is deprecated since psutil 8.0
         for p in psutil.process_iter():
             try:
@@ -543,6 +548,18 @@ class GlancesProcesses:
             except (psutil.NoSuchProcess, SystemError):
                 continue
             yield p, info
+
+    @staticmethod
+    def is_kernel_thread(pid):
+        """Return True if pid is a Linux kernel thread."""
+        try:
+            with open(f'{psutil.PROCFS_PATH}/{pid}/stat', 'rb') as f:
+                stat = f.read()
+            # The second field is the process name, in parentheses. It can contain
+            # spaces and parentheses, so start after the last one.
+            return bool(int(stat.rpartition(b')')[2].split()[6]) & PF_KTHREAD)
+        except (OSError, IndexError, ValueError):
+            return False
 
     def build_process_list(self, sorted_attrs):
         # Build the processes stats list (it is why we need psutil>=5.3.0) (see issue #2755)
@@ -552,7 +569,7 @@ class GlancesProcesses:
                     not (BSD and p_info[1]['name'] == 'idle')
                     and not (WINDOWS and p_info[1]['name'] == 'System Idle Process')
                     and not (MACOS and p_info[1]['name'] == 'kernel_task')
-                    and not (self.no_kernel_threads and LINUX and p_info[1]['gids'].real == 0)
+                    and not (self.no_kernel_threads and LINUX and self.is_kernel_thread(p_info[0].pid))
                 ),
                 self.process_iter(sorted_attrs),
             )
@@ -561,7 +578,23 @@ class GlancesProcesses:
         # Only get the info dict
         # PsUtil 6+ no longer check PID reused #2755 so use is_running in the loop
         # Note: not sure it is realy needed but CPU consumption look the same with or without it
-        return [info for p, info in processlist if p.is_running()]
+        running_processlist = []
+        for p, info in processlist:
+            try:
+                if p.is_running():
+                    running_processlist.append(info)
+            except (psutil.Error, SystemError, TypeError) as e:
+                logger.debug(f'Could not check process {p.pid}: {e}')
+                # is_running() had no guard here at all. psutil.Error and SystemError
+                # follow the same precedent as process_iter() above (psutil #3024);
+                # TypeError is the one in issue #3935, raised by
+                # psutil._psplatform.Process(pid) built by Process(self.pid) inside
+                # is_running() (639 -> 314 -> 341). A process that can not be checked
+                # stays in the list: dropping it would empty the list when the error
+                # hits every process
+                running_processlist.append(info)
+
+        return running_processlist
 
     def get_sorted_attrs(self):
         defaults = ['cpu_percent', 'cpu_times', 'memory_percent', 'name', 'status', 'num_threads']
@@ -643,9 +676,11 @@ class GlancesProcesses:
                     self.processlist_cache[proc['pid']] = psutil.Process(pid=proc['pid']).as_dict(
                         attrs=cached_attrs, ad_value=None
                     )
-                except (psutil.NoSuchProcess, SystemError):
+                except (psutil.NoSuchProcess, SystemError, TypeError) as e:
                     # SystemError: see psutil issue #3024
-                    pass
+                    # TypeError: psutil.Process(pid) for a process that is going away
+                    # raises it from _psplatform.Process(pid) -> __init__ -> _init
+                    logger.debug(f'Could not read cached stats for {proc["pid"]}: {e}')
             # Add cached value to current stat
             try:
                 proc.update(self.processlist_cache[proc['pid']])
@@ -903,8 +938,14 @@ def weighted(value):
     return -float('inf') if value is None else value
 
 
-def sort_by_these_keys(first, second):
-    return lambda process: (weighted(process.get(first)), weighted(process.get(second)))
+def sort_by_these_keys(first, second, reverse=True):
+    # A row without the first key sorts last in both directions. The flag is compared before
+    # the value, so None is never compared with a string like the user name.
+    def keys(process):
+        value = process.get(first)
+        return (value is None) != reverse, value, weighted(process.get(second))
+
+    return keys
 
 
 # A row whose value is missing sorts as zero rather than raising. sort_stats catches the
@@ -962,7 +1003,7 @@ def sort_stats(stats, sorted_by='cpu_percent', sorted_by_secondary='memory_perce
     else:
         # Standard sort
         try:
-            stats = sorted(stats, key=sort_by_these_keys(sorted_by, sorted_by_secondary), reverse=reverse)
+            stats = sorted(stats, key=sort_by_these_keys(sorted_by, sorted_by_secondary, reverse), reverse=reverse)
         except (KeyError, TypeError) as e:
             # Fallback to name
             logger.debug(f'Error while sorting by {sorted_by}, fallback to name ({e})')

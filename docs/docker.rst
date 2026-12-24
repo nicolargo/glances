@@ -211,6 +211,32 @@ and paste the printed value in the ``glances.conf`` file mounted in the containe
 
 then restart the container. No ``--password`` option is needed in ``GLANCES_OPT``.
 
+With Docker Compose, the login can also be set without editing ``glances.conf``. Put it in a ``.env`` file
+next to your ``docker-compose.yml``:
+
+.. code-block:: bash
+
+    # Optional, default is glances
+    GLANCES_USERNAME=admin
+    # The hash printed by glances --set-password, between single quotes
+    GLANCES_PASSWORD_HASH='pbkdf2_sha256$600000$<salt>$<hex digest>'
+
+and add these lines to the ``environment`` of the Glances service:
+
+.. code-block:: yaml
+
+    environment:
+      - GLANCES_OUTPUTS__USERNAME=${GLANCES_USERNAME:-glances}
+      - GLANCES_OUTPUTS__PASSWORD=${GLANCES_PASSWORD_HASH:?set it in .env}
+
+then run ``docker compose up -d``. Keep the single quotes around the hash: without them, Compose expands
+``$`` as the start of a variable name, which can truncate the hash, and every login is then refused.
+
+These variables set the ``username`` and ``password`` keys of the ``[outputs]`` section: any option of
+``glances.conf`` can be set with a ``GLANCES_<SECTION>__<KEY>`` variable, with a double underscore between
+the section and the key (see :doc:`configuration<config>`). A single underscore, as in
+``GLANCES_OUTPUTS_PASSWORD``, is ignored without a warning.
+
 .. note::
     The Glances v4 ``<login>.pwd`` password file (and the Docker secret holding it) is not used by
     Glances v5, and its hashes are not compatible: generate a new one with ``--set-password``.

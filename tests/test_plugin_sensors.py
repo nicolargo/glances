@@ -75,6 +75,35 @@ def fake_grabbers(monkeypatch):
     return _FakeGrabber
 
 
+def test_missing_power_supply_dir_keeps_the_other_sensors(store, config, monkeypatch):
+    """Without /sys/class/power_supply (a container on Synology DSM, #3905),
+    `batinfo.batteries()` raises FileNotFoundError. The battery grabber must
+    report no battery instead of failing the whole sensors plugin."""
+    from glances.plugins.sensors import model
+    from glances.plugins.sensors.sensor import glances_batpercent
+
+    class _NoPowerSupplyBatinfo:
+        @staticmethod
+        def batteries():
+            raise FileNotFoundError(2, "No such file or directory", "/sys/class/power_supply")
+
+    monkeypatch.setattr(glances_batpercent, "batinfo", _NoPowerSupplyBatinfo, raising=False)
+    monkeypatch.setattr(glances_batpercent, "batinfo_tag", True)
+    monkeypatch.setattr(model, "GlancesGrabSensors", _FakeGrabber)
+
+    p = PluginModel(store, config)
+    p._collect()
+    monkeypatch.setattr(
+        p._grab_temp_core,
+        "update",
+        lambda: [{"label": "Core 0", "unit": "C", "value": 42}],
+    )
+
+    rows = p._collect()
+    assert [r["label"] for r in rows] == ["Core 0"]
+    assert p._grab_bat.get() == []
+
+
 def test_grabbers_are_not_built_at_init(store, config, fake_grabbers):
     """Constructing the plugin must not probe the hardware. `__init__` runs on
     the synchronous startup path, before the TUI paints its first frame, and

@@ -313,7 +313,7 @@ plugin** : la classe de base et le moteur de seuils les traitent par famille.
 | Mécanisme | Fichier v5 | Formes de clés couvertes |
 |---|---|---|
 | `disable` | `glances/plugins/plugin/base_v5.py:166` | `[<plugin>] disable` (défaut = `DISABLED_BY_DEFAULT` de la classe) |
-| Filtres d'items | `glances/plugins/plugin/base_v5.py:202-203`, `227-245`, `291-309` | `[<plugin>] show=` / `hide=` (regex CSV, `re.search` sur la valeur de la clé primaire) |
+| Filtres d'items | `glances/plugins/plugin/base_v5.py:202-203`, `227-245`, `291-309` | `[<plugin>] show=` / `hide=` (regex CSV, `re.fullmatch` sans casse sur la valeur de la clé primaire, comme v4) |
 | Cadence | `glances/scheduler_v5.py:142-182` | `[<plugin>] refresh` puis `refresh_time`, sinon `DEFAULT_REFRESH_TIME` de la classe, sinon `[global] refresh` / `refresh_time` |
 | Seuils numériques | `glances/plugins/plugin/thresholds_v5.py:83-150` | `<pk>_<field>_<level>` → `<field>_<level>` → `<level>` (le dernier sauté si `strict_thresholds`), `level ∈ {careful, warning, critical}`, valeur négative = « absent » |
 | Seuils catégoriels | `glances/plugins/plugin/thresholds_v5.py:206-247` | `<pk>_<field>_<level>` → `<field>_<level>`, `level ∈ {ok, careful, warning, critical}`, valeur = CSV |

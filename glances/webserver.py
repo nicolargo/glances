@@ -41,6 +41,7 @@ from __future__ import annotations
 
 import contextlib
 import logging
+import re
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 from urllib.parse import urlsplit
@@ -59,7 +60,7 @@ from glances.config import GlancesConfig
 from glances.plugins.plugin.base import GlancesPluginBase
 from glances.ratelimit import RateLimitMiddleware, route_path
 from glances.routes import build_router
-from glances.security import JWTHandler, KnownCredentials, check_basic, decode_basic, is_password_hash
+from glances.security import JWTHandler, KnownCredentials, PasswordCheckBusy, check_login, is_password_hash
 from glances.stats_store import StatsStore
 
 if TYPE_CHECKING:
@@ -183,7 +184,11 @@ def build_app(
     if url_prefix:
         app.add_middleware(_UrlPrefixMiddleware, prefix=url_prefix)
     # Outermost: every response gets the headers, a refused request included.
-    app.add_middleware(_SecurityHeadersMiddleware, cors_origins=_csv_to_list(config.get("outputs", "cors_origins", [])))
+    app.add_middleware(
+        _SecurityHeadersMiddleware,
+        cors_origins=_csv_to_list(config.get("outputs", "cors_origins", [])),
+        frame_ancestors=normalise_frame_ancestors(config.get("outputs", "frame_ancestors", [])),
+    )
 
     _register_health_endpoints(app)
     app.include_router(build_router())
@@ -491,7 +496,58 @@ _SECURITY_HEADERS: tuple[tuple[str, str], ...] = (
     ("X-Frame-Options", "DENY"),
     ("Referrer-Policy", "same-origin"),
 )
+# `[outputs] frame_ancestors`, one CSP source per comma separated entry: a host
+# (`organizr.example.com`), a scheme and host (`https://organizr.example.com`,
+# port and a leading `*.` wildcard label allowed), bracketed IPv6, `'self'` or
+# `*`. The source goes into a response header, where a space, a `;` or a CR/LF
+# would end the directive or the header: a value outside these forms is
+# refused (see `normalise_frame_ancestors`).
+_FRAME_ANCESTOR_RE = re.compile(
+    r"(?:'self'|\*|(?:https?://)?(?:\*\.)?(?:[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*|\[[0-9A-Fa-f:.]+\])(?::\d+)?)"
+)
 _WRITE_METHODS: frozenset[str] = frozenset({"POST", "PUT", "PATCH", "DELETE"})
+
+
+def normalise_frame_ancestors(raw: Any) -> list[str]:
+    """`[outputs] frame_ancestors`: the sources allowed to frame the WebUI.
+
+    Comma separated in glances.conf, like `cors_origins`. A source is a CSP
+    host-source (`https://organizr.example.com`, `*.home.example`,
+    `organizr.example.com:8080`), `'self'` or `*`; a trailing slash is dropped,
+    so the URL from the browser's address bar works as pasted. Anything else
+    is ignored with a WARNING: the value lands in a response header, where a
+    space, a `;` or a newline would end the directive or the header. An invalid
+    entry alone leaves the default `X-Frame-Options: DENY` in force.
+    """
+    sources: list[str] = []
+    for value in _csv_to_list(raw):
+        source = value.rstrip("/") if "/" in value else value
+        if not _FRAME_ANCESTOR_RE.fullmatch(source):
+            logger.warning(
+                "[outputs] frame_ancestors: %r is not a CSP source "
+                "(expected https://host[:port], *.host or 'self'); ignored",
+                value,
+            )
+            continue
+        sources.append(source)
+    if "*" in sources:
+        logger.warning("[outputs] frame_ancestors=* lets any web page frame the WebUI")
+    return sources
+
+
+def _security_headers(frame_ancestors: list[str]) -> tuple[tuple[str, str], ...]:
+    """The headers sent: `frame_ancestors` set, CSP replaces X-Frame-Options.
+
+    X-Frame-Options cannot list origins (its ALLOW-FROM is dropped by every
+    browser), and a browser that reads both a CSP `frame-ancestors` and
+    X-Frame-Options ignores the latter: sending `DENY` next to the CSP would
+    only contradict it.
+    """
+    if not frame_ancestors:
+        return _SECURITY_HEADERS
+    return tuple(item for item in _SECURITY_HEADERS if item[0] != "X-Frame-Options") + (
+        ("Content-Security-Policy", "frame-ancestors " + " ".join(frame_ancestors)),
+    )
 
 
 class _SecurityHeadersMiddleware:
@@ -511,9 +567,10 @@ class _SecurityHeadersMiddleware:
     body (MCP's SSE) is untouched.
     """
 
-    def __init__(self, app, *, cors_origins: list[str]) -> None:  # noqa: ANN001
+    def __init__(self, app, *, cors_origins: list[str], frame_ancestors: list[str]) -> None:  # noqa: ANN001
         self.app = app
         self._cors_origins = frozenset(cors_origins)
+        self._headers = _security_headers(frame_ancestors)
 
     async def __call__(self, scope, receive, send) -> None:  # noqa: ANN001
         if scope["type"] != "http":
@@ -523,7 +580,7 @@ class _SecurityHeadersMiddleware:
         async def send_with_headers(message) -> None:  # noqa: ANN001
             if message["type"] == "http.response.start":
                 headers = MutableHeaders(scope=message)
-                for name, value in _SECURITY_HEADERS:
+                for name, value in self._headers:
                     headers[name] = value
             await send(message)
 
@@ -666,15 +723,15 @@ def _wire_auth(app: FastAPI, config: GlancesConfig) -> None:
             return _unauth_response(scheme="Bearer")
 
         if auth.startswith("Basic "):
-            # Proven good before: no second PBKDF2 for the same header.
-            if known.is_known(auth):
-                return await call_next(request)
-            credentials = decode_basic(auth)
-            # PBKDF2 is ~50 ms of CPU: `check_basic` keeps it off the event
+            # PBKDF2 is ~50 ms of CPU: `check_login` keeps it off the event
             # loop the scheduler shares, and out of the default executor its
-            # plugins use (anyio's threadpool, as v4's sync endpoints).
-            if credentials is not None and await check_basic(*credentials, username, password_hash):
-                known.remember(auth)
+            # plugins use (anyio's threadpool, as v4's sync endpoints). A
+            # header proven good before is not checked again.
+            try:
+                accepted = await check_login(auth, known, username, password_hash)
+            except PasswordCheckBusy:
+                return _busy_response()
+            if accepted:
                 return await call_next(request)
 
         return _unauth_response(scheme="Basic")
@@ -683,6 +740,13 @@ def _wire_auth(app: FastAPI, config: GlancesConfig) -> None:
 def _unauth_response(*, scheme: str) -> JSONResponse:
     headers = {"WWW-Authenticate": 'Basic realm="Glances"' if scheme == "Basic" else "Bearer"}
     return JSONResponse(status_code=401, content={"detail": "Authentication required"}, headers=headers)
+
+
+def _busy_response() -> JSONResponse:
+    """`PasswordCheckBusy`: nothing was checked. Not a 401, so the failed-login limiter gives the try back."""
+    return JSONResponse(
+        status_code=503, content={"detail": "Too many logins in progress"}, headers={"Retry-After": "1"}
+    )
 
 
 # ---------------------------------------------------------- endpoints

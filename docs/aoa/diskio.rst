@@ -14,7 +14,7 @@ It's also possible to define:
 
 - a list of disk to show (white list)
 - a list of disks to hide
-- aliases for disk name  (use \ to espace special characters)
+- aliases for disk name  (use \ to escape special characters)
 
 under the ``[diskio]`` section in the configuration file.
 
@@ -49,7 +49,23 @@ order to test your regular expression.
     semantics, or write explicit ``hide=`` patterns that target the names you
     actually want to exclude.
 
-It is also possible to define thesholds for latency and bytes read and write per second:
+On Linux, use a filesystem UUID to keep an alias across reboots.
+With this configuration, a partition keeps the label ``Backup`` even
+if its device name changes from ``sda1`` to ``sdb1``.
+
+.. code-block:: ini
+
+    [diskio]
+    alias=UUID/ABCD-1234:Backup
+
+Use the UUID shown by ``lsblk -f``. Glances checks ``/dev/disk/by-uuid``
+on each update when a UUID alias is configured. The link and its target
+must be visible to Glances. The alias applies to the device the link
+points to, which may be a partition. An alias set directly on the device
+name takes precedence. Rates, history and thresholds still use the
+original device name.
+
+It is also possible to define thresholds for latency and bytes read and write per second:
 
 .. code-block:: ini
 

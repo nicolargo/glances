@@ -198,6 +198,17 @@ async def test_max_name_size_exposed_in_metadata(store, tmp_path, monkeypatch):
     assert "sort_key" not in payload
 
 
+@pytest.mark.parametrize(
+    ("line", "expected"),
+    [("max_display=12\n", 12), ("", 0), ("max_display=abc\n", 0), ("max_display=-4\n", 0)],
+)
+def test_max_display_exposed_in_metadata(store, tmp_path, monkeypatch, line, expected):
+    config = _cfg_with(tmp_path, monkeypatch, "[vms]\ndisable=False\n" + line)
+    p = PluginModel(store, config)
+    p._add_metadata()
+    assert p._metadata["max_display"] == expected
+
+
 # ---------------------------------------------------------- cpu_time rate
 
 

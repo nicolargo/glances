@@ -122,17 +122,21 @@ The server listens on ``127.0.0.1`` by default. To reach it from another machine
 listen on all interfaces with ``-B 0.0.0.0`` (or ``bind_address`` in the ``[outputs]``
 section of the configuration file) and enter the URL ``http://<ip>:61208``.
 
+The same server exposes a HTTP/RESTful API under ``/api/5``, see the `RestfulApi`_
+documentation. It is **not protected by default**, see `Advanced usage 🔧`_ to set a
+password.
+
 It's also propose additional features like charts:
 
 .. image:: ./docs/_static/webui-cpu-chart.png
 
-and alerts summary:
+and share some features with the TUI like alerts summary:
 
 .. image:: ./docs/_static/webui-alert-list.png
 
-The same server exposes a HTTP/RESTful API under ``/api/5``, see the `RestfulApi`_
-documentation. It is **not protected by default**, see `Advanced usage 🔧`_ to set a
-password.
+and IA based health report:
+
+.. image:: ./docs/_static/ia-health-report.png
 
 3. TUI client / server mode
 ---------------------------
@@ -680,6 +684,12 @@ There is also a chat dedicated to the Glances developers:
 .. image:: https://badges.gitter.im/Join%20Chat.svg
         :target: https://gitter.im/nicolargo/glances?utm_source=badge&utm_medium=badge&utm_campaign=pr-badge&utm_content=badge
 
+Code quality 🤝
+===============
+
+Glances uses `Codacy`_ to analyse every pull request for code quality and security issues. The current grade is shown by the badge
+at the top of this page.
+
 Project sponsorship 🙌
 ======================
 
@@ -696,7 +706,7 @@ Authors and Contributors 🔥
 
 Glances has been created by Nicolas Hennion (@nicolargo) <nicolas@nicolargo.com>
 
-and developed by a wonderfull contributors_ community.
+and developed by a wonderful contributors_ community.
 
 License 📜
 ==========
@@ -737,3 +747,4 @@ Glances is distributed under the LGPL version 3 license. See ``COPYING`` for mor
 .. _contributors: https://github.com/nicolargo/glances/graphs/contributors
 .. _launcher: https://github.com/yottajunaid/glances-launcher
 .. _opencode: https://opencode.ai
+.. _Codacy: https://www.codacy.com/

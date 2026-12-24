@@ -65,3 +65,10 @@ services:
 
     # To protect the REST API and the WebUI by a password, set [outputs] password
     # in ./glances.conf to the hash printed by `glances --set-password`.
+    # Or, without editing ./glances.conf, set the login in a .env file (keep the
+    # single quotes around the hash: Compose expands `$`):
+    #   GLANCES_USERNAME=admin
+    #   GLANCES_PASSWORD_HASH='pbkdf2_sha256$600000$<salt>$<hex digest>'
+    # and add these lines to `environment` above:
+    #   - GLANCES_OUTPUTS__USERNAME=${GLANCES_USERNAME:-glances}
+    #   - GLANCES_OUTPUTS__PASSWORD=${GLANCES_PASSWORD_HASH:?set it in .env}

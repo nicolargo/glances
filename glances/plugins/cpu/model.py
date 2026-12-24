@@ -15,7 +15,7 @@ Migrated from `glances/plugins/cpu/__init__.py`. Companion to the v5
 ``glances/cpu_percent.py`` shared singleton).
 
 V4-aligned watched fields:
-- ``total``        prominent True  — sum of CPU% except idle.
+- ``total``        prominent True  — sum of CPU% except idle and iowait.
 - ``system``       prominent False — kernel-space CPU%.
 - ``user``         prominent False — user-space CPU%.
 - ``iowait``       prominent False — Linux I/O wait CPU%.
@@ -34,7 +34,7 @@ from __future__ import annotations
 
 from typing import Any, ClassVar
 
-from glances.cpu_sampler import sampler
+from glances.cpu_sampler import busy_percent, sampler
 from glances.plugins.plugin.base import GlancesPluginBase
 
 _DEFAULT_PERCENT_THRESHOLDS = {"careful": 50.0, "warning": 70.0, "critical": 90.0}
@@ -65,7 +65,7 @@ class PluginModel(GlancesPluginBase[dict]):
 
     fields_description: ClassVar[dict[str, dict[str, Any]]] = {
         "total": {
-            "description": "Sum of all CPU percentages (except idle).",
+            "description": "Sum of all CPU percentages (except idle and iowait).",
             "unit": "percent",
             "history": True,
             "watched": True,
@@ -207,9 +207,9 @@ class PluginModel(GlancesPluginBase[dict]):
             if hasattr(agg, name):
                 out[name] = getattr(agg, name)
 
-        # `total` = 100 - idle (single source of truth, no double psutil call).
+        # Derived from the same sample (single source of truth, no double psutil call).
         if "idle" in out:
-            out["total"] = round(100.0 - out["idle"], 1)
+            out["total"] = busy_percent(agg)
 
         # cpu_stats fields — cumulative counters; converted to rates by
         # the base class `_transform_gauge` (rate=True in schema).

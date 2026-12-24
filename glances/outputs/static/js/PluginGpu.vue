@@ -31,8 +31,10 @@
 					<!-- The tier goes on the <span>, not the <td>: a prominent badge's
 					background would otherwise fill the whole cell, 9ch floor and
 					padding included, instead of the value's text. -->
+					<!-- `column.label` ("mem") is plain text outside the <span>: like
+					every other plugin, only the value carries the alert tier. -->
 					<td v-for="column in valueColumns" :key="column.field" class="gl-num" :style="{ '--gl-gpu-chars': column.chars }">
-						<span v-history="{ plugin: 'gpu', field: column.field, item: card.gpu_id }" :class="cellClassFor(payload, card, column.field)">{{
+						{{ column.label ? `${column.label} ` : "" }}<span v-history="{ plugin: 'gpu', field: column.field, item: card.gpu_id }" :class="cellClassFor(payload, card, column.field)">{{
 							column.format(card[column.field])
 						}}</span>
 					</td>
@@ -140,8 +142,9 @@ export default {
 		// row aligned and makes the plugin narrower.
 		//
 		// There is no header row, and the word "mem" is written INSIDE each
-		// memory cell -- both exactly as _multi_rows() does (it emits no
-		// header at all, and line 116 writes f" mem {value}"). A <thead> here
+		// memory cell, before the value -- both exactly as _multi_rows() does
+		// (it emits no header at all, and a "mem" cell precedes the value).
+		// The label is left uncoloured: only the value takes the tier. A <thead> here
 		// would show `name` and `proc`, two labels the terminal never
 		// displays. The card-name column IS capped at 9 characters in the
 		// template -- the TUI's own cut
@@ -152,7 +155,7 @@ export default {
 			// `chars`: the column's widest possible value, its width floor.
 			const cols = [{ field: "proc", format: (v) => gpuValue(v), numeric: true, chars: 4 }];
 			if (this.cards.some((c) => c.mem != null)) {
-				cols.push({ field: "mem", format: (v) => `mem ${gpuValue(v)}`, numeric: true, chars: 8 });
+				cols.push({ field: "mem", label: "mem", format: (v) => gpuValue(v), numeric: true, chars: 8 });
 			}
 			if (this.cards.some((c) => showsTemperature(c) && c.temperature != null)) {
 				const fahrenheit = !!this.serverArgs.fahrenheit;
@@ -197,7 +200,7 @@ export default {
    ("9%" -> "100%"), so the numbers jitter. Each column is therefore floored
    at its own widest value, in TUI columns (`--gl-col`, never `ch`, whose
    font-fallback value is 0.5em): 4 for `proc` ("100%") and the temperature
-   ("212F", "N/A"), 8 for `mem`, whose format writes the literal "mem "
+   ("212F", "N/A"), 8 for `mem`, whose cell writes the literal "mem "
    inside the cell ("mem 100%"). `--gl-gpu-chars` comes from
    `valueColumns()`. Right-alignment and tabular-nums are unchanged. */
 .gl-plugin table td.gl-num {

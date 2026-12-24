@@ -75,6 +75,8 @@ class Export(GlancesExportBase):
         # number of rotations actually performed.
         self._rotation_index = 0
 
+        self._needs_separator = False
+
         # Overwrite, or append to an existing file after a header check.
         if not os.path.isfile(self.csv_filename) or args.export_csv_overwrite:
             file_mode = "w"
@@ -84,6 +86,9 @@ class Export(GlancesExportBase):
             try:
                 with open(self.csv_filename, newline="") as existing:
                     self.old_header = next(csv.reader(existing), None)
+                    if self.old_header is not None and existing.seekable():
+                        existing.buffer.seek(-1, os.SEEK_END)
+                        self._needs_separator = existing.buffer.read(1) not in (b"\r", b"\n")
             except OSError as e:
                 logger.critical("Cannot open existing CSV file: %s", e)
                 sys.exit(2)
@@ -105,7 +110,7 @@ class Export(GlancesExportBase):
         self.committed_header: list[str] | None = None
         # Names of the plugins that contributed at least one column on the
         # PREVIOUS cycle, while still on `first_line` (i.e. before a header
-        # has been committed for a genuinely new file). Plugins start
+        # has been committed, or found in an existing file). Plugins start
         # publishing at staggered times, so the first few cycles can each
         # have a different, growing contributing set — committing the
         # header off any of those would bake a warm-up artefact into the
@@ -159,8 +164,8 @@ class Export(GlancesExportBase):
             return
 
         if self.first_line:
-            if self.old_header is None:
-                # Genuinely new file: defer committing the header until the
+            if self.old_header is None or set(csv_header) != set(self.old_header):
+                # New file, or one with other columns: defer the header until the
                 # contributing plugin set is STABLE across two consecutive
                 # cycles — plugins publish at staggered times, so an early
                 # cycle's set is a warm-up artefact, not the real schema.
@@ -175,6 +180,7 @@ class Export(GlancesExportBase):
                     )
                     self._previous_contributing = contributing
                     return
+            if self.old_header is None:
                 self.writer.writerow(_safe_row(csv_header))
                 self.committed_header = list(csv_header)
             else:
@@ -206,6 +212,10 @@ class Export(GlancesExportBase):
             # matches `committed_header`) rather than corrupting the file.
             return
 
+        # Preserve the last record if the existing file lacks a final newline.
+        if self._needs_separator:
+            self.writer.writerow([])  # Emit just the CSV dialect's line terminator.
+            self._needs_separator = False
         self.writer.writerow(_safe_row(csv_data))
         self.csv_file.flush()
 
@@ -259,6 +269,7 @@ class Export(GlancesExportBase):
         self.csv_file = new_file
         self.writer = csv.writer(self.csv_file)
         self.csv_filename = new_path
+        self._needs_separator = False
         self.committed_header = list(new_header)
 
         self.writer.writerow(_safe_row(new_header))

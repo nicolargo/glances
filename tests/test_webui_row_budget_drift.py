@@ -36,7 +36,7 @@ from glances.outputs.curses_renderer import plan_right_column
 
 _MODULE = Path("glances/outputs/static/js/row_budget.js").resolve()
 
-_BODY_HEIGHTS = (4, 8, 10, 20, 24, 30, 40, 60, 100)
+_BODY_HEIGHTS = (4, 8, 10, 14, 20, 24, 30, 40, 60, 100)
 _VMS = (0, 1, 3, 12)
 _CONTAINERS = (0, 1, 3, 30)
 _PROCESSES = (0, 5, 20, 200)
@@ -103,3 +103,33 @@ def test_the_js_solver_matches_the_python_one():
             n_ongoing=case["nOngoing"],
         )
         assert py == js, f"divergence on {case}: python={py} js={js}"
+
+
+def test_neither_solver_returns_an_amps_key():
+    """AMPs are never truncated any more: neither solver may budget them."""
+    node = shutil.which("node")
+    if node is None:
+        pytest.skip("node is not available")
+    cases = list(_cases())
+    script = _RUNNER.format(module=json.dumps(_MODULE.as_uri()))
+    out = subprocess.run(
+        [node, "--input-type=module", "-e", script],
+        input=json.dumps(cases),
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        check=True,
+    )
+    for case, js in zip(cases, json.loads(out.stdout), strict=True):
+        py = plan_right_column(
+            body_height=case["bodyHeight"],
+            static_heights=case["staticHeights"],
+            amps_height=case["ampsHeight"],
+            n_vms=case["nVms"],
+            n_containers=case["nContainers"],
+            n_processes=case["nProcesses"],
+            n_alerts=case["nAlerts"],
+            n_ongoing=case["nOngoing"],
+        )
+        assert "amps" not in py, f"python returned amps on {case}"
+        assert "amps" not in js, f"js returned amps on {case}"
