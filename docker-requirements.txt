@@ -42,7 +42,7 @@ exceptiongroup==1.2.2 ; python_full_version < '3.11'
     # via anyio
 fastapi==0.162.5 ; python_full_version < '3.11'
     # via glances
-fastapi==0.168.3 ; python_full_version >= '3.11'
+fastapi==0.168.4 ; python_full_version >= '3.11'
     # via glances
 h11==0.16.0
     # via

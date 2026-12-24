@@ -296,7 +296,7 @@ pydantic-settings==2.15.0 ; python_full_version < '3.11'
     # via mcp
 pydantic-settings==2.16.4 ; python_full_version >= '3.11'
     # via mcp
-pygments==2.21.0
+pygments==2.21.1
     # via
     #   pytest
     #   rich
@@ -319,7 +319,7 @@ python-dateutil==2.9.0.post0 ; python_full_version < '3.11'
     # via matplotlib
 python-debian==1.1.1
     # via reuse
-python-discovery==1.9.15
+python-discovery==1.9.16
     # via virtualenv
 python-dotenv==1.2.4
     # via

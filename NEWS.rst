@@ -3,6 +3,31 @@
 ==============================================================================
 
 ==============
+Version 4.5.11
+==============
+
+Security patches:
+
+* SQL injection in the 4.x TimescaleDB exporter through stat field names sent by the polled Glances server (client mode) - GHSA-vg86-hh3p-88wj
+* [processlist] disable_stats=cmdline still exposes process command lines - GHSA-hc9m-hfrw-vxm9
+* AMP command line (with inline credentials) disclosed through /api/4/amps when it holds more than one file redirection - GHSA-h4jw-v5r2-v63f
+
+Note: advisories will be readable as soon as Glances 5.0.1 will be release.
+
+Bugs corrected:
+
+* ARM GPU: read the temperature from the SoC thermal zone when there is no hwmon (Raspberry Pi 4/5) #3863
+
+Continuous integration and documentation:
+
+* Drop test for 3.10 (but Glances support it)
+* Add Python 3.15 to the test matrix and to the package classifiers
+* Update all dependencies
+
+Thanks to all the contributors for this version: Anas Dahani, the-cyberspace, AndyAnh174, gistrec
+and DHRUV6029.
+
+==============
 Version 4.5.10
 ==============
 

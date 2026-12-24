@@ -37,7 +37,7 @@ cffi==2.1.1 ; implementation_name == 'pypy' or platform_python_implementation !=
     # via
     #   cryptography
     #   pyzmq
-chardet==7.7.0
+chardet==7.8.0
     # via pysmart
 charset-normalizer==3.5.3
     # via requests
@@ -70,7 +70,7 @@ exceptiongroup==1.2.2 ; python_full_version < '3.11'
     # via anyio
 fastapi==0.162.5 ; python_full_version < '3.11'
     # via glances
-fastapi==0.168.3 ; python_full_version >= '3.11'
+fastapi==0.168.4 ; python_full_version >= '3.11'
     # via glances
 graphitesender==0.11.2
     # via glances
@@ -157,13 +157,13 @@ protobuf==7.37.1
     # via bernhard
 psutil==7.2.2
     # via glances
-psycopg==3.3.10
+psycopg==3.3.11
     # via glances
-psycopg-binary==3.3.10 ; implementation_name != 'pypy'
+psycopg-binary==3.3.11 ; implementation_name != 'pypy'
     # via psycopg
 pyarrow==25.0.1 ; python_full_version < '3.11'
     # via influxdb3-python
-pyarrow==26.0.1 ; python_full_version >= '3.11'
+pyarrow==27.0.0 ; python_full_version >= '3.11'
     # via influxdb3-python
 pyasn1==0.6.5
     # via pysnmp-lextudio
