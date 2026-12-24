@@ -93,7 +93,8 @@ Security patches:
 
 * An unauthenticated client using many source addresses could queue password checks without
   end, blocking new logins and exhausting the server memory. At most 32 checks are now
-  pending: past that, a new login gets a ``503`` answer - GHSA-r8cv-8799-x5hw
+  pending: past that, a new login gets a ``503`` answer, and a client already logged in is
+  still served - GHSA-r8cv-8799-x5hw
 * The command line of an AMP, with its inline credentials, was disclosed through
   ``/api/5/amps`` when the command timed out or could not start - GHSA-h4jw-v5r2-v63f
 * Do not use orjson any more (unpatched vulnerabilities), nor ujson: JSON is handled by the
@@ -122,7 +123,8 @@ Stellman (andrewstellman), Santhi Prakash (santhiprakash), Belal Embaby (Bembaby
 plushieslolll (plushieslolll), Turkish (TurkishTM), Iain (NotAFlightRisk), Meer Khurram
 (imeerkhurram), bujishx (bujishx), mdemrc (mdemrc), Enes Uygur (Enesuygurs), Artur
 (arturict), goddaehee (goddaehee), BASIL K AJI (basil-k-aji-dev), Karthik Reddy
-(karthikodes) and Parth Rathod (PaRth0566).
+(karthikodes),
+Parth Rathod (PaRth0566) and Akshay Ram (ar-ramchandra).
 
 =============
 Version 5.0.0
