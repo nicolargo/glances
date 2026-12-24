@@ -1,5 +1,5 @@
 .\" Man page generated from reStructuredText
-.\" by the Docutils 0.22.4 manpage writer.
+.\" by the Docutils 0.23.2 manpage writer.
 .
 .
 .nr rst2man-indent-level 0
@@ -28,7 +28,7 @@ level margin: \\n[rst2man-indent\\n[rst2man-indent-level]]
 .\" new: \\n[rst2man-indent\\n[rst2man-indent-level]]
 .in \\n[rst2man-indent\\n[rst2man-indent-level]]u
 ..
-.TH "GLANCES" "1" "Dec 10, 2026" "5.0.1_dev1" "Glances"
+.TH "GLANCES" "1" "Dec 24, 2026" "5.0.1" "Glances"
 .SH NAME
 glances \- An eye on your system
 .SH SYNOPSIS
@@ -839,6 +839,8 @@ than a second one concerning the user interface:
 #\-\-\-\-\-\-\-\-\-\-\-\-\-\-\-\-\-\-\-\-
 # Separator in the Curses interface (between top and others plugins)
 separator=True
+# Set the Curses and WebUI interface left menu plugin list (comma\-separated)
+#left_menu=network,ports,wifi,connections,diskio,fs,irq,folders,raid,smart,sensors
 # Limit the number of processes to display (in the WebUI)
 max_processes_display=25
 # Plugin title colour in the Curses interface, tuned for your terminal
@@ -900,6 +902,16 @@ max_processes_display=25
 #rate_limit_burst=0
 # DNS rebinding protection (allowed HTTP Host headers)
 #webui_allowed_hosts=localhost,127.0.0.1,myserver.example.com
+#
+# Clickjacking protection
+# The WebUI is served with X\-Frame\-Options: DENY, so no web page can embed it
+# in a frame. Comma\-separated list of the origins allowed to embed it instead
+# (a self\-hosted dashboard such as Organizr): each entry is a CSP source,
+# https://dashboard.example.com, *.home.example or \(aqself\(aq. When the list is
+# set, the server sends Content\-Security\-Policy: frame\-ancestors with these
+# sources in place of X\-Frame\-Options: DENY.
+# Default is no list: framing is refused.
+#frame_ancestors=https://dashboard.example.com
 .EE
 .UNINDENT
 .UNINDENT
@@ -945,7 +957,9 @@ per /64):
 \fBauth_fail_per_minute\fP (default \fB10\fP, \fB0\fP disables it): failed
 authentications allowed per minute. Past the limit, the address gets HTTP
 429 before its credentials are checked; requests carrying credentials
-already known good are still served.
+already known good are still served. Whatever the address, at most 32
+password checks are pending at a time: past that, a new login gets HTTP 503
+and does not count as a failure.
 .IP \(bu 2
 \fBrate_limit_per_minute\fP (default \fB0\fP, off): general limit, in requests
 per minute. A WebUI tab polls about 30 times a minute, a \fBglances \-c\fP
@@ -1023,10 +1037,20 @@ headers \fBAuthorization\fP and \fBContent\-Type\fP).
 \fBcors_allow_credentials\fP (default \fBFalse\fP) is ignored when the list
 contains \fB*\fP, which the CORS specification forbids.
 .sp
+\fBClickjacking.\fP Every response carries \fBX\-Frame\-Options: DENY\fP, so no web
+page can embed the WebUI. \fBframe_ancestors\fP lists the origins allowed to
+embed it instead (a self\-hosted dashboard such as Organizr): with the key set,
+the server sends \fBContent\-Security\-Policy: frame\-ancestors\fP with those
+sources and drops the \fBX\-Frame\-Options\fP header, a browser that reads both
+following the CSP. Each entry is a CSP source: an origin
+(\fBhttps://dashboard.example.com\fP), a host or wildcard (\fB*.home.example\fP),
+or \fB\(aqself\(aq\fP\&. An entry that is none of those is ignored with a warning; when
+no valid source is left, framing stays denied.
+.sp
 \fBConfiguration endpoint.\fP \fB/api/5/config\fP serves the configuration. When
 no password is set, it only exposes the options the WebUI needs
 (\fB[global] refresh\fP and \fB[outputs] max_processes_display\fP,
-\fBapi_doc\fP). The WebUI theme is served apart, by \fB/api/5/theme\fP, because
+\fBapi_doc\fP, \fBleft_menu\fP). The WebUI theme is served apart, by \fB/api/5/theme\fP, because
 \fB[outputs] theme\fP can be a file path. With a password, authenticated clients get the whole
 configuration, with the options whose \fIname\fP designates a secret (passwords,
 tokens, keys…) and the credentials embedded in URL values redacted. A
