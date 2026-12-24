@@ -113,7 +113,7 @@ async def test_grab_stats_shape(store, config, monkeypatch):
     assert stats["swap"] == 10.0
     assert stats["load"] == 25.0
     assert isinstance(stats["percpu"], list) and len(stats["percpu"]) == 2
-    assert stats["percpu"][0] == {"cpu_number": 0, "total": 20.0}
+    assert stats["percpu"][0] == {"cpu_number": 0, "total": 15.0}
     assert stats["cpu_name"] == "Test CPU"
 
 

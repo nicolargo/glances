@@ -43,7 +43,7 @@ Public API (consumed by `cpu/model.py` and `percpu/model.py`):
 - ``await sampler.get_aggregate()``  -> CPU time percentages (system-wide)
 - ``await sampler.get_per_core()``   -> list of CPU time percentages (per core)
 - ``await sampler.get_stats()``      -> psutil cpu_stats (counters)
-- ``busy_percent(sample)``          -> overall usage of an aggregate sample
+- ``busy_percent(sample)``          -> usage of an aggregate or per-core sample
 - ``sampler.cpu_count``               -> int (logical core count, cached forever)
 
 Module-level singleton ``sampler`` exposed for shared access; tests
@@ -70,11 +70,11 @@ _GUEST_FIELDS = ("guest", "guest_nice")
 
 
 def busy_percent(sample: Any) -> float:
-    """Overall CPU usage of a ``get_aggregate()`` sample.
+    """CPU usage of a ``get_aggregate()`` sample, or of one ``get_per_core()`` entry.
 
     Time spent waiting for I/O is idle time for the CPU: it could run another
-    task meanwhile. ``psutil.cpu_percent()``, which v4 used for this value,
-    leaves ``iowait`` out the same way. Only Linux reports it.
+    task meanwhile. ``htop``, ``top`` and ``psutil.cpu_percent()`` leave
+    ``iowait`` out the same way. Only Linux reports it.
     """
     return round(max(0.0, 100.0 - float(sample.idle) - float(getattr(sample, "iowait", 0.0))), 1)
 

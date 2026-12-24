@@ -317,7 +317,7 @@ class PluginModel(GlancesPluginBase[dict]):
 
         try:
             cores = await sampler.get_per_core()
-            out["percpu"] = [{"cpu_number": i, "total": round(100.0 - float(c.idle), 1)} for i, c in enumerate(cores)]
+            out["percpu"] = [{"cpu_number": i, "total": busy_percent(c)} for i, c in enumerate(cores)]
         except (OSError, RuntimeError, AttributeError):
             pass
 

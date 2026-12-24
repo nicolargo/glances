@@ -10,6 +10,9 @@ Bugs corrected:
 
 * Column names in ``[containers] disable_stats`` are now case-insensitive, so
   ``disable_stats=Command`` hides the Command column in both the TUI and WebUI #3011
+* The total CPU usage (cpu, percpu and quicklook plugins) no longer counts the time
+  spent waiting for I/O, as in htop and top. On Linux, the values are lower than in
+  5.0.0 on a host with a high iowait, which keeps its own field and alert #3997
 
 =============
 Version 5.0.0
