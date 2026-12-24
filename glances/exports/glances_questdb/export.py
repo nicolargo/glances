@@ -7,18 +7,16 @@
 # SPDX-License-Identifier: LGPL-3.0-only
 #
 
-"""
-Glances v5 — QuestDB export module.
+"""Glances v5 — QuestDB export module."""
 
-QuestDB ingests the InfluxDB Line Protocol over HTTP and creates the table
-and any missing column on the first write, so no schema has to be declared
-beforehand. The measurement shape is the one produced by
-`GlancesExportBase.normalize_for_influxdb()`, shared with the three InfluxDB
-exporters; only the serialisation and the write call live here.
-
-The lines are sent with `requests`, already a Glances dependency: no extra
-client library is needed.
-"""
+# QuestDB ingests the InfluxDB Line Protocol over HTTP and creates the table
+# and any missing column on the first write, so no schema has to be declared
+# beforehand. The measurement shape is the one produced by
+# `GlancesExportBase.normalize_for_influxdb()`, shared with the three InfluxDB
+# exporters; only the serialisation and the write call live here.
+#
+# The lines are sent with `requests`, already a Glances dependency: no extra
+# client library is needed.
 
 from __future__ import annotations
 
