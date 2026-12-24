@@ -72,6 +72,9 @@ class GlancesGrabSensors:
                 if feature.label == '':
                     sensors_current['label'] = chip_name + ' ' + str(chip_name_index)
                 elif feature.label in [i['label'] for i in ret]:
+                    # Another chip may already use this numbered label
+                    while f"{feature.label} {label_index}" in [i['label'] for i in ret]:
+                        label_index += 1
                     sensors_current['label'] = feature.label + ' ' + str(label_index)
                     label_index += 1
                 else:
