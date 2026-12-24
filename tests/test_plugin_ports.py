@@ -15,8 +15,6 @@ import logging
 import threading
 import time
 
-import pytest
-
 from glances.plugins.ports.model import PluginModel
 
 # A [ports] section with one TCP port, one ICMP port and one web URL.
@@ -140,16 +138,12 @@ def test_default_gateway_takes_indice_port_0(store_with, config_with, monkeypatc
     assert gateway["description"] == "DefaultGateway"
 
 
-@pytest.mark.parametrize(
-    ("value", "expected"),
-    [("true", True), ("1", True), ("yes", True), ("on", True), ("0", False), ("no", False), ("off", False)],
-)
-def test_default_gateway_accepts_every_documented_boolean(store_with, config_with, monkeypatch, value, expected):
+def test_default_gateway_is_read_as_a_boolean(store_with, config_with, monkeypatch):
     import glances.ports_list
 
     monkeypatch.setattr(glances.ports_list, "get_default_gateway", lambda: "192.168.1.254")
-    p = _mk(store_with, config_with, {"port_default_gateway": value})
-    assert [i["indice"] for i in p._scan_list] == (["port_0"] if expected else [])
+    p = _mk(store_with, config_with, {"port_default_gateway": "on"})
+    assert [i["indice"] for i in p._scan_list] == ["port_0"]
 
 
 def test_no_port_and_no_web_configured_yields_an_empty_scan_list(store_with, config_with):

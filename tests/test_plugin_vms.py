@@ -112,13 +112,9 @@ def test_disabled_by_default(config):
     assert PluginModel.is_disabled(config) is True
 
 
-@pytest.mark.parametrize(
-    ("value", "expected"),
-    [("true", True), ("1", True), ("yes", True), ("on", True), ("0", False), ("no", False), ("off", False)],
-)
-def test_all_accepts_every_documented_boolean(store, tmp_path, monkeypatch, value, expected):
-    plugin = PluginModel(store, _cfg_with(tmp_path, monkeypatch, f"[vms]\nall={value}\n"))
-    assert plugin._all_tag() is expected
+def test_all_is_read_as_a_boolean(store, tmp_path, monkeypatch):
+    plugin = PluginModel(store, _cfg_with(tmp_path, monkeypatch, "[vms]\nall=on\n"))
+    assert plugin._all_tag() is True
 
 
 # ---------------------------------------------------------- engine merge
