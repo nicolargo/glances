@@ -9,9 +9,13 @@
 
 """Tests for the block IO stats of the Docker engine."""
 
+from datetime import datetime
 from types import SimpleNamespace
 
 from glances.plugins.containers.engines.docker import DockerStatsFetcher
+
+READ = '2026-01-01T00:00:03Z'
+SAMPLED_AT = datetime.fromisoformat(READ).timestamp()
 
 
 def build_fetcher(entries, old_stats=None):
@@ -19,11 +23,9 @@ def build_fetcher(entries, old_stats=None):
     fetcher = DockerStatsFetcher.__new__(DockerStatsFetcher)
     fetcher._container = SimpleNamespace(id='deadbeef')
     fetcher._streamer = SimpleNamespace(
-        stats={'blkio_stats': {'io_service_bytes_recursive': entries}},
-        last_update_time=100.0,
+        stats={'read': READ, 'blkio_stats': {'io_service_bytes_recursive': entries}},
     )
     fetcher._old_computed_stats = old_stats or {}
-    fetcher._last_stats_computed_time = 97.0
     return fetcher
 
 
@@ -34,16 +36,18 @@ def device(minor, read, write, ops=('read', 'write')):
 
 def test_a_single_device():
     stats = build_fetcher(device(0, 100, 200))._get_io_stats()
-    assert stats == {'cumulative_ior': 100, 'cumulative_iow': 200}
+    assert stats == {'sampled_at': SAMPLED_AT, 'cumulative_ior': 100, 'cumulative_iow': 200}
 
 
 def test_the_devices_are_summed():
     """A container with its data on a second disk reports the IO of both disks."""
     # cgroup v1 capitalises the operations
     entries = device(0, 100, 200) + device(16, 5000, 7000, ops=('Read', 'Write'))
-    fetcher = build_fetcher(entries, old_stats={'io': {'cumulative_ior': 100, 'cumulative_iow': 200}})
+    old_io = {'sampled_at': SAMPLED_AT - 3, 'cumulative_ior': 100, 'cumulative_iow': 200}
+    fetcher = build_fetcher(entries, old_stats={'io': old_io})
     stats = fetcher._get_io_stats()
     assert stats == {
+        'sampled_at': SAMPLED_AT,
         'cumulative_ior': 5100,
         'cumulative_iow': 7200,
         'time_since_update': 3,
