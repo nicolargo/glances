@@ -31,9 +31,13 @@ class FolderList:
     # Default refresh time is 30 seconds for this plugins
     __default_refresh = 30
 
-    def __init__(self, config):
-        """Init the folder list from the configuration file, if it exists."""
+    def __init__(self, config, default_refresh=None):
+        """Init the folder list from the configuration file, if it exists.
+
+        default_refresh: refresh time of the folders without a folder_N_refresh key.
+        """
         self.config = config
+        self.default_refresh = self.__default_refresh if default_refresh is None else default_refresh
         self.__folder_list = []
 
         # A list of Timer
@@ -65,7 +69,7 @@ class FolderList:
 
             # Optional conf keys
             # Refresh time
-            value['refresh'] = int(self.config.get_value(section, key + 'refresh', default=self.__default_refresh))
+            value['refresh'] = int(self.config.get_value(section, key + 'refresh', default=self.default_refresh))
             self.timer_folders.append(Timer(value['refresh']))
             # Thresholds
             for i in ['careful', 'warning', 'critical']:

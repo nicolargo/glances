@@ -17,7 +17,8 @@ Each item is defined by:
 - ``careful``: optional careful threshold (in MB)
 - ``warning``: optional warning threshold (in MB)
 - ``critical``: optional critical threshold (in MB)
-- ``refresh``: interval in second between two refresh (default is 30 seconds)
+- ``refresh``: interval in second between two refresh (default is the ``refresh``
+  key of the ``[folders]`` section, 60 seconds if not defined)
 
 Up to ``10`` items can be defined.
 

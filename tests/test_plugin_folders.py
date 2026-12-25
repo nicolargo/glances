@@ -11,6 +11,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import logging
 import sys
 import textwrap
@@ -21,6 +22,7 @@ import pytest
 from glances.config import GlancesConfig
 from glances.folder_list import FolderList
 from glances.plugins.folders.model import PluginModel
+from glances.scheduler import AsyncScheduler
 from glances.stats_store import StatsStore
 
 
@@ -263,6 +265,51 @@ def test_refresh_timer_gates_the_folder_walk(tmp_path, monkeypatch):
     # ...and the timer was reset by that walk, so the next cycle skips again.
     folders.update()
     assert len(calls) == 2
+
+
+@pytest.mark.asyncio
+async def test_a_folder_refresh_shorter_than_the_plugin_refresh_is_honoured(store, tmp_path, monkeypatch):
+    """`folder_N_refresh` overrides `[folders] refresh`, in both directions."""
+    config = _cfg_with(
+        tmp_path,
+        monkeypatch,
+        """
+        [global]
+        refresh=0.02
+        [folders]
+        refresh=60
+        folder_1_path=/fast
+        folder_1_refresh=0
+        folder_2_path=/default
+        """,
+    )
+    calls: list[str] = []
+
+    def _spy(path):
+        calls.append(path)
+        return (4096, 0)
+
+    monkeypatch.setattr("glances.folder_list.folder_size", _spy)
+
+    scheduler = AsyncScheduler(store, config)
+    scheduler.register(PluginModel(store, config))
+    task = asyncio.create_task(scheduler.run_forever())
+    for _ in range(500):
+        if calls.count("/fast") >= 4:
+            break
+        await asyncio.sleep(0.01)
+    await scheduler.stop()
+    await task
+
+    assert calls.count("/fast") >= 4
+    assert calls.count("/default") == 1
+
+
+@pytest.mark.parametrize(("line", "expected"), [("refresh=300", 300), ("refresh_time=90", 90), ("", 60)])
+def test_a_folder_without_its_own_refresh_uses_the_plugin_refresh(store, tmp_path, monkeypatch, line, expected):
+    config = _cfg_with(tmp_path, monkeypatch, f"[folders]\n{line}\nfolder_1_path=/a\n")
+    plugin = PluginModel(store, config)
+    assert [timer.duration for timer in plugin._folders.timer_folders] == [expected]
 
 
 # ------------------------------------------------------ threshold-key warning (finding 1)
