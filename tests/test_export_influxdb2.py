@@ -32,6 +32,10 @@ class FakeWriteApi:
     def __init__(self, write_options):
         self.write_options = write_options
         self.written: list[tuple] = []
+        self.closed = False
+
+    def close(self):
+        self.closed = True
 
     def write(self, bucket, org, record, time_precision=None):
         self.written.append((bucket, org, record, time_precision))
@@ -180,6 +184,16 @@ def test_influxdb2_explicit_interval_wins(influxdb_client_module):
     exporter = Export(make_config(sections), args=None)
 
     assert exporter.client.write_options.kwargs["flush_interval"] == 30000
+
+
+def test_influxdb2_exit_closes_the_write_api(influxdb_client_module):
+    """The write API holds the points of the last interval: closing it writes them, not closing it loses them."""
+    from glances.exports.glances_influxdb2.export import Export
+
+    exporter = Export(make_config(SECTION), args=None)
+    exporter.exit()
+
+    assert exporter.client.closed
 
 
 def test_influxdb2_non_numeric_interval_falls_back(influxdb_client_module, caplog):
