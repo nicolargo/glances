@@ -85,6 +85,9 @@ class GlancesProcesses:
         # Cache is a dict with key=pid and value = dict of cached value
         self.processlist_cache = {}
 
+        # Same for the stats which do not have to be read at each refresh, see get_fixed_stats
+        self.fixed_stats = {}
+
         # List of processes to focus on
         self._filter_focus = GlancesFilterList()
 
@@ -176,6 +179,7 @@ class GlancesProcesses:
         """Reset the internal cache."""
         self.cache_timer = Timer(0)
         self.processlist_cache = {}
+        self.fixed_stats = {}
         if hasattr(psutil.process_iter, 'cache_clear'):
             # Cache clear only available in PsUtil 6 or higher
             psutil.process_iter.cache_clear()
@@ -536,18 +540,35 @@ class GlancesProcesses:
             and not self.args.disable_cursor
         )
 
-    @staticmethod
-    def process_iter(attrs):
+    def process_iter(self, attrs):
         # Same as psutil.process_iter(attrs=attrs, ad_value=None) but skip a process raising
         # NoSuchProcess or SystemError instead of aborting the whole list (see psutil
-        # issue #3024 and issue #3811)
+        # issue #3024 and issue #3811), and do not read the hidden kernel threads and the
+        # fixed stats
         # Yield (process, info) pairs: setting Process.info is deprecated since psutil 8.0
         for p in psutil.process_iter():
+            if self.no_kernel_threads and LINUX and self.is_kernel_thread(p.pid):
+                continue
+            fixed = self.fixed_stats.get(p.pid)
             try:
-                info = p.as_dict(attrs=attrs, ad_value=None)
+                info = p.as_dict(attrs=[a for a in attrs if a not in fixed] if fixed else attrs, ad_value=None)
             except (psutil.NoSuchProcess, SystemError):
                 continue
+            if fixed is None:
+                fixed = self.fixed_stats[p.pid] = self.get_fixed_stats(p.pid, info)
+            info.update(fixed)
             yield p, info
+
+    def get_fixed_stats(self, pid, info):
+        """Return the stats of a process which are kept until the cache is reset."""
+        fixed = {}
+        if LINUX and self.is_kernel_thread(pid):
+            # No memory of its own, a single thread and the groups of root
+            fixed = {k: info[k] for k in ('memory_info', 'memory_percent', 'num_threads', 'gids') if k in info}
+        if 'io_counters' in info and info['io_counters'] is None:
+            # Access denied: the process of another user
+            fixed['io_counters'] = None
+        return fixed
 
     @staticmethod
     def is_kernel_thread(pid):
@@ -569,7 +590,6 @@ class GlancesProcesses:
                     not (BSD and p_info[1]['name'] == 'idle')
                     and not (WINDOWS and p_info[1]['name'] == 'System Idle Process')
                     and not (MACOS and p_info[1]['name'] == 'kernel_task')
-                    and not (self.no_kernel_threads and LINUX and self.is_kernel_thread(p_info[0].pid))
                 ),
                 self.process_iter(sorted_attrs),
             )
@@ -625,6 +645,7 @@ class GlancesProcesses:
             sorted_attrs += cached_attrs
             self.cache_timer.set(self.cache_timeout)
             self.cache_timer.reset()
+            self.fixed_stats = {}
             is_cached = False
         else:
             is_cached = True
@@ -818,6 +839,8 @@ class GlancesProcesses:
         pids_running = {p['pid'] for p in processlist}
         for pid in [pid for pid in self.processlist_cache if pid not in pids_running]:
             self.processlist_cache.pop(pid, None)
+        for pid in [pid for pid in self.fixed_stats if pid not in pids_running]:
+            self.fixed_stats.pop(pid, None)
         # Same for the IO counters kept for the rate computation: without it,
         # io_old grows by one entry per pid ever seen (a slow leak on hosts
         # that spawn many short-lived processes).

@@ -111,7 +111,7 @@ def test_process_iter_uses_no_more_cpu_than_psutil_process_iter(processes):
         return list(psutil.process_iter(attrs=attrs, ad_value=None))
 
     def helper():
-        return list(GlancesProcesses.process_iter(attrs))
+        return list(processes.process_iter(attrs))
 
     # Interleave the samples so both iterators see the same system load, and keep
     # the best sample of each to filter out the scheduler noise
@@ -337,3 +337,65 @@ def test_build_process_list_calls_is_running_once_for_a_process_that_raises(proc
 
     assert [proc['pid'] for proc in processes.build_process_list(attrs)] == [1, 2, 3, 4, 5]
     assert [p.calls for p in procs] == [1, 1, 1, 1, 1]
+
+
+class _AskedProcess(_FakeProcess):
+    """A _FakeProcess with the given stats that records which ones are asked for."""
+
+    def __init__(self, pid, name, **stats):
+        super().__init__(pid, name)
+        self.stats = {'pid': pid, 'name': name, **stats}
+        self.asked = []
+
+    def as_dict(self, attrs, ad_value=None):
+        self.asked.append(set(attrs))
+        return {k: self.stats.get(k, ad_value) for k in attrs}
+
+
+_KTHREAD_STAT = '9 (kworker/0:0-events) I 2 0 0 0 -1 69238880 0 0 0 0 0 0 0 0 20 0 1 0 6 0 0'
+_SSHD_STAT = '500 (sshd) S 1 500 500 0 -1 4194560 120 0 0 0 0 0 0 0 20 0 1 0 900 3112960 480'
+
+
+@pytest.fixture
+def kworker_and_sshd(monkeypatch, tmp_path):
+    _only_linux(monkeypatch)
+    _fake_proc_stat(monkeypatch, tmp_path, {9: _KTHREAD_STAT, 500: _SSHD_STAT})
+    procs = [
+        _AskedProcess(9, 'kworker/0:0-events', memory_percent=0.0, num_threads=1, gids='root', io_counters=(1, 2)),
+        _AskedProcess(500, 'sshd', memory_percent=1.5, num_threads=1, gids='root', io_counters=None),
+    ]
+    _fake_process_iter(monkeypatch, procs)
+    return procs
+
+
+_ATTRS = ['pid', 'name', 'cpu_percent', 'memory_percent', 'num_threads', 'gids', 'io_counters']
+
+
+def test_fixed_stats_are_read_only_once(processes, kworker_and_sshd):
+    kworker, sshd = kworker_and_sshd
+    first = processes.build_process_list(_ATTRS)
+    assert processes.build_process_list(_ATTRS) == first
+    # The memory, the threads and the groups of a kernel thread never change
+    assert kworker.asked == [set(_ATTRS), {'pid', 'name', 'cpu_percent', 'io_counters'}]
+    # The IO counters of sshd can not be read (None)
+    assert sshd.asked == [set(_ATTRS), set(_ATTRS) - {'io_counters'}]
+
+
+def test_fixed_stats_are_read_again_when_the_cache_is_renewed(processes, kworker_and_sshd):
+    processes.build_process_list(_ATTRS)
+    # The timer of a new instance is finished
+    assert processes.maybe_add_cached_attrs([], [])[0] is False
+    processes.build_process_list(_ATTRS)
+    assert [p.asked for p in kworker_and_sshd] == [[set(_ATTRS)] * 2] * 2
+
+
+def test_fixed_stats_of_a_gone_pid_are_evicted(processes, kworker_and_sshd):
+    processes.remove_non_running_procs(processes.build_process_list(_ATTRS)[1:])
+    assert set(processes.fixed_stats) == {500}
+
+
+def test_hidden_kernel_threads_are_not_read(processes, kworker_and_sshd):
+    kworker, _ = kworker_and_sshd
+    processes.no_kernel_threads = True
+    assert [proc['name'] for proc in processes.build_process_list(_ATTRS)] == ['sshd']
+    assert kworker.asked == []
