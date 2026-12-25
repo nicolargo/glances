@@ -163,7 +163,8 @@ def test_ssrf_unresolvable_fails_closed(monkeypatch):
         raise socket.gaierror("name not known")
 
     monkeypatch.setattr(socket, "getaddrinfo", _raise)
-    assert _public_api_allowed("http://unresolvable.example.com/json", False) is False
+    with pytest.raises(socket.gaierror):
+        _public_api_allowed("http://unresolvable.example.com/json", False)
 
 
 # ------------------------------------------------------------- public IP fetch
@@ -340,6 +341,32 @@ def test_fetch_ignores_a_non_object_response(tmp_path, monkeypatch, body, cache)
     p._public_cache = cache
 
     assert p._fetch_public_ip_info() == cache
+
+
+@pytest.mark.parametrize("cache", [{"ip": "1.2.3.4"}, {}])
+def test_fetch_keeps_the_public_ip_when_dns_fails(tmp_path, monkeypatch, caplog, cache):
+    """A DNS outage is a network error: keep the last good public info, send
+    no request and do not report the address as forbidden."""
+    config = _cfg_with(
+        tmp_path,
+        monkeypatch,
+        "[ip]\npublic_disabled=False\npublic_api=http://example.com/json\npublic_field=ip\n",
+    )
+    p = PluginModel(StatsStore(), config)
+
+    def _no_dns(*a, **k):
+        raise socket.gaierror(socket.EAI_AGAIN, "Temporary failure in name resolution")
+
+    def _open_spy(*a, **k):
+        raise AssertionError("no request may be issued for an unresolved host")
+
+    monkeypatch.setattr(socket, "getaddrinfo", _no_dns)
+    monkeypatch.setattr(p._opener, "open", _open_spy)
+    p._public_cache = cache
+
+    with caplog.at_level("WARNING"):
+        assert p._fetch_public_ip_info() == cache
+    assert "forbidden" not in caplog.text
 
 
 def test_hide_public_info_flag_parses():
