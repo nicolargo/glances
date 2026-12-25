@@ -153,6 +153,8 @@ A few rules keep a command safe when the values come from monitored data
   command: write ``ls -- {{{name}}}``.
 - An operator within single or double quotes is plain text:
   ``notify-send "cpu > 90"`` is not a redirection.
+- A quoted string is a part of the argument it touches, as in a shell:
+  ``--title="CPU high"`` is one argument.
 - One redirection per command, either ``>`` (truncate) or ``>>`` (append).
   Write the file in a folder owned by the user running Glances
   (``/var/log/glances`` in the examples), never in a shared folder such as
