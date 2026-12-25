@@ -292,3 +292,18 @@ def test_a_rendered_value_stays_in_the_argument_it_touches():
     assert secure_popen('printf [%s] --title="{{v}}" now', render=lambda arg: arg.replace('{{v}}', value)) == (
         f'[--title={value}][now]'
     )
+
+
+@pytest.mark.parametrize('operator', ['>', '>>'])
+@pytest.mark.parametrize('quote', ['"', "'"])
+def test_a_quoted_redirection_target_is_unquoted(operator, quote, tmp_path):
+    """`> "/tmp/my file"` opened a path that contained the quotes themselves."""
+    target = tmp_path / 'my file.txt'
+    assert secure_popen(f'echo -n HI {operator} {quote}{target}{quote}') == 'HI'
+    assert target.read_text() == 'HI'
+
+
+def test_quotes_in_a_rendered_redirection_target_are_kept(tmp_path):
+    """Only the quotes written in the template are removed, not those of a value."""
+    secure_popen(f'echo -n HI > "{tmp_path}/{{{{v}}}}.log"', render=lambda arg: arg.replace('{{v}}', '"x"'))
+    assert os.listdir(tmp_path) == ['"x".log']
