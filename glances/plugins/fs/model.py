@@ -26,6 +26,8 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import queue
+import threading
 from typing import Any, ClassVar
 
 import psutil
@@ -38,6 +40,33 @@ logger = logging.getLogger(__name__)
 # looser than mem's 50/70/90 to avoid noisy "careful" warnings on disks
 # that routinely sit at 60-70% on healthy hosts.
 _DEFAULT_PERCENT_THRESHOLDS = {"careful": 70.0, "warning": 80.0, "critical": 90.0}
+
+# Seconds a mount point has to answer. An unreachable NFS server may never do.
+_DISK_USAGE_TIMEOUT = 2.0
+
+
+class _DiskUsageReader(threading.Thread):
+    """Reads the usage of several mount points, one after the other.
+
+    A daemon thread, not the asyncio pool: a blocked `statvfs` cannot be
+    cancelled, and Python waits for the threads of a pool before it exits.
+    """
+
+    def __init__(self, mount_points: list[str]) -> None:
+        super().__init__(name="glances-fs", daemon=True)
+        self._mount_points = mount_points
+        self.answers: queue.SimpleQueue = queue.SimpleQueue()
+        self.abandoned = False
+
+    def run(self) -> None:
+        for mount_point in self._mount_points:
+            if self.abandoned:
+                return
+            try:
+                answer = psutil.disk_usage(mount_point)
+            except Exception as exc:
+                answer = exc
+            self.answers.put(answer)
 
 
 class PluginModel(GlancesPluginBase[list]):
@@ -116,6 +145,10 @@ class PluginModel(GlancesPluginBase[list]):
         # metadata (see `_add_metadata`) — the renderer has no other way to
         # reach the config.
         self.free_space: bool = self.config.get(self.plugin_name, "free_space", False)
+        # Mount points which did not answer in time, with the thread still
+        # waiting for them. Skipped until it ends, so that an unreachable
+        # server costs one timeout and one thread, not one per cycle.
+        self._blocked: dict[str, _DiskUsageReader] = {}
 
     def _add_metadata(self) -> None:
         super()._add_metadata()
@@ -143,8 +176,30 @@ class PluginModel(GlancesPluginBase[list]):
             logger.debug("fs: collection failed: %s", exc)
             return []
 
-    @staticmethod
-    def _collect_sync(allow: list[str]) -> list[dict[str, Any]]:
+    def _disk_usages(self, mount_points: list[str]) -> dict[str, Any]:
+        """Usage, or the exception raised, of the mount points which answer in time."""
+        self._blocked = {mnt: reader for mnt, reader in self._blocked.items() if reader.is_alive()}
+        pending = [mnt for mnt in dict.fromkeys(mount_points) if mnt not in self._blocked]
+        usages: dict[str, Any] = {}
+        while pending:
+            reader = _DiskUsageReader(list(pending))
+            reader.start()
+            while pending:
+                try:
+                    answer = reader.answers.get(timeout=_DISK_USAGE_TIMEOUT)
+                except queue.Empty:
+                    # The others are left to a new reader.
+                    reader.abandoned = True
+                    mount_point = pending.pop(0)
+                    self._blocked[mount_point] = reader
+                    logger.warning(
+                        "fs: %s did not answer in %s seconds, hidden until it does", mount_point, _DISK_USAGE_TIMEOUT
+                    )
+                    break
+                usages[pending.pop(0)] = answer
+        return usages
+
+    def _collect_sync(self, allow: list[str]) -> list[dict[str, Any]]:
         """Synchronous collector — runs in a single worker thread."""
         try:
             partitions = psutil.disk_partitions(all=False)
@@ -170,15 +225,17 @@ class PluginModel(GlancesPluginBase[list]):
                 if any(fs_type in part.fstype for fs_type in allow):
                     partitions.append(part)
 
+        usages = self._disk_usages([part.mountpoint for part in partitions])
         out: list[dict[str, Any]] = []
         for part in partitions:
-            try:
-                usage = psutil.disk_usage(part.mountpoint)
-            except (OSError, PermissionError) as exc:
+            usage = usages.get(part.mountpoint)
+            if usage is None:
+                continue
+            if isinstance(usage, Exception):
                 # Disk ejected, broken NFS mount, transient FS error — drop
                 # this partition from the cycle without aborting the whole
                 # update.
-                logger.debug("fs: disk_usage(%s) failed: %s", part.mountpoint, exc)
+                logger.debug("fs: disk_usage(%s) failed: %s", part.mountpoint, usage)
                 continue
             # v4 issue #1065: non-breaking space in mountpoint can break
             # serialisation downstream — normalise to a plain space.
