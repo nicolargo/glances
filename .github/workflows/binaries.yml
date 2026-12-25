@@ -89,6 +89,10 @@ jobs:
           curl --silent --show-error --fail --output /dev/null http://127.0.0.1:61999/static/glances.js
           kill $!
 
+      - name: Show the Glances log
+        if: failure()
+        run: cat ~/.local/share/glances/glances.log
+
       - name: Create the archive
         env:
           NAME: glances-${{ github.event.release.tag_name || 'dev' }}-${{ matrix.name }}
