@@ -1915,6 +1915,7 @@ def _restore_library_path() -> None:
 
 
 def main(argv: list[str] | None = None) -> int:
+    """Run Glances with the given command line and return the exit code."""
     _restore_library_path()
     args = build_parser().parse_args(argv)
     # `server` decides the console verbosity: only the TUI needs the terminal
