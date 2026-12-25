@@ -1372,6 +1372,18 @@ def test_stdout_combinations_that_cannot_work_are_refused(argv):
         validate_args(build_parser().parse_args(argv))
 
 
+def test_stdout_mode_quits_cleanly():
+    """A real process: on Windows, `os.kill(SIGINT)` terminated it with the exit code 2."""
+    result = subprocess.run(
+        [sys.executable, "-m", "glances", "--stdout", "cpu.total", "--stop-after", "2"],
+        capture_output=True,
+        text=True,
+        timeout=60,
+    )
+    assert result.returncode == 0, result.stderr
+    assert result.stdout.count("cpu.total: ") == 2
+
+
 def test_stop_after_reaches_the_tui(config, monkeypatch):
     captured = {}
 
