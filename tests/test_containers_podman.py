@@ -78,7 +78,7 @@ class TestPodmanContainerStatsFetcher:
     def test_failed_stream_sample_returns_empty_stats(self, raw_stats, caplog):
         fetcher = PodmanContainerStatsFetcher.__new__(PodmanContainerStatsFetcher)
         fetcher._container = SimpleNamespace(id='deadbeef')
-        fetcher._streamer = SimpleNamespace(stats=raw_stats)
+        fetcher._streamer = SimpleNamespace(stats=raw_stats, stopped=lambda: False)
 
         assert fetcher.activity_stats == {'cpu': {}, 'memory': {}, 'io': {}, 'network': {}}
         assert 'Stats fetching failed' in caplog.text
@@ -115,7 +115,7 @@ class TestPodmanContainerStatsFetcher:
         monitor.container_stats_fetchers = {'deadbeef': fetcher}
 
         def rates(raw_stats):
-            fetcher._streamer = SimpleNamespace(stats=raw_stats)
+            fetcher._streamer = SimpleNamespace(stats=raw_stats, stopped=lambda: False)
             stats = monitor.generate_stats(fetcher._container)
             return stats['io_rx'], stats['io_wx'], stats['network_rx'], stats['network_tx']
 

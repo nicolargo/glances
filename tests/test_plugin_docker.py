@@ -104,6 +104,7 @@ def test_io_and_network_are_rates_between_two_samples():
 
     def rates(read, ior, iow, rx, tx):
         fetcher._streamer = SimpleNamespace(
+            stopped=lambda: False,
             stats={
                 "read": f"2026-01-01T00:00:{read}Z",
                 "blkio_stats": {

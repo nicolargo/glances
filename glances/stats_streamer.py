@@ -41,7 +41,7 @@ class ThreadedIterableStreamer:
         self._stopper.set()
 
     def stopped(self):
-        """Return True is the thread is stopped."""
+        """Return True if the thread is stopped, or if the iterable has ended."""
         return self._stopper.is_set()
 
     def _stream_results(self):
@@ -61,6 +61,7 @@ class ThreadedIterableStreamer:
 
         except Exception as e:
             logger.debug(f"docker plugin - Exception thrown during run ({e})")
+        finally:
             self.stop()
 
     def _pre_update_hook(self):
