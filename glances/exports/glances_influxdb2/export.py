@@ -37,6 +37,9 @@ if TYPE_CHECKING:
 
     from glances.config import GlancesConfig
 
+# Milliseconds. How long exit() may wait for the last points to be written.
+_MAX_CLOSE_WAIT = 5000
+
 
 class Export(GlancesExportBase):
     """Write Glances stats to an InfluxDB 2.x server."""
@@ -139,6 +142,7 @@ class Export(GlancesExportBase):
                 max_retries=5,
                 max_retry_delay=30000,
                 exponential_base=2,
+                max_close_wait=_MAX_CLOSE_WAIT,
             )
         )
 
@@ -161,3 +165,10 @@ class Export(GlancesExportBase):
             logger.warning("Cannot export %s stats to InfluxDB (%s)", name, e)
         else:
             logger.debug("Export %s stats to InfluxDB", name)
+
+    def exit(self) -> None:
+        # The barrier first (see the base class), then write what is still in
+        # the buffer. Left to the garbage collector, the client closes once the
+        # interpreter is shutting down: its threads are gone, and the points too.
+        super().exit()
+        self.client.close()
