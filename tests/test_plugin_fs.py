@@ -10,6 +10,8 @@
 
 from __future__ import annotations
 
+import asyncio
+import threading
 from collections import namedtuple
 from unittest.mock import patch
 
@@ -231,6 +233,42 @@ async def test_update_skips_partition_when_disk_usage_raises(store, config):
     mnts = [i["mnt_point"] for i in store.get("fs")["data"]]
     assert "/" in mnts
     assert "/home" not in mnts
+
+
+async def test_a_mount_point_that_does_not_answer_is_skipped_until_it_does(store, config, monkeypatch):
+    """`statvfs` on an unreachable NFS server never returns (#3290): the other
+    mount points are published, and only one thread waits for the server."""
+    monkeypatch.setattr("glances.plugins.fs.model._DISK_USAGE_TIMEOUT", 0.3, raising=False)
+    plugin = PluginModel(store, config)
+    parts = [_root()[0], Partition("nas:/export", "/mnt/nas", "nfs4", "rw"), _home()[0]]
+    usages = {"/": _root()[1], "/mnt/nas": _home()[1], "/home": _home()[1]}
+    server_is_back = threading.Event()
+    nas_calls = []
+
+    def fake_usage(mp):
+        if mp == "/mnt/nas":
+            nas_calls.append(threading.current_thread())
+            server_is_back.wait(10)
+        return usages[mp]
+
+    def published():
+        return [i["mnt_point"] for i in store.get("fs")["data"]]
+
+    with patch("glances.plugins.fs.model.psutil.disk_partitions", return_value=parts):
+        with patch("glances.plugins.fs.model.psutil.disk_usage", side_effect=fake_usage):
+            try:
+                for _ in range(3):
+                    await asyncio.wait_for(plugin.update(), timeout=5)
+                    assert published() == ["/", "/home"]
+                assert len(nas_calls) == 1
+                # Python waits for a non-daemon thread before it exits.
+                assert nas_calls[0].daemon
+            finally:
+                server_is_back.set()
+            nas_calls[0].join(5)
+
+            await plugin.update()
+            assert published() == ["/", "/mnt/nas", "/home"]
 
 
 async def test_update_handles_permission_error_globally(store, config):
