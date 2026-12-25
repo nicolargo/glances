@@ -58,6 +58,63 @@ class TestIcmpPingCommand:
         """macOS and BSD ping -t is in seconds, so the value is passed through."""
         assert ping_cmd('MACOS') == ['ping', '-c', '1', '-t', '3', 'example.net']
 
+    @pytest.fixture
+    def ping_call(self, scanner, monkeypatch):
+        """Return the (command, check_call keyword arguments) for a resolved address."""
+
+        def build(platform, ip, timeout=3):
+            recorded = {}
+
+            def fake_check_call(cmd, **kwargs):
+                recorded['cmd'] = cmd
+                recorded['kwargs'] = kwargs
+                return 0
+
+            for name in ('WINDOWS', 'MACOS', 'BSD'):
+                monkeypatch.setattr(ports_mod, name, name == platform)
+            monkeypatch.setattr(ports_mod.subprocess, 'check_call', fake_check_call)
+            monkeypatch.setattr(ThreadScanner, '_resolv_name', lambda self, host: ip)
+            scanner._port_scan_icmp({'host': 'example.net', 'port': 0, 'timeout': timeout})
+            return recorded['cmd'], recorded['kwargs']
+
+        return build
+
+    def test_macos_ipv6_address_uses_ping6(self, ping_call):
+        """Check that an IPv6 address is pinged with ping6 on macOS."""
+        # macOS ping only knows IPv4 ('cannot resolve ::1: Unknown host'). ping6 has
+        # no timeout option there (-t is a node information query), so the timeout
+        # is put on the process instead.
+        cmd, kwargs = ping_call('MACOS', '2001:db8::1')
+        assert cmd == ['ping6', '-c', '1', '2001:db8::1']
+        assert kwargs.get('timeout') == 3
+
+    def test_macos_ipv4_address_still_uses_ping(self, ping_call):
+        """IPv4 addresses on macOS keep the plain ping command and its -t timeout."""
+        cmd, kwargs = ping_call('MACOS', '192.0.2.1')
+        assert cmd == ['ping', '-c', '1', '-t', '3', '192.0.2.1']
+        assert kwargs.get('timeout') is None
+
+    def test_linux_ipv6_address_keeps_ping(self, ping_call):
+        """Linux ping handles IPv6 addresses itself."""
+        cmd, kwargs = ping_call('LINUX', '2001:db8::1')
+        assert cmd == ['ping', '-c', '1', '-W', '3', '2001:db8::1']
+        assert kwargs.get('timeout') is None
+
+    def test_ping6_timeout_marks_the_host_offline(self, scanner, monkeypatch):
+        """A ping6 killed by the process timeout means no reply, so the host is offline."""
+
+        def fake_check_call(cmd, **kwargs):
+            raise ports_mod.subprocess.TimeoutExpired(cmd, kwargs.get('timeout'))
+
+        for name in ('WINDOWS', 'MACOS', 'BSD'):
+            monkeypatch.setattr(ports_mod, name, name == 'MACOS')
+        monkeypatch.setattr(ports_mod.subprocess, 'check_call', fake_check_call)
+        monkeypatch.setattr(ThreadScanner, '_resolv_name', lambda self, host: '2001:db8::1')
+        scanner.plugin_name = 'ports'
+        port = {'host': 'example.net', 'port': 0, 'timeout': 3, 'status': None}
+        scanner._port_scan_icmp(port)
+        assert port['status'] is False
+
     def test_timeout_is_not_sent_through_the_name_resolver(self, scanner, monkeypatch):
         """The timeout is a number of seconds, not a hostname to look up."""
         resolved = []

@@ -88,14 +88,26 @@ def __split_args(cmd, render=None):
     """Split a command string into an argument list.
 
     Spaces are the separators, except within single or double quotes (the
-    surrounding quotes are then removed).
+    quotes are then removed). As in a shell, a quoted string is a part of the
+    argument it touches: `--title="CPU high"` is one argument.
 
     When render is given it is applied to every argument once the boundaries
     are already fixed. Rendering after the split, and never before, is what
     keeps a templated value confined to a single argument.
     """
-    tmp_split = [_ for _ in list(filter(None, re.split(r'(\s+)|(".*?"+?)|(\'.*?\'+?)', cmd))) if not _.isspace()]
-    args = [_[1:-1] if (_[0] == _[-1] == '"') or (_[0] == _[-1] == '\'') else _ for _ in tmp_split]
+    args = []
+    new_arg = True
+    # The capturing group puts the spaces and the quoted strings at the odd positions
+    for i, chunk in enumerate(re.split(r'(\s+|".*?"|\'.*?\')', cmd)):
+        if not chunk or chunk.isspace():
+            new_arg = new_arg or bool(chunk)
+            continue
+        text = chunk[1:-1] if i % 2 else chunk
+        if new_arg:
+            args.append(text)
+        else:
+            args[-1] += text
+        new_arg = False
     return args if render is None else [render(_) for _ in args]
 
 

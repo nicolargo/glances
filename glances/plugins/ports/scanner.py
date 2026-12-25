@@ -162,24 +162,32 @@ class ThreadScanner(threading.Thread):
             timeout_value = str(port['timeout'])
         # Build the command line
         # Note: Only string are allowed
+        ip = self._resolv_name(port['host'])
         cmd = [
             'ping',
             count_opt,
             '1',
             timeout_opt,
             timeout_value,
-            self._resolv_name(port['host']),
+            ip,
         ]
+        process_timeout = None
+        if MACOS and ':' in ip:
+            # macOS ping only handles IPv4, IPv6 needs ping6. ping6 has no
+            # timeout option there (-t is a node information query), so the
+            # timeout is applied to the process instead.
+            cmd = ['ping6', count_opt, '1', ip]
+            process_timeout = float(port['timeout'])
         fnull = open(os.devnull, 'w')
 
         try:
             counter = Counter()
-            ret = subprocess.check_call(cmd, stdout=fnull, stderr=fnull, close_fds=True)
+            ret = subprocess.check_call(cmd, stdout=fnull, stderr=fnull, close_fds=True, timeout=process_timeout)
             if ret == 0:
                 port['status'] = counter.get()
             else:
                 port['status'] = False
-        except subprocess.CalledProcessError:
+        except (subprocess.CalledProcessError, subprocess.TimeoutExpired):
             # Correct issue #1084: No Offline status for timed-out ports
             port['status'] = False
         except Exception as e:
