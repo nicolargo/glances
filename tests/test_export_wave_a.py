@@ -63,6 +63,47 @@ def test_graphite_sends_numbers_under_v4_names(monkeypatch):
     assert all(" " not in name for name in sent), "no space in a Graphite name"
 
 
+def test_graphite_reconnects_after_a_lost_connection(monkeypatch):
+    class _Server(_Recorder):
+        up = True
+
+        def send_dict(self, metrics):
+            if not self.up or self.broken:
+                self.broken = True
+                raise OSError("connection reset")
+            self.calls.append(("send_dict", (metrics,), {}))
+
+        def reconnect(self):
+            self.calls.append(("reconnect", (), {}))
+            if not self.up:
+                raise OSError("connection refused")
+            self.broken = False
+
+        broken = False
+
+    fake_module(monkeypatch, "graphitesend", GraphiteClient=_Server)
+    from glances.exports.glances_graphite.export import Export
+
+    config = make_config({"graphite": {"host": "carbon", "port": "2003"}})
+    exporter = Export(config)
+    client = _Recorder.instances[0]
+
+    def cycle():
+        client.calls.clear()
+        exporter.update(plugins(config))
+        return [method for method, _, _ in client.calls]
+
+    healthy = cycle()
+    assert healthy and set(healthy) == {"send_dict"}
+    client.up = False
+    assert cycle() == []
+    # One try per cycle while the server is down
+    assert cycle() == ["reconnect"]
+    client.up = True
+    assert cycle() == ["reconnect", *healthy]
+    assert cycle() == healthy
+
+
 def test_graphite_and_statsd_names_cannot_carry_a_second_metric():
     """Audit B-20: a newline or a space in a monitored name (a mount point, a
     process) ended the line, and the rest was read as another metric."""

@@ -28,6 +28,7 @@ if TYPE_CHECKING:
     import argparse
 
     from glances.config import GlancesConfig
+    from glances.plugins.plugin.base import GlancesPluginBase
 
 
 # The plaintext protocol is one `<path> <value> <timestamp>\n` per metric: a
@@ -55,6 +56,7 @@ class Export(GlancesExportBase):
             sys.exit(2)
         self.prefix = self.prefix or "glances"
         self.port = int(self.port)
+        self._connection_lost = False
         self.client = self.init()
 
     def init(self) -> Any:
@@ -75,8 +77,20 @@ class Export(GlancesExportBase):
         logger.info("Stats will be exported to the Graphite server %s:%s", self.host, self.port)
         return client
 
+    def update(self, plugins: list[GlancesPluginBase]) -> None:
+        # One try per cycle: graphitesend's own `autoreconnect` sleeps between its tries.
+        if self._connection_lost:
+            try:
+                self.client.reconnect()
+            except Exception as e:
+                logger.warning("Cannot reconnect to the Graphite server %s:%s (%s)", self.host, self.port, e)
+                return
+            self._connection_lost = False
+            logger.info("Reconnected to the Graphite server %s:%s", self.host, self.port)
+        super().update(plugins)
+
     def export(self, name: str, columns: list[str], points: list[Any]) -> None:
-        if self.client is None:
+        if self.client is None or self._connection_lost:
             return
         metrics = {
             normalize(f"{name}.{column}"): value
@@ -87,5 +101,6 @@ class Export(GlancesExportBase):
             self.client.send_dict(metrics)
         except Exception as e:
             logger.warning("Cannot export %s stats to Graphite (%s)", name, e)
+            self._connection_lost = True
         else:
             logger.debug("Export %s stats to Graphite", name)
