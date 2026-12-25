@@ -150,6 +150,22 @@ def test_the_static_list_reads_v4s_layout(caplog):
     assert "server_5 skipped" in caplog.text
 
 
+def test_an_ipv6_address_as_a_static_name(caplog):
+    config = _Config(
+        serverlist={
+            "server_1_name": "2001:db8::17",
+            "server_1_port": "61237",
+            "server_2_name": "::1",
+            "server_3_name": "[fe80::1]",
+        }
+    )
+    with caplog.at_level(logging.WARNING, logger="glances.servers_list"):
+        servers = sl.load_static_servers(config)
+    assert "skipped" not in caplog.text
+    assert [s.target for s in servers] == ["[2001:db8::17]:61237", "[::1]:61208", "[fe80::1]:61208"]
+    assert sl.parse_target(servers[0].target) == ("http://[2001:db8::17]:61237", "2001:db8::17")
+
+
 def test_columns_parse_v4s_syntax(caplog):
     with caplog.at_level(logging.WARNING, logger="glances.servers_list"):
         columns = parse_columns("system:hr_name, sensors:value:Ambient,oops,cpu:")

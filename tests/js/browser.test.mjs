@@ -38,6 +38,7 @@ test("a server links to its own Web UI", () => {
 	assert.equal(serverHref({ name: "alpha", port: 61208 }), "http://alpha:61208/");
 	assert.equal(serverHref({ name: "192.168.1.10", port: 61237 }), "http://192.168.1.10:61237/");
 	assert.equal(serverHref({ name: "https://glances.example/", port: 61208 }), "https://glances.example/");
+	assert.equal(serverHref({ name: "2001:db8::17", port: 61237 }), "http://[2001:db8::17]:61237/");
 });
 
 test("a name that is not a plain host or an http(s) URL gets no link", () => {
