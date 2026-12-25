@@ -29,6 +29,7 @@ from __future__ import annotations
 import asyncio
 import importlib.util
 import logging
+import os
 import subprocess
 import sys
 from unittest.mock import AsyncMock, patch
@@ -1676,3 +1677,22 @@ def test_run_client_hands_the_servers_llm_report_request_to_the_tui(config, monk
     main_mod.run_client(build_parser().parse_args(["-c", "srv"]), config)
     assert captured["request_llm_report"].__func__ is RemoteSource.request_llm_report
     assert captured["request_llm_report"].__self__ is captured["remote"]
+
+
+@pytest.mark.parametrize(
+    ("frozen", "original", "expected"),
+    [
+        (True, None, None),  # not set by the user: removed
+        (True, "/opt/lib", "/opt/lib"),  # set by the user: restored
+        (False, None, "/tmp/_MEI123"),  # regular install: never touched
+    ],
+)
+def test_library_path_of_the_bundle_is_not_inherited_by_commands(monkeypatch, frozen, original, expected):
+    monkeypatch.setenv("LD_LIBRARY_PATH", "/tmp/_MEI123")
+    monkeypatch.delenv("LD_LIBRARY_PATH_ORIG", raising=False)
+    if original is not None:
+        monkeypatch.setenv("LD_LIBRARY_PATH_ORIG", original)
+    if frozen:
+        monkeypatch.setattr(sys, "_MEIPASS", "/tmp/_MEI123", raising=False)
+    assert main(["--modules-list"]) == 0
+    assert os.environ.get("LD_LIBRARY_PATH") == expected
