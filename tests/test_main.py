@@ -31,6 +31,7 @@ import importlib.util
 import logging
 import subprocess
 import sys
+import zipfile
 from unittest.mock import AsyncMock, patch
 
 import pytest
@@ -1391,6 +1392,18 @@ def test_modules_list_names_every_plugin_and_exporter():
     plugins, exporters = text.splitlines()
     assert plugins.startswith("Plugins list: ") and "cpu" in plugins and "processlist" in plugins
     assert exporters.startswith("Exporters list: ") and "csv" in exporters and "prometheus" in exporters
+
+
+def test_modules_list_finds_exporters_that_are_not_files_on_disk(tmp_path, monkeypatch):
+    """In a zip or a frozen binary (PyInstaller), a module has no file of its own.
+    A package without an `export` module is still not an exporter."""
+    archive = tmp_path / "bundle.zip"
+    with zipfile.ZipFile(archive, "w") as z:
+        z.writestr("exports/glances_foo/__init__.py", "")
+        z.writestr("exports/glances_foo/export.py", "")
+        z.writestr("exports/glances_bar/__init__.py", "")
+    monkeypatch.setattr("glances.exports.__path__", [str(archive / "exports")])
+    assert modules_list().splitlines()[1] == "Exporters list: foo"
 
 
 def test_modules_list_flag_prints_and_exits(capsys, monkeypatch):
