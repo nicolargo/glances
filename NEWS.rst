@@ -126,6 +126,10 @@ plushieslolll (plushieslolll), Turkish (TurkishTM), Iain (NotAFlightRisk), Meer 
 (karthikodes),
 Parth Rathod (PaRth0566) and Akshay Ram (ar-ramchandra).
 
+Enhancements:
+
+* QuestDB export module (``--export questdb``) #1989
+
 =============
 Version 5.0.0
 =============
