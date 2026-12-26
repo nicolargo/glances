@@ -69,8 +69,9 @@ def _item_key(item: dict[str, Any], pk: str | None) -> str:
 
 
 def _csv_line(cells: list[str]) -> str:
-    """Join the cells like the CSV export does: a cell holding a comma, a
-    double quote or a line break is quoted, any other one is left as is.
+    """Join the cells like the CSV export does.
+
+    A cell holding a comma, a double quote or a line break is quoted, any other one is left as is.
 
     The writer keeps its default line terminator, stripped afterwards: with
     an empty one, Python 3.10 leaves a line break in a cell unquoted.

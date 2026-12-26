@@ -118,8 +118,10 @@ def trusted_by_root(path):
 
 
 def to_ascii(s):
-    """Convert the bytes string to a ASCII string
-    Useful to remove accent (diacritics)"""
+    """Convert the bytes string to a ASCII string.
+
+    Useful to remove accent (diacritics)
+    """
     if isinstance(s, binary_type):
         return s.decode()
     return s.encode('ascii', 'ignore').decode()
@@ -194,10 +196,10 @@ def to_fahrenheit(celsius):
 
 
 def is_admin():
-    """
-    https://stackoverflow.com/a/19719292
-    @return: True if the current user is an 'Admin' whatever that
-    means (root on Unix), otherwise False.
+    """Return True if the current user is an 'Admin', otherwise False.
+
+    'Admin' is whatever that means (root on Unix).
+    Source: https://stackoverflow.com/a/19719292
     Warning: The inner function fails unless you have Windows XP SP2 or
     higher. The failure causes a traceback to be printed and this
     function to return False.
@@ -287,10 +289,9 @@ def build_str_when_more_than_seven_days(day_diff, unit):
 
 
 def pretty_date(ref, now=None):
-    """
-    Get a datetime object or a int() Epoch timestamp and return a
-    pretty string like 'an hour ago', 'Yesterday', '3 months ago',
-    'just now', etc
+    """Convert a datetime object or a int() Epoch timestamp to a pretty string.
+
+    Like 'an hour ago', 'Yesterday', '3 months ago', 'just now', etc
     Source: https://stackoverflow.com/questions/1551382/user-friendly-time-format-in-python
     """
     now = now or datetime.now()
@@ -478,6 +479,7 @@ def auto_unit(number, low_precision=False, min_symbol='K', none_symbol='-'):
 
 def string_value_to_float(s):
     """Convert a string with a value and an unit to a float.
+
     Example:
     '12.5 MB' -> 12500000.0
     '32.5 GB' -> 32500000000.0
@@ -519,8 +521,9 @@ def file_exists(filename):
 
 def folder_size(path, errno=0):
     """Return a tuple with the size of the directory given by path and the errno.
-    If an error occurs (for example one file or subfolder is not accessible),
-    errno is set to the error number.
+
+    If an error occurs (for example one file or subfolder is not accessible), errno is set to the error
+    number.
 
     path: <string>
     errno: <int> Should always be 0 when calling the function
@@ -529,7 +532,8 @@ def folder_size(path, errno=0):
     limit at about a thousand nested folders, which any user able to `mkdir`
     under a watched folder could plant, and the plugin was then disabled on
     every cycle (security audit 2026-10-17). Links are not followed and each
-    folder is visited once, so a loop ends too."""
+    folder is visited once, so a loop ends too.
+    """
     ret_size = 0
     ret_err = errno
     visited = set()
@@ -562,6 +566,7 @@ def folder_size(path, errno=0):
 
 def _get_ttl_hash(ttl):
     """A simple (dummy) function to return a hash based on the current second.
+
     TODO: Implement a real TTL mechanism.
     """
     if ttl is None:
@@ -575,7 +580,8 @@ def weak_lru_cache(maxsize=1, typed=False, ttl=None):
 
     Warning: When used in a class, the class should implement __eq__(self, other) and __hash__(self) methods
 
-    Source: https://stackoverflow.com/a/55990799"""
+    Source: https://stackoverflow.com/a/55990799
+    """
 
     def wrapper(func):
         @functools.lru_cache(maxsize, typed)
@@ -603,8 +609,10 @@ def list_of_namedtuple_to_list_of_dict(data):
 
 
 def replace_special_chars(input_string, by=' '):
-    """Replace some special char by another in the input_string
-    Return: the string with the chars replaced"""
+    """Replace some special char by another in the input_string.
+
+    Return: the string with the chars replaced
+    """
     return input_string.replace('\r\n', by).replace('\n', by).replace('\t', by)
 
 
@@ -619,7 +627,9 @@ def natural_keys(text):
 
 def exit_after(seconds, default=None):
     """Exit the function if it takes more than 'seconds' seconds to complete.
-    In this case, return the value of 'default' (default: None)."""
+
+    In this case, return the value of 'default' (default: None).
+    """
 
     def handler(q, func, args, kwargs):
         q.put(func(*args, **kwargs))
@@ -682,9 +692,9 @@ def _skip_whitespace(input_string, i):
 
 
 def split_esc(input_string, sep=None, maxsplit=-1, esc='\\'):
-    """
-    Return a list of the substrings in the input_string, using sep as the separator char
-    and esc as the escape character.
+    """Return a list of the substrings in the input_string.
+
+    Use sep as the separator char and esc as the escape character.
 
     sep
         The separator used to split the input_string.

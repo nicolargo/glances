@@ -226,8 +226,7 @@ class GlancesProcesses:
 
     @property
     def pid_max(self):
-        """
-        Get the maximum PID value.
+        """Get the maximum PID value.
 
         On Linux, the value is read from the `/proc/sys/kernel/pid_max` file.
 
@@ -498,7 +497,8 @@ class GlancesProcesses:
         return memory_swap
 
     def __get_extended_connections(self, process):
-        """Return a tuple with (tcp, udp) connections count
+        """Return a tuple with (tcp, udp) connections count.
+
         The code is compliant with both PsUtil<6 and Psutil>=6
         """
         try:
@@ -890,8 +890,9 @@ class GlancesProcesses:
 
     def get_list(self, sorted=False, as_programs=False):
         """Get the processlist (sorted or not).
-        By default, return the list of threads.
-        If as_programs is True, return the list of programs."""
+
+        By default, return the list of threads. If as_programs is True, return the list of programs.
+        """
         if sorted:
             self.processlist = sort_stats(self.processlist, sorted_by=self.sort_key, reverse=self.sort_reverse)
             # One branch of sort_stats() reorders the list in place, so a changed order does
@@ -902,9 +903,11 @@ class GlancesProcesses:
         return self.processlist
 
     def _get_programs(self):
-        """Callers ask for the programs far more often than update() rebuilds the process
-        list, and walking every process each time is the bulk of the programlist refresh.
-        Both update() and a re-sort replace the list object, which is the invalidation.
+        """Return the programs list, cached until the process list object is replaced.
+
+        Callers ask for the programs far more often than update() rebuilds the process list, and walking
+        every process each time is the bulk of the programlist refresh. Both update() and a re-sort replace
+        the list object, which is the invalidation.
         """
         if self._programs_source is not self.processlist:
             self._programs = processes_to_programs(self.processlist)
@@ -934,14 +937,16 @@ class GlancesProcesses:
             self._sort_key = key
 
     def nice_decrease(self, pid):
-        """Decrease nice level
+        """Decrease nice level.
+
         On UNIX this is a number which usually goes from -20 to 20.
         The higher the nice value, the lower the priority of the process.
 
         Return True when the new level was applied, False when the OS refused
         it. The v4 curses UI ignores the return and reads the log; the v5 TUI
         tells the user on screen, which it cannot do if a refusal only ever
-        becomes a log line."""
+        becomes a log line.
+        """
         p = psutil.Process(pid)
         try:
             p.nice(p.nice() - 1)
@@ -952,12 +957,14 @@ class GlancesProcesses:
         return True
 
     def nice_increase(self, pid):
-        """Increase nice level
+        """Increase nice level.
+
         On UNIX this is a number which usually goes from -20 to 20.
         The higher the nice value, the lower the priority of the process.
 
         Return True when the new level was applied, False when the OS refused
-        it (see ``nice_decrease``)."""
+        it (see ``nice_decrease``).
+        """
         p = psutil.Process(pid)
         try:
             p.nice(p.nice() + 1)
@@ -1024,6 +1031,7 @@ def _sort_lambda(sorted_by='cpu_percent', sorted_by_secondary='memory_percent'):
 
 def sort_stats(stats, sorted_by='cpu_percent', sorted_by_secondary='memory_percent', reverse=True):
     """Return the stats (dict) sorted by (sorted_by).
+
     A secondary sort key should be specified.
 
     Reverse the sort if reverse is True.

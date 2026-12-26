@@ -1110,9 +1110,10 @@ class Tui(threading.Thread):
     _POPUP_MIN_WIDTH = 60
 
     def _ordered_process_items(self, snapshot: dict[str, Any]) -> list[dict[str, Any]]:
-        """The process items in render order, filtered exactly as the
-        renderer filters them — so index *i* here is the row the renderer
-        draws at *i*."""
+        """The process items in render order, filtered exactly as the renderer filters them.
+
+        So index *i* here is the row the renderer draws at *i*.
+        """
         payload = snapshot.get(self._cursor_block_name())
         data = payload.get("data") if isinstance(payload, dict) else None
         if not isinstance(data, list):
@@ -1720,7 +1721,8 @@ class Tui(threading.Thread):
         """Build the current frame and paint it to the terminal.
 
         When the help overlay is open it fully replaces the stats frame
-        (mirrors v4, where ``help_tag`` swaps the whole screen)."""
+        (mirrors v4, where ``help_tag`` swaps the whole screen).
+        """
         if self._view.show_help:
             self._paint_help(stdscr)
         else:
@@ -1854,10 +1856,11 @@ class Tui(threading.Thread):
         )
 
     def _live_snapshot(self) -> dict[str, Any]:
-        """The store snapshot, process collections re-sorted by the engine's
-        *current* sort key so a key change is reflected on the very next
-        repaint, without waiting for the engine's next update cycle to
-        re-sort the store, then narrowed by the client-mode filter.
+        """The store snapshot, re-sorted and narrowed by the client-mode filter.
+
+        Process collections are re-sorted by the engine's *current* sort key so a key change is reflected on
+        the very next repaint, without waiting for the engine's next update cycle to re-sort the store. The
+        client-mode filter is applied last.
 
         Inside a fit (`_build_fitted_frame`) it is computed once and reused by
         every rebuild, as long as neither the store nor the sort changed.
@@ -2036,8 +2039,9 @@ class Tui(threading.Thread):
     _ELASTIC_RIGHT = frozenset({"vms", "containers", "processlist", "programlist", "alert", "amps"})
 
     def _fit_right_column(self, view: dict[str, Any], frame: Frame, max_y: int) -> Frame:
-        """Give each RIGHT-column block the number of rows the terminal height
-        allows, then rebuild once if that changes anything.
+        """Give each RIGHT-column block the number of rows the terminal height allows.
+
+        Rebuilds once if that changes anything.
 
         Mirrors ``_fit_right_width`` on the vertical axis: the plan is
         computed by the pure ``plan_right_column`` solver from the displayable item
@@ -2093,13 +2097,13 @@ class Tui(threading.Thread):
     _LIVE_SORT_PLUGINS = ("processlist", "programlist")
 
     def _apply_live_sort(self, snapshot: dict[str, Any]) -> None:
-        """Re-sort process collections in-place on the *snapshot* by the
-        engine's current sort key.
+        """Re-sort process collections in-place on the *snapshot* by the engine's current sort key.
 
         ``store.as_dict()`` is a shallow copy — the payload objects are shared
         with the store. We therefore never mutate a payload: we replace the
         snapshot's entry with a fresh dict holding a freshly sorted list
-        (``sort_stats`` returns a new list), leaving the store untouched."""
+        (``sort_stats`` returns a new list), leaving the store untouched.
+        """
         key = getattr(glances_processes, "sort_key", None)
         if not key:
             return
@@ -2138,7 +2142,8 @@ class Tui(threading.Thread):
 
         Carries the boolean switches plus the engine's current sort key /
         auto-sort flag (read back here so the processlist renderer can mark
-        the active sort column without importing the engine itself)."""
+        the active sort column without importing the engine itself).
+        """
         return {
             "process_short_name": self._view.process_short_name,
             "programs": self._view.programs,
@@ -2169,7 +2174,8 @@ class Tui(threading.Thread):
         quicklook keys consumed by ``build_frame`` (``full_quicklook``
         hides TOP siblings) and the quicklook renderer (``percpu`` draws
         per-core bars, ``quicklook_width`` sizes them). ``max_x`` is the
-        terminal width, known only at paint time."""
+        terminal width, known only at paint time.
+        """
         view = self._render_view()
         if self._remote is not None:
             view["client_status"], view["client_host"], view["client_last_update"] = self._remote.status()
@@ -2286,8 +2292,9 @@ class Tui(threading.Thread):
 
     @staticmethod
     def _sidebar_split(frame: Frame, max_x: int) -> int:
-        """Width allocated to the left sidebar — bounded like v4
-        (`_left_sidebar_min_width=23`, `_left_sidebar_max_width=34`).
+        """Width allocated to the left sidebar.
+
+        Bounded like v4 (`_left_sidebar_min_width=23`, `_left_sidebar_max_width=34`).
 
         An EMPTY left column takes no width at all. v4's minimum is a floor
         for a column that HAS content, not a reservation: without this guard
@@ -2319,12 +2326,12 @@ class Tui(threading.Thread):
     _HEADER_GAP = 3
 
     def _paint_header(self, stdscr, blocks: list[PluginBlock], y0: int, max_x: int) -> int:
-        """Paint the header line (v4 parity): the blocks of `HEADER_SLOT_LEFT`
-        packed from the left edge, the blocks of `HEADER_SLOT_RIGHT`
-        right-aligned as one group (v4 paints `system … ip … uptime` this way,
-        `glances_curses.py` `__display_top`; v5 appends `now` at the far right).
-        Returns the header height (0 when empty, else the tallest block
-        painted — normally 1).
+        """Paint the header line (v4 parity).
+
+        The blocks of `HEADER_SLOT_LEFT` are packed from the left edge, the blocks of `HEADER_SLOT_RIGHT`
+        right-aligned as one group (v4 paints `system … ip … uptime` this way, `glances_curses.py`
+        `__display_top`; v5 appends `now` at the far right). Returns the header height (0 when empty, else
+        the tallest block painted — normally 1).
 
         The layout is generic (not ip- or now-specific): slot membership and
         order are owned by `HEADER_SLOT_*`; this painter just lays out whatever
@@ -2365,8 +2372,9 @@ class Tui(threading.Thread):
         return height
 
     def _paint_top_row(self, stdscr, blocks: list[PluginBlock], y0: int, max_x: int) -> int:
-        """Paint TOP blocks side-by-side. Returns the height of the row
-        (the tallest block painted).
+        """Paint TOP blocks side-by-side.
+
+        Returns the height of the row (the tallest block painted).
 
         Distribution rule (v4 fidelity):
         - first block flush-left (x=0),
@@ -2418,8 +2426,7 @@ class Tui(threading.Thread):
         return [base + (1 if i < extra else 0) for i in range(n_gaps)]
 
     def _paint_sidebar(self, stdscr, blocks: list[PluginBlock], y0: int, x0: int, width: int, height: int) -> None:
-        """Stack blocks vertically; each block separated by one empty line
-        (v4 sidebar parity)."""
+        """Stack blocks vertically; each block separated by one empty line (v4 sidebar parity)."""
         if width <= 0 or height <= 0:
             return
         y = y0
@@ -2500,9 +2507,11 @@ class Tui(threading.Thread):
         return min(widest, width) if fit_to_term else widest
 
     def _paint_row(self, stdscr, row: Row, y: int, x0: int, width: int) -> int:
-        """Paint a single row's cells. One space separates adjacent cells,
-        except a ``glue`` cell which is painted flush against the previous
-        one (no separator). Returns width consumed."""
+        """Paint a single row's cells.
+
+        One space separates adjacent cells, except a ``glue`` cell which is painted flush against the
+        previous one (no separator). Returns width consumed.
+        """
         x = x0
         limit = x0 + width
         for i, cell in enumerate(row.cells):
@@ -2584,7 +2593,8 @@ class Tui(threading.Thread):
 
         v5 reads at most one file (``GlancesConfig.loaded_sources``).
         Wrapped defensively: the help overlay must never crash on a config
-        object that lacks the attribute (e.g. a test stub)."""
+        object that lacks the attribute (e.g. a test stub).
+        """
         try:
             sources = self.config.loaded_sources
         except Exception:
@@ -2598,7 +2608,8 @@ class Tui(threading.Thread):
 
         Each sample word carries the real ``ColorRole`` / decoration so the
         user sees exactly what each colour means on their terminal (v4's
-        "Colors binding" section, adapted to v5's smaller palette)."""
+        "Colors binding" section, adapted to v5's smaller palette).
+        """
         levels = Row(
             cells=[
                 Cell(text="OK", color=ColorRole.OK),
@@ -2667,9 +2678,10 @@ class Tui(threading.Thread):
         return rows, col_w
 
     def _paint_help(self, stdscr) -> None:
-        """Paint the help overlay: title, then a scrollable document holding
-        the config path, the two-column key list, the doc link and the colour
-        legend.
+        """Paint the help overlay.
+
+        Title, then a scrollable document holding the config path, the two-column key list, the doc link and
+        the colour legend.
 
         Mirrors v4's help, then improves on it: the key list is generated from
         the dispatch table (exhaustive) and, when the whole document does not

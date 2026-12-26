@@ -422,12 +422,12 @@ class GlancesConfig:
         return list(self._merged.keys())
 
     def section_keys(self, section: str) -> list[str]:
-        """Return the option names declared in ``section`` (empty list if
-        the section is missing). Used by hot-path callers that need to
-        introspect which keys exist without forcing them through
-        ``as_dict()`` (which deep-copies). The names keep the case they are
-        written with: compare them lower-cased, or look one up with
-        ``get()``."""
+        """Return the option names declared in ``section`` (empty list if the section is missing).
+
+        Used by hot-path callers that need to introspect which keys exist without forcing them through
+        ``as_dict()`` (which deep-copies). The names keep the case they are written with: compare them
+        lower-cased, or look one up with ``get()``.
+        """
         return list(self._merged.get(section, {}).keys())
 
     def items(self, section: str) -> list[tuple[str, Any]]:

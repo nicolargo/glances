@@ -177,8 +177,7 @@ def _origin(url: str) -> tuple[str, str | None, int | None]:
 
 
 class _StripAuthRedirectHandler(HTTPRedirectHandler):
-    """Drop `Authorization` when a redirect leaves the configured origin, and
-    refuse a redirect to anything but http(s).
+    """Drop `Authorization` when a redirect leaves the configured origin, and refuse a redirect to anything but http(s).
 
     urllib copies every non-content header onto the redirected request, so
     `public_username` / `public_password` would otherwise reach any host
@@ -197,8 +196,11 @@ class _StripAuthRedirectHandler(HTTPRedirectHandler):
 
 
 def _build_opener(http_handler, https_handler):
-    """An opener that speaks http(s) only: `build_opener()` would also add the
-    FTP, file and data handlers, reachable through a redirect (B-14)."""
+    """An opener that speaks http(s) only.
+
+    `build_opener()` would also add the FTP, file and data handlers, reachable through a redirect
+    (B-14).
+    """
     opener = OpenerDirector()
     for handler in (
         ProxyHandler,

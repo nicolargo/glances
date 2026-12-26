@@ -6,9 +6,7 @@
 # SPDX-License-Identifier: LGPL-3.0-only
 #
 
-r"""
-Systemd AMP
-===========
+r"""Systemd AMP.
 
 Monitor the state of the systemd system and service (unit) manager.
 

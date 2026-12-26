@@ -39,11 +39,11 @@ from glances.plugins.plugin.base import GlancesPluginBase
 
 
 def _os_headers() -> list[str]:
-    """Return the OS-specific stat columns, in TUI order (v4
-    ``define_headers_from_os``). Mirrors
-    ``glances.outputs.curses_renderer``'s copy of the same logic — kept
-    here, not imported from there, so the model does not depend on the
-    presentation layer for a fact the model itself is the authority on.
+    """Return the OS-specific stat columns, in TUI order (v4 ``define_headers_from_os``).
+
+    Mirrors ``glances.outputs.curses_renderer``'s copy of the same logic — kept here, not imported from
+    there, so the model does not depend on the presentation layer for a fact the model itself is the
+    authority on.
     """
     base = ["user", "system"]
     p = sys.platform

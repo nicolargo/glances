@@ -50,8 +50,10 @@ def _linux_os_release() -> str:
 
 
 def _linux_distro() -> str:
-    """Best-effort Linux distribution string (platform.linux_distribution was
-    removed in Python 3.8 — fall back to /etc/os-release)."""
+    """Best-effort Linux distribution string.
+
+    platform.linux_distribution was removed in Python 3.8 — fall back to /etc/os-release.
+    """
     legacy = getattr(platform, "linux_distribution", None)
     if callable(legacy):
         try:

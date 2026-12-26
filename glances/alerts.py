@@ -300,9 +300,9 @@ class GlancesAlerts:
         return result
 
     def is_initializing(self) -> bool:
-        """Return ``True`` only while the alert engine *cannot have produced any
-        event yet* — i.e. no plugin has finished its warmup window. Concretely,
-        ``True`` iff either:
+        """Return ``True`` only while the alert engine *cannot have produced any event yet*.
+
+        That is: no plugin has finished its warmup window. Concretely, ``True`` iff either:
 
         - **No ingestion has happened.** Scheduler has not yet completed
           a first tick (``_plugin_cycles`` empty).
@@ -481,7 +481,8 @@ class GlancesAlerts:
 
         No-op when no engine is wired or the user has selected a manual sort
         key (``auto_sort`` False). ``set_sort_key(key, auto=True)`` keeps
-        auto-sort enabled — only the manual hotkeys turn it off."""
+        auto-sort enabled — only the manual hotkeys turn it off.
+        """
         engine = self._process_engine
         if engine is None or not getattr(engine, "auto_sort", False):
             return

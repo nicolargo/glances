@@ -32,8 +32,7 @@ except ImportError as e:
 
 
 class ThreadScanner(threading.Thread):
-    """
-    Specific thread for the port/web scanner.
+    """Specific thread for the port/web scanner.
 
     stats is a list of dict
     """

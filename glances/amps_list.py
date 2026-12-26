@@ -210,8 +210,10 @@ class AmpsList:
         return list(self._amps.values())
 
     def _get_processlist(self) -> list[dict[str, Any]]:
-        """Read the shared process engine. Read-only — refreshing it is
-        `processcount`'s job, exactly as in v4."""
+        """Read the shared process engine.
+
+        Read-only — refreshing it is `processcount`'s job, exactly as in v4.
+        """
         try:
             raw = glances_processes.get_list()
         except Exception as e:

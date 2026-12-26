@@ -6,9 +6,7 @@
 # SPDX-License-Identifier: LGPL-3.0-only
 #
 
-r"""
-SystemV AMP
-===========
+r"""SystemV AMP.
 
 Monitor the state of the System V init system and service.
 

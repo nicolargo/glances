@@ -32,8 +32,9 @@ _skipped_devices = set()
 
 
 class _SkippedDeviceFilter(logging.Filter):
-    """Filter root logging.exception() calls: pySMART has no named logger and
-    repeats device tracebacks on every refresh (#3806).
+    """Filter root logging.exception() calls.
+
+    pySMART has no named logger and repeats device tracebacks on every refresh (#3806).
     """
 
     def filter(self, record):

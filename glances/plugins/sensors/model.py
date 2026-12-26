@@ -191,9 +191,10 @@ class PluginModel(GlancesPluginBase[list]):
         self._stats.sort(key=lambda r: natural_keys(str(r.get("label", ""))))
 
     def _apply_aliases(self, rows: list) -> None:
-        """Relabel rows from `self._alias_map` (base class, built once at
-        construction from `[sensors] alias=<label>:<name>,...` — same parser
-        every other collection plugin uses, see `base._read_alias()`).
+        """Relabel rows from `self._alias_map`.
+
+        The map is built once at construction by the base class from `[sensors] alias=<label>:<name>,...` —
+        same parser every other collection plugin uses, see `base._read_alias()`.
 
         Only the parsing is shared: sensors still rewrites `label` in place
         (never publishes the generic per-item `alias` field — see

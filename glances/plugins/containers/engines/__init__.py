@@ -10,8 +10,7 @@ from typing import Any, Protocol
 
 
 class ContainerEngineMonitor(Protocol):
-    """
-    Abstraction for any container engine monitor that needs to be supported by glances
+    """Abstraction for any container engine monitor that needs to be supported by glances
 
     Each Monitor instance would be monitoring one instance of an engine. A system may contain multiple engine instances
     running parallely

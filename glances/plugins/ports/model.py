@@ -133,8 +133,9 @@ class PluginModel(GlancesPluginBase[list]):
         self._scan_timer: Timer = Timer(self._scan_interval)
 
     def _resolve_scan_interval(self, config) -> float:
-        """Seconds between two full scans, from `[ports] refresh` (or the
-        `refresh_time` alias), else `DEFAULT_REFRESH_TIME` (30).
+        """Seconds between two full scans.
+
+        From `[ports] refresh` (or the `refresh_time` alias), else `DEFAULT_REFRESH_TIME` (30).
 
         The scan runs on this configured cadence while the display is refreshed
         on the global cadence (SCHEDULE_AT_GLOBAL_REFRESH). This plugin resolves
@@ -233,13 +234,15 @@ class PluginModel(GlancesPluginBase[list]):
 
     @staticmethod
     def _web_level(item: dict[str, Any]) -> str:
-        """Level for a web item. Mirrors v4 `get_conds_if_url`, except that a
-        `None` status resolves to `careful` instead of `critical` (design §5.3):
-        v4's last-truthy-wins painted every URL red for the whole first refresh
+        """Level for a web item.
+
+        Mirrors v4 `get_conds_if_url`, except that a `None` status resolves to `careful` instead of
+        `critical` (design §5.3): v4's last-truthy-wins painted every URL red for the whole first refresh
         window, before any scan had run.
 
         A healthy URL (OK HTTP code, response within threshold) resolves to
-        `"ok"` — v4's `'OK'` = green (see `_port_level`)."""
+        `"ok"` — v4's `'OK'` = green (see `_port_level`).
+        """
         status = item.get("status")
         if status is None:
             return "careful"  # not scanned yet → rendered as `Scanning`
@@ -289,8 +292,9 @@ class PluginModel(GlancesPluginBase[list]):
             self._levels[indice] = {"status": {"level": level, "prominent": False}}
 
     def _recognises_threshold_key(self, remainder: str) -> bool:
-        """Recognise the `port_<N>_rtt_warning` / `web_<N>_rtt_warning` shapes
-        `GlancesPortsList`/`GlancesWebList` read themselves.
+        """Recognise the `port_<N>_rtt_warning` / `web_<N>_rtt_warning` shapes.
+
+        `GlancesPortsList`/`GlancesWebList` read them themselves.
 
         `ports` declares no `watched: True` field (`status` is a
         heterogeneous union with a bespoke level ladder, see

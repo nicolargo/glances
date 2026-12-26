@@ -203,7 +203,8 @@ def compute_level_categorical(
     value: Any,
     mapping: dict[str, set[str]],
 ) -> Level | None:
-    """Return the alert level whose value-set contains ``value``, or
+    """Return the alert level whose value-set contains ``value``.
+
     ``None`` when ``value`` belongs to **no** configured bucket.
 
     Args:

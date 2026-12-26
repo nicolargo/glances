@@ -79,9 +79,11 @@ def _os_headers() -> list[str]:
 
 
 def _resolve_stat_fields(payload: dict[str, Any]) -> list[str]:
-    """Column order for this cycle: the model's published ``stat_fields``
-    when present (the contract `max_cpu_display` already uses), else the
-    ``_os_headers()`` fallback for a payload from an older server."""
+    """Column order for this cycle.
+
+    The model's published ``stat_fields`` when present (the contract `max_cpu_display` already uses),
+    else the ``_os_headers()`` fallback for a payload from an older server.
+    """
     fields = payload.get("stat_fields")
     if isinstance(fields, list) and fields and all(isinstance(f, str) for f in fields):
         return list(fields)
@@ -137,8 +139,10 @@ def _build_data_row(
 
 
 def _core_levels(levels_index: Any, cpu_number: Any) -> dict[str, Any]:
-    """One core's ``{column: level}``. ``_levels`` is keyed by the raw
-    ``cpu_number`` in process and by its string once through JSON."""
+    """One core's ``{column: level}``.
+
+    ``_levels`` is keyed by the raw ``cpu_number`` in process and by its string once through JSON.
+    """
     if not isinstance(levels_index, dict):
         return {}
     entry = levels_index.get(cpu_number)

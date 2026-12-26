@@ -459,8 +459,9 @@ async def _all_info(request: Request) -> dict[str, Any]:
 
 
 async def _alert_incidents(request: Request) -> dict[str, Any]:
-    """The alert history collapsed into incidents — the same synthesis
-    the TUI's alert block paints (glances/alerts_incidents.py).
+    """The alert history collapsed into incidents.
+
+    The same synthesis the TUI's alert block paints (glances/alerts_incidents.py).
 
     Module-level rather than a closure inside `build_router()`, like
     `_all_info` above: that factory was already at ruff's complexity

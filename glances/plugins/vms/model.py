@@ -145,11 +145,11 @@ class PluginModel(GlancesPluginBase[list]):
 
     @staticmethod
     def _compute_memory_percent(vm: dict[str, Any]) -> None:
-        """Derive ``memory_percent`` from this VM's own ``memory_usage`` /
-        ``memory_total`` (v4 f8657a0a semantics — a percentage of that VM's
-        own limit, like ``containers``). ``None`` when ``memory_total`` is
-        zero, ``None``, or not a usable number — never a ZeroDivisionError,
-        never a fabricated 0%.
+        """Derive ``memory_percent`` from this VM's own ``memory_usage`` / ``memory_total``.
+
+        v4 f8657a0a semantics — a percentage of that VM's own limit, like ``containers``. ``None`` when
+        ``memory_total`` is zero, ``None``, or not a usable number — never a ZeroDivisionError, never a
+        fabricated 0%.
         """
         try:
             total = float(vm.get("memory_total"))

@@ -140,8 +140,10 @@ def modules_list() -> str:
 
 
 def _dialable_host(host: str) -> str:
-    """The bind address as a client would type it in a URL: a wildcard bind
-    is not somewhere a client can go, so it becomes localhost; IPv6 is bracketed."""
+    """The bind address as a client would type it in a URL.
+
+    A wildcard bind is not somewhere a client can go, so it becomes localhost; IPv6 is bracketed.
+    """
     target = "localhost" if host in ("0.0.0.0", "::", "") else host
     return f"[{target}]" if ":" in target else target
 
@@ -856,9 +858,10 @@ def _console_handlers() -> list[logging.StreamHandler]:
 
 
 def setup_logging(debug: bool, server: bool = False) -> None:
-    """Configure logging from v4's own configuration: a rotating file handler
-    that takes everything, plus a console handler whose level depends on
-    whether a curses TUI is going to own the terminal.
+    """Configure logging from v4's own configuration.
+
+    A rotating file handler takes everything, plus a console handler whose level depends on whether a
+    curses TUI is going to own the terminal.
 
     **In TUI mode the console threshold is not a preference, it is a
     correctness requirement.** stderr *is* the terminal curses is painting, so
@@ -1585,9 +1588,11 @@ def run_browser(args: argparse.Namespace, config: GlancesConfig) -> int:
 
 
 def _ask_browser_password(server: Any, username: str) -> str | None:
-    """The prompt names where the password goes, not only the alias: a Zeroconf
-    announcement can claim any name (audit A7). Plain HTTP is said before the
-    prompt, on the terminal: client.py's WARNING is in the log only."""
+    """Name where the password goes in the prompt, not only the alias.
+
+    A Zeroconf announcement can claim any name (audit A7). Plain HTTP is said before the prompt, on the
+    terminal: client.py's WARNING is in the log only.
+    """
     from urllib.parse import urlsplit
 
     from glances.client import parse_target

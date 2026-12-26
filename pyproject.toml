@@ -165,6 +165,9 @@ select = [
   "UP", # pyupgrde
   "C4", # flake8-comprehensions
   "RET", # flake8-return
+  "D205", # pydocstyle: blank line after the summary
+  "D209", # pydocstyle: closing quotes on their own line
+  "D212", # pydocstyle: summary on the first line
   #    "PL",
   #    "FBT", # flake8-boolean-trap
   #    "RUF", # Ruff-specific rules
@@ -251,6 +254,11 @@ exclude = [
 
 # Allow unused variables when underscore-prefixed.
 dummy-variable-rgx = "^(_+|(_+[a-zA-Z0-9_]*[a-zA-Z0-9]+?))$"
+
+[tool.ruff.lint.per-file-ignores]
+# Docstring layout is only enforced on the application code
+"tests/**" = ["D205", "D209", "D212"]
+"tests-data/**" = ["D205", "D209", "D212"]
 
 [tool.ruff.lint.mccabe]
 # Unlike Flake8, default to a complexity level of 10.

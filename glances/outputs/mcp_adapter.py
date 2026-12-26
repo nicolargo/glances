@@ -219,8 +219,9 @@ class McpStatsAdapter:
         return McpPluginView(plugin_name=name, plugin=plugin)
 
     def get_alert_incidents(self) -> dict[str, Any] | None:
-        """Return the ``/api/5/alert/incidents`` envelope, or ``None`` without
-        an alerts pipeline (REST answers 404 there).
+        """Return the ``/api/5/alert/incidents`` envelope.
+
+        ``None`` without an alerts pipeline (REST answers 404 there).
 
         Unlike the synthetic ``alert`` view (the raw transition log), this is
         the engine's own account of what is ACTIVE: the log is a bounded ring

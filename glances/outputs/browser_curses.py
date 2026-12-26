@@ -81,9 +81,11 @@ def _pad(text: str, width: int) -> str:
 
 
 def display_name(server: ServerEntry, width: int | None = None) -> str:
-    """The NAME cell: the alias, else the name. A discovered server says so, with
-    the address it was seen at, since anyone can announce under any name
-    (security audit 2026-10-17, A7). `width` truncates the alias, never the address."""
+    """The NAME cell: the alias, else the name.
+
+    A discovered server says so, with the address it was seen at, since anyone can announce under any
+    name (security audit 2026-10-17, A7). `width` truncates the alias, never the address.
+    """
     if server.source != "zeroconf":
         return server.alias or server.name
     suffix = f" (zeroconf {server.name})"

@@ -438,8 +438,9 @@ def normalise_url_prefix(raw: Any) -> str:
 
 
 class _UrlPrefixMiddleware:
-    """`[outputs] url_prefix` (v4): serve every route under the prefix, for a
-    reverse proxy that forwards the path as it received it.
+    """`[outputs] url_prefix` (v4): serve every route under the prefix.
+
+    For a reverse proxy that forwards the path as it received it.
 
     Pure ASGI. The prefix becomes the request's `root_path`: Starlette's routing,
     the static files and the MCP mount strip it, FastAPI prefixes the API doc

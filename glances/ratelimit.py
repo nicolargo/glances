@@ -61,9 +61,11 @@ EXEMPT_PATHS: frozenset[str] = frozenset({"/status", "/healthz"})
 
 
 def route_path(scope: dict[str, Any]) -> str:
-    """The request path as the routes see it: without the `root_path` that
-    `[outputs] url_prefix` sets, as Starlette's routing strips it. Every check
-    of a path against a fixed set (probes, token route) must use this."""
+    """The request path as the routes see it.
+
+    Without the `root_path` that `[outputs] url_prefix` sets, as Starlette's routing strips it. Every
+    check of a path against a fixed set (probes, token route) must use this.
+    """
     path: str = scope["path"]
     root_path: str = scope.get("root_path", "")
     if root_path and path.startswith(root_path) and path[len(root_path) : len(root_path) + 1] in ("", "/"):

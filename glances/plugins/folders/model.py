@@ -79,10 +79,10 @@ class PluginModel(GlancesPluginBase[list]):
         self._folders = FolderList(config, default_refresh=self._resolve_default_refresh(config))
 
     def _resolve_default_refresh(self, config: Any) -> float:
-        """Seconds between two walks of a folder without its own refresh:
-        `[folders] refresh` (or the `refresh_time` alias), else
-        `DEFAULT_REFRESH_TIME`. The scheduler does not read the key for this
-        plugin (SCHEDULE_AT_GLOBAL_REFRESH).
+        """Seconds between two walks of a folder without its own refresh.
+
+        `[folders] refresh` (or the `refresh_time` alias), else `DEFAULT_REFRESH_TIME`. The scheduler does
+        not read the key for this plugin (SCHEDULE_AT_GLOBAL_REFRESH).
         """
         for key in ("refresh", "refresh_time"):
             try:

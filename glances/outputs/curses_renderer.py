@@ -217,7 +217,8 @@ class PluginBlock:
         """Max printable width across rows.
 
         One space separates adjacent cells, except a ``glue`` cell which is
-        painted flush against the previous one (no separator)."""
+        painted flush against the previous one (no separator).
+        """
 
         def row_width(row: Row) -> int:
             text = sum(len(c.text) for c in row.cells)
@@ -442,11 +443,11 @@ def _resolve_primary_key(fields_desc: dict[str, dict[str, Any]]) -> str | None:
 
 
 def _align_two_column_table(rows: list[Row]) -> list[Row]:
-    """Pad each row's two cells for table-style alignment:
-    column 0 (label) left-aligned, column 1 (value) right-aligned.
-    Column widths auto-fit to the widest content. Padding is baked into
-    the cell text so the painter's natural one-space cell gap separates
-    the columns.
+    """Pad each row's two cells for table-style alignment.
+
+    Column 0 (label) is left-aligned, column 1 (value) right-aligned. Column widths auto-fit to the
+    widest content. Padding is baked into the cell text so the painter's natural one-space cell gap
+    separates the columns.
     """
     if not rows:
         return rows
@@ -480,10 +481,10 @@ def _align_two_column_table(rows: list[Row]) -> list[Row]:
 
 
 def _align_multi_column_table(rows: list[Row]) -> list[Row]:
-    """Pad each row's cells for multi-column table alignment:
-    column 0 (primary key / plugin name header) left-aligned, every other
-    column right-aligned. Column widths auto-fit to the widest content
-    across all rows.
+    """Pad each row's cells for multi-column table alignment.
+
+    Column 0 (primary key / plugin name header) is left-aligned, every other column right-aligned.
+    Column widths auto-fit to the widest content across all rows.
     """
     if not rows:
         return rows
@@ -512,8 +513,10 @@ def _align_multi_column_table(rows: list[Row]) -> list[Row]:
 
 
 def _format_alert_time(ts: str, now: datetime | None = None) -> str:
-    """Convert an ISO-8601 timestamp (UTC, as emitted by `GlancesAlerts._build_event`)
-    to a local ``YY-MM-DD HH:MM:SS`` string (17 columns, the TIME column width).
+    """Convert an ISO-8601 timestamp to a local ``YY-MM-DD HH:MM:SS`` string.
+
+    The input is UTC, as emitted by `GlancesAlerts._build_event`; the output is 17 columns, the TIME
+    column width.
 
     Naive timestamps (no tz suffix) are assumed UTC — matches what
     ``_build_event`` produces. Unparseable input falls back to the raw
@@ -636,8 +639,9 @@ def _humanise_target(plugin: Any, key: Any, field: Any) -> str:
 
 
 def _alert_block_height(n_incidents: int, quota: int) -> int:
-    """Row cost of the alert block — kept in lock-step with what
-    `render_alert_block` actually emits, so `plan_right_column.cost()` never
+    """Row cost of the alert block.
+
+    Kept in lock-step with what `render_alert_block` actually emits, so `plan_right_column.cost()` never
     drifts from the painter (design §5, §10).
 
     Mirrors `render_alert_block`'s own collapse rules exactly:
@@ -1067,8 +1071,10 @@ def plan_right_column(
     }
 
     def cost(candidate: dict[str, int]) -> int:
-        """Rows occupied by `candidate` — mirrors `_paint_sidebar`: the sum of
-        the visible block heights plus one blank line between blocks."""
+        """Rows occupied by `candidate`.
+
+        Mirrors `_paint_sidebar`: the sum of the visible block heights plus one blank line between blocks.
+        """
         vms_q, containers_q = _split_workloads(candidate["workloads"], n_vms, n_containers)
         heights: list[int] = []
         if n_vms and vms_q:
@@ -1089,8 +1095,7 @@ def plan_right_column(
         return sum(heights) + max(0, len(heights) - 1)
 
     def shrink(key: str, lowest: int) -> None:
-        """Take rows from `key` one at a time, down to `lowest`, while the
-        layout still overflows."""
+        """Take rows from `key` one at a time, down to `lowest`, while the layout still overflows."""
         while state[key] > lowest and cost(state) > body_height:
             state[key] -= 1
 
@@ -1138,7 +1143,8 @@ def _accepts_view(fn: Callable[..., Any]) -> bool:
     """True if ``fn`` can receive the optional ``view`` keyword.
 
     Either it declares a ``view`` parameter explicitly or it captures
-    ``**kwargs``. Inspection failures default to False (call with two args)."""
+    ``**kwargs``. Inspection failures default to False (call with two args).
+    """
     try:
         params = inspect.signature(fn).parameters
     except (ValueError, TypeError):  # pragma: no cover — builtins / C funcs

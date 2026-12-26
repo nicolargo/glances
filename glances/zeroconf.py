@@ -128,9 +128,11 @@ def _alias(service_name: str) -> str:
 
 
 def _is_routable(address: str) -> bool:
-    """A unicast address the browser may poll: an announcement is not trusted to
-    point it at loopback, link-local (169.254.169.254), multicast, 0.0.0.0,
-    broadcast or a reserved range (security audit 2026-10-17, B-19)."""
+    """A unicast address the browser may poll.
+
+    An announcement is not trusted to point it at loopback, link-local (169.254.169.254), multicast,
+    0.0.0.0, broadcast or a reserved range (security audit 2026-10-17, B-19).
+    """
     try:
         ip = ipaddress.ip_address(address)
     except ValueError:

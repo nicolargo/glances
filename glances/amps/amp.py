@@ -6,8 +6,7 @@
 # SPDX-License-Identifier: LGPL-3.0-only
 #
 
-"""
-I am your father...
+"""I am your father...
 
 ...for all Glances Application Monitoring Processes (AMP).
 

@@ -6,9 +6,7 @@
 # SPDX-License-Identifier: LGPL-3.0-only
 #
 
-r"""
-Default AMP
-=========
+r"""Default AMP.
 
 Monitor a process by executing a command line. This is the default AMP's behavior
 if no AMP script is found.

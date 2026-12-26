@@ -12,16 +12,13 @@ from glances.logger import logger
 
 
 class ThreadedIterableStreamer:
-    """
-    Utility class to stream an iterable using a background / daemon Thread
+    """Utility class to stream an iterable using a background / daemon Thread
 
     Use `ThreadedIterableStreamer.stats` to access the latest streamed results
     """
 
     def __init__(self, iterable, initial_stream_value=None, sleep_duration=0.1):
-        """
-        iterable: an Iterable instance that needs to be streamed
-        """
+        """iterable: an Iterable instance that needs to be streamed"""
         self._iterable = iterable
         # Iterable results are stored here
         self._raw_result = initial_stream_value

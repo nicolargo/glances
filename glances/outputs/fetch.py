@@ -202,10 +202,12 @@ class FetchUI:
 
 
 def render(template_text: str, gl: Any, ui: FetchUI) -> str:
-    """Render the template in a sandbox (a shared template must not reach
-    `os` through `__globals__`, security audit 2026-10-17, I-8), then replace
-    the control characters a stat value (a process name, a mount point) may
-    carry by '?', the colour escapes painted by `ui` excepted (B-15)."""
+    """Render the template in a sandbox, then replace the control characters.
+
+    A shared template must not reach `os` through `__globals__` (security audit 2026-10-17, I-8). The
+    control characters a stat value (a process name, a mount point) may carry are replaced by '?', the
+    colour escapes painted by `ui` excepted (B-15).
+    """
     env = jinja2.sandbox.SandboxedEnvironment(
         undefined=jinja2.StrictUndefined, autoescape=False, keep_trailing_newline=True
     )  # noqa: S701 -- terminal text, not HTML

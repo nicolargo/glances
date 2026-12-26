@@ -243,8 +243,11 @@ class AsyncScheduler:
         return glob if glob > 0 else _DEFAULT_REFRESH_TIME
 
     def _export_refresh_time(self) -> float:
-        """Cadence of the export loop. Delegates to the export layer so the
-        exporters and the loop never read `[export] refresh` differently."""
+        """Cadence of the export loop.
+
+        Delegates to the export layer so the exporters and the loop never read `[export] refresh`
+        differently.
+        """
         from glances.exports.export_base import resolve_export_refresh
 
         return resolve_export_refresh(self.config, self._global_refresh_time())

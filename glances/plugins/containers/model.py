@@ -222,8 +222,9 @@ class PluginModel(GlancesPluginBase[list]):
 
     @staticmethod
     def _reconcile_memory(container: dict[str, Any]) -> None:
-        """Compute the three memory surfaces from the engine's nested
-        ``memory`` dict (design §6.1, three-surface decision):
+        """Compute the three memory surfaces from the engine's nested ``memory`` dict.
+
+        Design §6.1, three-surface decision:
 
         - ``memory_usage``          — LEFT UNTOUCHED (v4 export value set by
           the engine's ``generate_stats``). Feeds export / REST.
@@ -243,15 +244,17 @@ class PluginModel(GlancesPluginBase[list]):
 
     @staticmethod
     def _sort(stats: list[dict[str, Any]]) -> list[dict[str, Any]]:
-        """Faithful reimplementation of v4 ``sort_docker_stats`` — sort by the
-        process engine's active sort key so containers track the process sort.
+        """Faithful reimplementation of v4 ``sort_docker_stats``.
+
+        Sorts by the process engine's active sort key so containers track the process sort.
 
         ``glances_processes.sort_key`` is read fresh every cycle (dynamic
         default preserved: ``auto`` resolves to cpu/mem per load before the
         getter returns — never hardcode a static key). The map resolves the
         dynamically-selected key to a container column; the fallback tuple is
         only the column mapping for genuinely unmapped keys, not a static
-        sort key."""
+        sort key.
+        """
         sort_by, sort_by_secondary = {
             "memory_percent": ("memory_usage", "cpu_percent"),
             "name": ("name", "cpu_percent"),

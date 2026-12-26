@@ -129,10 +129,9 @@ class RockchipNPU:
         return model if model else "Rockchip NPU"
 
     def parse_rknpu_load(self, content: str) -> int | None:
-        """
-        Parse the content of the rknpu load file.
-        Return average load across all cores.
-        0% means idle, 100% means full load.
+        """Parse the content of the rknpu load file.
+
+        Return average load across all cores. 0% means idle, 100% means full load.
 
         Supports two formats:
         - Multi-core (e.g. RK3588): "NPU load: Core0: 45%, Core1: 32%, Core2: 0%,"

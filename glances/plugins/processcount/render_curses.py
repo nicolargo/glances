@@ -58,7 +58,8 @@ def _count_text(total: int, view: dict[str, Any] | None) -> str:
 def _sort_indicator_cell(view: dict[str, Any]) -> Cell | None:
     """Build the v4-style ``Threads/Programs sorted [automatically] by X`` cell.
 
-    Returns ``None`` when no view is supplied (export / no TUI context)."""
+    Returns ``None`` when no view is supplied (export / no TUI context).
+    """
     if not view:
         return None
     prefix = "Programs" if view.get("programs") else "Threads"

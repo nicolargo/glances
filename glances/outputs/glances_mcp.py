@@ -195,8 +195,10 @@ class GlancesMcpServer:
         return self._mcp.streamable_http_app()
 
     def run_session_manager(self):
-        """Async context manager running the Streamable HTTP sessions
-        (to be entered once, after `get_streamable_http_app`)."""
+        """Async context manager running the Streamable HTTP sessions.
+
+        To be entered once, after `get_streamable_http_app`.
+        """
         return self._mcp.session_manager.run()
 
     # ------------------------------------------------------------------

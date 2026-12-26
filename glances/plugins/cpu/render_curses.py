@@ -50,9 +50,10 @@ def _stat_cells(payload: dict[str, Any], fields_desc: dict[str, dict[str, Any]],
 
 
 def _ctx_sw_value_cell(payload: dict[str, Any], fields_desc: dict[str, dict[str, Any]], key: str) -> Cell:
-    """Render a counter rate (ctx_switches, interrupts, ...) as a short
-    K/M-scaled number (matches v4's `auto_unit + min_symbol` for these
-    fields). Falls back to the unit-driven formatter otherwise.
+    """Render a counter rate (ctx_switches, interrupts, ...) as a short K/M-scaled number.
+
+    Matches v4's `auto_unit + min_symbol` for these fields. Falls back to the unit-driven formatter
+    otherwise.
     """
     if key not in payload or payload.get(key) is None:
         return Cell(text="-")

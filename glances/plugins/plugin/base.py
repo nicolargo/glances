@@ -216,7 +216,8 @@ class GlancesPluginBase(Generic[T], ABC):
         Classmethod on purpose: ``main.discover_plugins()`` calls it
         BEFORE instantiating the plugin, so that a disabled plugin never
         pays its construction cost (``ports`` builds its scan list and
-        starts a scanner thread in ``__init__``)."""
+        starts a scanner thread in ``__init__``).
+        """
         return bool(config.get(cls.plugin_name, "disable", cls.DISABLED_BY_DEFAULT))
 
     # ----------------------------------------------------------- construction
@@ -910,8 +911,9 @@ class GlancesPluginBase(Generic[T], ABC):
         return out
 
     def _scan_pk_override_fields(self) -> set[str]:
-        """Return the set of watched field names that have **at least one**
-        ``<pk>_<field>_<level>`` key configured in the plugin's section.
+        """Return the set of watched field names that have a per-pk override.
+
+        That is, **at least one** ``<pk>_<field>_<level>`` key configured in the plugin's section.
 
         Used to short-circuit the per-item ``read_thresholds*`` re-read
         when no operator has configured per-pk overrides — the common
@@ -1201,8 +1203,9 @@ class GlancesPluginBase(Generic[T], ABC):
         )
 
     def _remove_parameters(self) -> None:
-        """Filter out fields not declared in `fields_description` and strip
-        internal keys (`_*`). Implemented in the base class — never override.
+        """Filter out fields not declared in `fields_description` and strip internal keys (`_*`).
+
+        Implemented in the base class — never override.
         """
         allowed = self._allowed_field_names
 

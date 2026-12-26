@@ -6,9 +6,7 @@
 # SPDX-License-Identifier: LGPL-3.0-only
 #
 
-r"""
-Nginx AMP
-=========
+r"""Nginx AMP.
 
 Monitor the Nginx process using the status page.
 

@@ -141,8 +141,10 @@ def render(
     fields_desc: dict[str, dict[str, Any]] | None = None,
     view: dict[str, Any] | None = None,
 ) -> list[Row]:
-    """Render the vms plugin's column-header + per-VM rows (no title row, for
-    consistency with the containers plugin)."""
+    """Render the vms plugin's column-header + per-VM rows.
+
+    No title row, for consistency with the containers plugin.
+    """
     items: list[dict[str, Any]] = []
     if isinstance(payload, dict):
         raw = payload.get("data")
