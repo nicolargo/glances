@@ -23,7 +23,7 @@ An Eye on your System
     :target: https://github.com/nicolargo/glances/
     :alt: Github stars
 
-.. |docker| image:: https://img.shields.io/docker/pulls/nicolargo/glances
+.. |docker| image:: https://img.shields.io/docker/pulls/nicolargo/glances?style=plastic
     :target: https://hub.docker.com/r/nicolargo/glances/
     :alt: Docker pull
 
