@@ -187,11 +187,15 @@ class GlancesExportBase(ABC):
 
     @staticmethod
     def parse_tags(tags: str | None) -> dict[str, str]:
-        """Parse ``foo:bar,spam:eggs`` into a dict. Returns {} on malformed input."""
+        """Parse ``foo:bar,spam:eggs`` into a dict. Returns {} on malformed input.
+
+        Spaces around a name or a value are dropped, and so is an empty entry
+        (``foo:bar,``).
+        """
         if not tags:
             return {}
         try:
-            return dict(x.split(":", 1) for x in tags.split(","))
+            return {k.strip(): v.strip() for k, v in (x.split(":", 1) for x in tags.split(",") if x.strip())}
         except ValueError:
             logger.info("Invalid tags passed: %s", tags)
             return {}
