@@ -203,6 +203,12 @@ Glances filter syntax is the following (examples):
   *python* (regexp)
 - ``username:nicolargo``: Processes of nicolargo user (key:regexp)
 - ``cmdline:\/usr\/bin.*``: Processes starting by */usr/bin*
+- ``username:(?!root$).*``: Processes of all the users but root
+
+The Web UI has the same filter: press ``F4``, or click on the funnel in the
+``USER`` or ``Command`` header, then type the filter and press ``Enter``.
+It only applies to the page where it is set. The ``E`` key and the
+``Erase`` button remove it.
 
 Process focus
 -------------
