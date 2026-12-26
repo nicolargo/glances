@@ -80,11 +80,8 @@ jobs:
         run: |
           cd dist/glances
           ./glances --version
-          # On Windows, --stop-after ends with the exit code 2 (os.kill(SIGINT)
-          # terminates the process there): only the output is checked.
-          ./glances --stdout cpu.total,mem.percent --stop-after 2 > "$RUNNER_TEMP/stdout.txt" || [ "$RUNNER_OS" = "Windows" ]
-          grep "mem.percent: [0-9]" "$RUNNER_TEMP/stdout.txt"
-          ./glances --export csv --export-csv-file "$RUNNER_TEMP/glances.csv" --quiet --stop-after 5 || [ "$RUNNER_OS" = "Windows" ]
+          ./glances --stdout cpu.total,mem.percent --stop-after 2
+          ./glances --export csv --export-csv-file "$RUNNER_TEMP/glances.csv" --quiet --stop-after 5
           test -s "$RUNNER_TEMP/glances.csv"
           ./glances -w -B 127.0.0.1 -p 61999 &
           curl --silent --show-error --fail --retry 20 --retry-delay 1 --retry-connrefused \
