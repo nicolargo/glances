@@ -399,3 +399,44 @@ def test_hidden_kernel_threads_are_not_read(processes, kworker_and_sshd):
     processes.no_kernel_threads = True
     assert [proc['name'] for proc in processes.build_process_list(_ATTRS)] == ['sshd']
     assert kworker.asked == []
+
+
+@pytest.fixture
+def init_and_nginx(monkeypatch, tmp_path):
+    _only_linux(monkeypatch)
+    _fake_proc_stat(monkeypatch, tmp_path, {1: '', 9: ''})
+    procs = [_CountingProcess(1, 'init'), _CountingProcess(9, 'nginx')]
+    _fake_process_iter(monkeypatch, procs)
+    return procs
+
+
+def test_is_running_is_asked_again_only_when_the_pid_is_used_again(processes, init_and_nginx, tmp_path):
+    init, nginx = init_and_nginx
+    for _ in range(3):
+        assert [proc['name'] for proc in processes.build_process_list(_ATTRS)] == ['init', 'nginx']
+    assert [p.calls for p in init_and_nginx] == [1, 1]
+
+    # Another process gets the PID of nginx: its /proc/<pid> is a new folder
+    (tmp_path / 'new').mkdir()
+    (tmp_path / '9').rename(tmp_path / 'old')
+    (tmp_path / 'new').rename(tmp_path / '9')
+    nginx._running = False
+    for _ in range(2):
+        assert [proc['name'] for proc in processes.build_process_list(_ATTRS)] == ['init']
+    assert [p.calls for p in init_and_nginx] == [1, 3]
+
+
+def test_a_process_without_proc_folder_is_dropped(processes, init_and_nginx, tmp_path):
+    _, nginx = init_and_nginx
+    processes.build_process_list(_ATTRS)
+    (tmp_path / '9').rename(tmp_path / 'gone')
+    nginx._running = False
+    assert [proc['name'] for proc in processes.build_process_list(_ATTRS)] == ['init']
+
+
+def test_is_running_is_always_asked_when_there_is_no_proc_folder(processes, init_and_nginx, monkeypatch):
+    # As on macOS and Windows
+    monkeypatch.setattr(glances.processes, 'LINUX', False)
+    for _ in range(3):
+        processes.build_process_list(_ATTRS)
+    assert [p.calls for p in init_and_nginx] == [3, 3]
