@@ -32,6 +32,9 @@ VIRSH_INFO_OPTIONS = 'list --all'
 VIRSH_DOMAIN_STATS_ARGS = ('domstats', '--nowait')
 VIRSH_DOMAIN_TITLE_ARGS = ('desc', '--title')
 VIRSH_TIMEOUT_SECONDS = 10
+# virsh translates its output, VM states included. UTF-8 is kept for the VM names, and
+# LANGUAGE is cleared because it still selects a translation under C.UTF-8.
+VIRSH_LOCALE = {'LC_ALL': 'C.UTF-8', 'LANGUAGE': ''}
 import_virsh_error_tag = not os.path.exists(VIRSH_PATH) or not os.access(VIRSH_PATH, os.X_OK)
 
 
@@ -43,7 +46,9 @@ def _run_virsh(args):
     Returns the decoded stdout on success, empty string on any failure.
     """
     try:
-        result = subprocess_run(args, capture_output=True, timeout=VIRSH_TIMEOUT_SECONDS)
+        result = subprocess_run(
+            args, capture_output=True, timeout=VIRSH_TIMEOUT_SECONDS, env={**os.environ, **VIRSH_LOCALE}
+        )
     except (OSError, TimeoutExpired):
         return ''
     if result.returncode != 0:
