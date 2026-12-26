@@ -112,6 +112,11 @@ def test_disabled_by_default(config):
     assert PluginModel.is_disabled(config) is True
 
 
+def test_all_is_read_as_a_boolean(store, tmp_path, monkeypatch):
+    plugin = PluginModel(store, _cfg_with(tmp_path, monkeypatch, "[vms]\nall=on\n"))
+    assert plugin._all_tag() is True
+
+
 # ---------------------------------------------------------- engine merge
 
 

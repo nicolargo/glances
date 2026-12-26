@@ -219,6 +219,14 @@ def is_admin():
         return os.getuid() == 0
 
 
+def is_true(value):
+    """Return True if a boolean configuration value is set to true, 1, yes or on."""
+    if isinstance(value, (int, float)):
+        # An AMP option such as `enable=1` is loaded as a float
+        return value == 1
+    return str(value).strip().lower() in ('true', '1', 'yes', 'on')
+
+
 def key_exist_value_not_none(k, d):
     # Return True if:
     # - key k exists

@@ -21,7 +21,7 @@ The return string is a string with one or more line (\n between lines).
 If the *one_line* var is true then the AMP will be displayed in one line.
 """
 
-from glances.globals import u
+from glances.globals import is_true, u
 from glances.logger import logger
 from glances.timer import Timer
 
@@ -125,10 +125,7 @@ class GlancesAmp:
 
     def enable(self):
         """Return True|False if the AMP is enabled in the configuration file (enable=true|false)."""
-        ret = self.get('enable')
-        if ret is None:
-            return False
-        return ret.lower().startswith('true')
+        return is_true(self.get('enable'))
 
     def regex(self):
         """Return regular expression used to identified the current application."""
@@ -159,10 +156,7 @@ class GlancesAmp:
 
     def one_line(self):
         """Return True|False if the AMP should be displayed in one line (one_line=true|false)."""
-        ret = self.get('one_line')
-        if ret is None:
-            return False
-        return ret.lower().startswith('true')
+        return is_true(self.get('one_line'))
 
     def time_until_refresh(self):
         """Return time in seconds until refresh."""

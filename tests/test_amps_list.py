@@ -152,6 +152,22 @@ def test_config_keys_with_upper_case_letters_are_loaded(cfg):
     assert amp.regex() == ".*foo.*"
 
 
+@pytest.mark.parametrize(
+    ("value", "expected"),
+    [
+        ("yes", True),
+        ("1", True),
+        ("0", False),
+    ],
+)
+def test_enable_and_one_line_are_read_as_booleans(cfg, value, expected):
+    """`enable=1` dropped the AMP with a warning, `enable=yes` left it disabled."""
+    amps = AmpsList(cfg(f"[amp_foo]\nenable={value}\none_line={value}\nregex=.*foo.*\nrefresh=3\ncommand=echo\n"))
+    amp = amps._amps["foo"]
+    assert amp.enable() is expected
+    assert amp.one_line() is expected
+
+
 def test_invalid_amp_name_falls_back_to_the_default_module(cfg):
     amps = AmpsList(
         cfg(

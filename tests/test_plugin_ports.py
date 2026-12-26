@@ -138,6 +138,14 @@ def test_default_gateway_takes_indice_port_0(store_with, config_with, monkeypatc
     assert gateway["description"] == "DefaultGateway"
 
 
+def test_default_gateway_is_read_as_a_boolean(store_with, config_with, monkeypatch):
+    import glances.ports_list
+
+    monkeypatch.setattr(glances.ports_list, "get_default_gateway", lambda: "192.168.1.254")
+    p = _mk(store_with, config_with, {"port_default_gateway": "on"})
+    assert [i["indice"] for i in p._scan_list] == ["port_0"]
+
+
 def test_no_port_and_no_web_configured_yields_an_empty_scan_list(store_with, config_with):
     p = _mk(store_with, config_with, {"refresh": "60", "timeout": "3", "port_default_gateway": "False"})
     assert p._scan_list == []
