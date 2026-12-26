@@ -116,6 +116,11 @@ class PluginModel(GlancesPluginBase[list]):
                 continue
             row = dict(array)
             row["name"] = name
+            # pymdstat gives the disk counts as strings: "9" < "10" is false,
+            # so a ten disk array which lost one would be seen as healthy.
+            for key in ("used", "available"):
+                if row.get(key) is not None:
+                    row[key] = int(row[key])
             out.append(row)
         return out
 
