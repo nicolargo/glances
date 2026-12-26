@@ -124,6 +124,9 @@ class RemoteConnection:
         self._timeout = timeout
         self._session = requests.Session()
         self._session.verify = verify
+        if verify is False:
+            # urllib3 warns on every request, on the terminal: over the screen curses draws.
+            urllib3.disable_warnings(urllib3.exceptions.InsecureRequestWarning)
         # A discovered server is untrusted: following its redirects would let it
         # pick the URL requested, past `zeroconf._is_routable` (GHSA-jrpw-qg6j-vqv3).
         self._follow_redirects = follow_redirects

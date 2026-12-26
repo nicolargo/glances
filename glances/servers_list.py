@@ -169,10 +169,20 @@ class ServersPoller:
     servers away from them, CVE-2026-32634), or what the user typed.
     """
 
-    def __init__(self, servers: list[ServerEntry], config: Any, columns: list[Column]) -> None:
+    def __init__(
+        self,
+        servers: list[ServerEntry],
+        config: Any,
+        columns: list[Column],
+        username: str = "glances",
+        verify: bool | str = True,
+    ) -> None:
         self.servers = servers
         self.columns = columns
         self._config = config
+        # `-u` and `[client] ssl_verify`, as the client that opens a server uses them.
+        self._username = username
+        self._verify = verify
         self._timeout = float(config.get("client", "timeout", DEFAULT_TIMEOUT))
         self._connections: dict[str, RemoteConnection] = {}
         self._passwords: dict[str, str] = {}
@@ -199,8 +209,10 @@ class ServersPoller:
             base_url = parse_target(server.target)[0]
             conn = RemoteConnection(
                 base_url,
+                username=self._username,
                 password=self.password_for(server),
                 timeout=self._timeout,
+                verify=self._verify,
                 follow_redirects=server.source == "static",
             )
             self._connections[server.key] = conn
@@ -266,7 +278,7 @@ class ServersPoller:
         self._stop.set()
 
 
-def build_poller(config: Any) -> ServersPoller:
+def build_poller(config: Any, username: str = "glances", verify: bool | str = True) -> ServersPoller:
     """The static list of `[serverlist]` and its `columns`, ready to `start()`."""
     columns = parse_columns(str(config.get(SECTION, "columns", "") or DEFAULT_COLUMNS))
-    return ServersPoller(load_static_servers(config), config, columns)
+    return ServersPoller(load_static_servers(config), config, columns, username, verify)

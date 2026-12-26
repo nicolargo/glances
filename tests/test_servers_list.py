@@ -66,6 +66,7 @@ class _Network:
     def __init__(self, servers: dict[str, _Server]) -> None:
         self.servers = servers
         self.sent: list[tuple[str, Any]] = []
+        self.verify: list[bool | str] = []
 
     def session(self, base_url: str):
         network = self
@@ -102,6 +103,7 @@ def network(monkeypatch):
 
     def connection(base_url, **kwargs):
         conn = real(base_url, **kwargs)
+        net.verify.append(conn._session.verify)
         conn._session = net.session(base_url)
         return conn
 
@@ -430,7 +432,7 @@ def test_run_browser_lets_only_a_static_server_redirect_the_client(monkeypatch):
     static = ServerEntry(name="alpha", port=61208, status=sl.ONLINE)
     found = ServerEntry(name="10.0.0.9", port=61208, status=sl.ONLINE, source="zeroconf")
     poller = sl.ServersPoller([static, found], _Config(), [])
-    monkeypatch.setattr(sl, "build_poller", lambda config: poller)
+    monkeypatch.setattr(sl, "build_poller", lambda *_: poller)
     monkeypatch.setattr(poller, "start", lambda interval: None)
     picks = iter([static, found, None])
     monkeypatch.setattr(browser_curses.BrowserTui, "select", lambda self, message=None: next(picks))
@@ -445,6 +447,25 @@ def test_run_browser_lets_only_a_static_server_redirect_the_client(monkeypatch):
     assert opened == [("alpha:61208", True), ("10.0.0.9:61208", False)]
 
 
+def test_run_browser_polls_with_the_username_and_the_tls_check_of_the_client(network, monkeypatch):
+    """`-u` and `[client] ssl_verify`: without them, a server that ENTER opens is PROTECTED or OFFLINE in the list."""
+    from glances import main
+    from glances.outputs import browser_curses
+
+    network.servers["http://alpha:61208"] = _Server(dict(_API5_SERVER), password="secret")
+    monkeypatch.setattr(sl.ServersPoller, "start", lambda self, interval: self.poll_round())
+    monkeypatch.setattr(browser_curses.BrowserTui, "select", lambda self, message=None: None)
+    config = _Config(
+        serverlist={"server_1_name": "alpha"},
+        passwords={"alpha": "secret"},
+        client={"ssl_verify": "/etc/ssl/my-ca.pem"},
+    )
+    args = main.build_parser().parse_args(["--browser", "--disable-autodiscover", "-u", "admin"])
+    assert main.run_browser(args, config) == 0
+    assert {auth for url, auth in network.sent if url.endswith("/api/5/token")} == {("admin", "secret")}
+    assert network.verify == ["/etc/ssl/my-ca.pem"]
+
+
 def test_run_browser_opens_servers_and_comes_back_to_the_list(monkeypatch):
     from glances import main
     from glances.outputs import browser_curses
@@ -452,7 +473,7 @@ def test_run_browser_opens_servers_and_comes_back_to_the_list(monkeypatch):
     entries = _entries()
     alpha, gamma = entries[0], entries[2]
     poller = sl.ServersPoller(entries, _Config(passwords={"alpha": "pw-alpha"}), [])
-    monkeypatch.setattr(sl, "build_poller", lambda config: poller)
+    monkeypatch.setattr(sl, "build_poller", lambda *_: poller)
     monkeypatch.setattr(poller, "start", lambda interval: None)
     picks = iter([alpha, gamma, gamma, None])
     messages = []

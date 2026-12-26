@@ -1336,7 +1336,9 @@ def assemble(
             # `-s --browser`: the server polls [serverlist] for /api/5/serverslist.
             from glances.servers_list import build_poller
 
-            app.state.servers_poller = build_poller(config)
+            app.state.servers_poller = build_poller(
+                config, getattr(args, "username", None) or "glances", _client_ssl_verify(config)
+            )
             start_discovery(app.state.servers_poller, args)
             app.state.servers_poller.start(_global_refresh(config))
         # Plugin registry is now populated — mount MCP if the gate is on.
@@ -1533,7 +1535,8 @@ def run_browser(args: argparse.Namespace, config: GlancesConfig) -> int:
     from glances.outputs.browser_curses import BrowserTui
     from glances.servers_list import PROTECTED, build_poller
 
-    poller = build_poller(config)
+    username = args.username or "glances"
+    poller = build_poller(config, username, _client_ssl_verify(config))
     discovery = start_discovery(poller, args)
     poller.start(_global_refresh(config))
     options = tui_view_options(args)
@@ -1543,7 +1546,6 @@ def run_browser(args: argparse.Namespace, config: GlancesConfig) -> int:
         disable_bold=options["disable_bold"],
         disable_bg=options["disable_bg"],
     )
-    username = args.username or "glances"
     message = None
     try:
         while (server := browser.select(message)) is not None:

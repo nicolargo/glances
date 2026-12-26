@@ -20,6 +20,7 @@ import io
 import json
 import logging
 import time
+import warnings
 import zlib
 from typing import Any
 
@@ -328,6 +329,18 @@ def test_plain_http_with_credentials_to_a_remote_host_warns(caplog):
         RemoteConnection("http://localhost:61208", password="x")
         RemoteConnection("https://10.0.0.5:61208", password="x")
     assert caplog.text.count("plain HTTP") == 1
+
+
+def test_ssl_verify_false_keeps_the_urllib3_warning_off_the_terminal():
+    """urllib3 warns on every unverified request: each one would scroll the curses screen."""
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter("always")
+        RemoteConnection("https://10.0.0.5:61208")
+        warnings.warn("unverified", urllib3.exceptions.InsecureRequestWarning, stacklevel=1)
+        assert len(caught) == 1
+        RemoteConnection("https://10.0.0.5:61208", verify=False)
+        warnings.warn("unverified", urllib3.exceptions.InsecureRequestWarning, stacklevel=1)
+        assert len(caught) == 1
 
 
 # ------------------------------------------------------------------ source
