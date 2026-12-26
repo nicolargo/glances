@@ -84,6 +84,11 @@ def __split_operator(cmd, operator):
     return parts
 
 
+def __unquote(text):
+    """Remove the quotes around the quoted parts of text, as a shell does."""
+    return ''.join(chunk[1:-1] if i % 2 else chunk for i, chunk in enumerate(re.split(r'(".*?"|\'.*?\')', text)))
+
+
 def __split_args(cmd, render=None):
     """Split a command string into an argument list.
 
@@ -170,7 +175,7 @@ def __secure_popen(cmd, timeout=None, render=None):
     ):
         return 'Glances error: Only one file redirection allowed'
     if len(cmd_split_redirect) == 2:
-        stdout_redirect = cmd_split_redirect[1].strip()
+        stdout_redirect = __unquote(cmd_split_redirect[1].strip())
         if render is not None:
             # The redirection target may itself be templated
             stdout_redirect = __render_redirect_target(stdout_redirect, render)
