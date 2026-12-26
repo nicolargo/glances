@@ -45,6 +45,9 @@ _BATTERY = "battery"
 # from the sensor-type constants already declared above, not a pasted list.
 _SENSOR_TYPES = frozenset({_TEMP_CORE, _FAN_SPEED, _BATTERY})
 
+# Appended to the label when a sensor of another type already has it (temperatures come first).
+_TYPE_SUFFIX = {_FAN_SPEED: "fan", _BATTERY: "battery"}
+
 
 def _label_prefix(label: str) -> str:
     """Return the label with a trailing number (and its spacing) stripped.
@@ -293,16 +296,25 @@ class PluginModel(GlancesPluginBase[list]):
         `prominent` is taken from the `value` field schema (not hardcoded)
         so it stays a single source of truth: `prominent: False` there ->
         coloured text with NO background highlight in the TUI.
+
+        The label is the primary key, but a chip without sensor names gives
+        the same one to a temperature and a fan (`it8622 0`). The second type
+        gets a suffix, so its level does not replace the first one. The level
+        is resolved before that: the config keys use the original label.
         """
         self._levels = {}
         if not isinstance(self._stats, list):
             return
         prominent = bool(self.fields_description["value"].get("prominent", False))
+        label_types: dict[str, str] = {}
         for row in self._stats:
             level = self._resolve_level(row)
+            label, sensor_type = str(row.get("label", "")), str(row.get("type", ""))
+            if label_types.setdefault(label, sensor_type) != sensor_type:
+                label = row["label"] = f"{label} {_TYPE_SUFFIX.get(sensor_type, sensor_type)}"
             if level is None:
                 continue
-            self._levels[str(row.get("label", ""))] = {"value": {"level": level, "prominent": prominent}}
+            self._levels[label] = {"value": {"level": level, "prominent": prominent}}
 
     def _resolve_level(self, row: dict) -> str | None:
         value = row.get("value")

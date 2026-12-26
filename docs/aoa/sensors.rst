@@ -104,7 +104,8 @@ type in mean except the battery:
 
 .. note 2::
     If a sensors has temperature and fan speed with the same name unit,
-    it is possible to alias it using:
+    ``fan`` is added to the name of the fan. It is also possible to alias
+    them using:
     alias=unitname_temperature_core:Alias for temp,unitname_fan_speed:Alias for fan speed
 
 .. note 3::
