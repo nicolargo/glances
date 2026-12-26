@@ -166,6 +166,29 @@ def test_questdb_token_is_sent_as_a_bearer_and_wins_over_the_password(sessions):
     assert sessions[0].auth is None
 
 
+@pytest.mark.parametrize("credentials", [{"user": USER, "password": PASSWORD}, {"token": TOKEN}])
+def test_questdb_warns_when_credentials_go_over_plain_http(sessions, caplog, credentials):
+    from glances.exports.glances_questdb.export import Export
+
+    Export(make_config({"questdb": dict(SECTION["questdb"], **credentials)}), args=None)
+
+    assert "QuestDB credentials are sent in clear text over HTTP" in caplog.text
+    assert PASSWORD not in caplog.text
+    assert TOKEN not in caplog.text
+
+
+@pytest.mark.parametrize(
+    "options",
+    [{}, {"protocol": "https", "user": USER, "password": PASSWORD}, {"protocol": "HTTPS", "token": TOKEN}],
+)
+def test_questdb_does_not_warn_without_credentials_or_over_https(sessions, caplog, options):
+    from glances.exports.glances_questdb.export import Export
+
+    Export(make_config({"questdb": dict(SECTION["questdb"], **options)}), args=None)
+
+    assert "clear text" not in caplog.text
+
+
 def test_questdb_exits_when_the_section_is_missing(sessions):
     from glances.exports.glances_questdb.export import Export
 

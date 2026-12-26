@@ -148,6 +148,8 @@ class Export(GlancesExportBase):
             session.headers["Authorization"] = f"Bearer {self.token}"
         elif self.user is not None and self.password is not None:
             session.auth = (self.user, self.password)
+        if self.protocol.lower() != "https" and (session.auth or "Authorization" in session.headers):
+            logger.warning("QuestDB credentials are sent in clear text over HTTP: set protocol=https")
 
         try:
             # An empty write is accepted and touches no table.

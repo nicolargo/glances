@@ -35,7 +35,9 @@ and run Glances with:
     $ glances --export questdb
 
 If the server asks for credentials, set ``user`` and ``password`` (HTTP
-basic authentication) or ``token`` (sent as a bearer token).
+basic authentication) or ``token`` (sent as a bearer token). With the default
+``protocol=http`` they are sent in clear text, and Glances logs a warning at
+startup: use ``protocol=https`` outside a trusted network.
 
 With ``protocol=https`` the server certificate is checked. ``ssl_verify``
 takes ``false`` to disable the check, or the path of a CA bundle.
@@ -46,8 +48,10 @@ refuses names holding characters such as ``.``, ``/`` or ``-``. With
 
 No extra Python library is needed.
 
-A QuestDB server for a test can be started with:
+A QuestDB server for a test can be started with (the port is published on
+the local host only: the QuestDB web console and REST API ask for no
+credentials by default):
 
 .. code-block:: console
 
-    $ docker run -p 9000:9000 questdb/questdb
+    $ docker run -p 127.0.0.1:9000:9000 questdb/questdb
