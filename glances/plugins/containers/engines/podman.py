@@ -111,7 +111,7 @@ class PodmanContainerStatsFetcher:
         try:
             stats["cpu"]["total"] = api_stats["CPU"]
             # CPU limit
-            host_config = self._inspect_data.get('HostConfig')
+            host_config = self._inspect_data.get('HostConfig') or {}
             nano_cpus = host_config.get('NanoCpus', 0)
             if nano_cpus > 0:
                 stats['cpu']['limit'] = nano_cpus / 1e9
@@ -498,10 +498,10 @@ class PodmanEngineMonitor:
             stats["network_rx"] = stats["network"]["rx"] // stats["network"]["time_since_update"]
             stats["network_tx"] = stats["network"]["tx"] // stats["network"]["time_since_update"]
 
-        started_at = datetime.fromtimestamp(container.attrs["StartedAt"])
-        stats["uptime"] = pretty_date(started_at)
-        # Podman keeps StartedAt after the container stops
+        # Podman keeps StartedAt after the container stops, and gives the year 1
+        # for a container never started: datetime can not always read it
         if state in self.CONTAINER_ACTIVE_STATUS:
+            stats["uptime"] = pretty_date(datetime.fromtimestamp(container.attrs["StartedAt"]))
             stats["started_at"] = int(container.attrs["StartedAt"])
 
         # Manage special chars in command (see issue#2733)

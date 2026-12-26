@@ -493,6 +493,16 @@ def test_podman_started_at_is_none_when_not_running():
     assert stats["started_at"] is None
 
 
+def test_podman_container_never_started_is_listed():
+    # `podman create`: StartedAt is the year 1, out of range for datetime west of UTC.
+    container = _podman_container("created")
+    container.attrs["StartedAt"] = -62135596800
+    stats = _podman_monitor().generate_stats(container)
+    assert stats["status"] == "created"
+    assert stats["started_at"] is None
+    assert stats["uptime"] is None
+
+
 @pytest.mark.parametrize("health", ["starting", "healthy", "unhealthy"])
 def test_podman_running_container_with_healthcheck_reports_health(health):
     stats = _podman_monitor(health).generate_stats(_podman_container("running"))

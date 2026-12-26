@@ -130,6 +130,23 @@ class TestPodmanContainerStatsFetcher:
         # Restarted container: the counters start again from 0
         assert rates(sample(25, 100, 100, 100, 100)) == (0, 0, 0, 0)
 
+    def test_a_failed_inspect_keeps_the_stats(self):
+        """The CPU limit is unknown then: the number of cores is used."""
+
+        def inspect():
+            raise ConnectionError('timeout')
+
+        sample = {'CPU': 1.5, 'MemUsage': 20, 'MemLimit': 50, 'SystemNano': 1, 'NetInput': 3, 'NetOutput': 4}
+        sample.update({'BlockInput': 1, 'BlockOutput': 2})
+        container = SimpleNamespace(id='deadbeef', inspect=inspect, stats=lambda decode: iter(()))
+        fetcher = PodmanContainerStatsFetcher(container)
+        fetcher.stop()
+        fetcher._streamer = SimpleNamespace(stats={'Stats': [sample]})
+        stats = fetcher.activity_stats
+        assert stats['cpu']['total'] == 1.5
+        assert stats['cpu']['limit'] > 0
+        assert stats['memory'] == {'usage': 20, 'limit': 50}
+
 
 class TestPodmanStatsParsing:
     """The three parsing helpers keep working on the values Podman sends."""
