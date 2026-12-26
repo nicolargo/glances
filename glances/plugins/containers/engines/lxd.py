@@ -29,6 +29,20 @@ else:
     disable_plugin_lxd = False
 
 
+def count_cpus(limit: str) -> float:
+    """Return the number of CPUs allowed by a LXD `limits.cpu` value.
+
+    It is a number of CPUs ("4") or a set of pinned CPUs ("1,2,3", "0-3", "0-1,4").
+    """
+    if ',' not in limit and '-' not in limit:
+        return float(limit)
+    cpus = set()
+    for part in limit.split(','):
+        first, _, last = part.partition('-')
+        cpus.update(range(int(first), int(last or first) + 1))
+    return float(len(cpus))
+
+
 class LxdStatsFetcher:
     """Fetch stats for a single LXD instance by polling its state."""
 
@@ -119,7 +133,7 @@ class LxdStatsFetcher:
         try:
             limit = self._instance.expanded_config.get('limits.cpu')
             if limit:
-                stats['limit'] = float(limit)
+                stats['limit'] = count_cpus(limit)
             else:
                 stats['limit'] = float(psutil.cpu_count() or 1)
         except (ValueError, TypeError):

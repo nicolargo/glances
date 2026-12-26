@@ -72,6 +72,14 @@ class TestLxdCpuLimitFallback:
         cpu_count(8)
         assert build_lxd_fetcher(limits_cpu='4')._get_cpu_stats(LXD_STATE)['limit'] == 4.0
 
+    @pytest.mark.parametrize(
+        ('limits_cpu', 'expected'),
+        [('0-3', 4.0), ('1,2,3', 3.0), ('1-1', 1.0), ('0-1,4', 3.0), ('0-2,2-3', 4.0)],
+    )
+    def test_pinned_cpus_are_counted(self, cpu_count, limits_cpu, expected):
+        cpu_count(16)
+        assert build_lxd_fetcher(limits_cpu=limits_cpu)._get_cpu_stats(LXD_STATE)['limit'] == expected
+
     def test_the_host_core_count_is_the_fallback(self, cpu_count):
         cpu_count(8)
         assert build_lxd_fetcher()._get_cpu_stats(LXD_STATE)['limit'] == 8.0
