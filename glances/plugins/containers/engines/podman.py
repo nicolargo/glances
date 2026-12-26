@@ -51,8 +51,11 @@ class PodmanContainerStatsFetcher:
         # We store time data to enable rate calculations to avoid complexity for consumers of the APIs exposed.
         self._old_computed_stats = {}
 
+        self._start_streamer()
+
+    def _start_streamer(self):
         # Threaded Streamer
-        stats_iterable = container.stats(decode=True)
+        stats_iterable = self._container.stats(decode=True)
         self._streamer = ThreadedIterableStreamer(stats_iterable, initial_stream_value={})
 
     def stop(self):
@@ -87,6 +90,9 @@ class PodmanContainerStatsFetcher:
         """
         computed_activity_stats = self._compute_activity_stats()
         self._old_computed_stats = computed_activity_stats
+        if self._streamer.stopped():
+            # The stream ends with the Podman service, but the container keeps its id
+            self._start_streamer()
         return computed_activity_stats
 
     def _compute_activity_stats(self) -> dict[str, dict[str, Any]]:
@@ -172,9 +178,12 @@ class PodmanPodStatsFetcher:
     def __init__(self, pod_manager):
         self._pod_manager = pod_manager
 
+        self._start_streamer()
+
+    def _start_streamer(self):
         # Threaded Streamer
         # Temporary patch to get podman monitor working
-        stats_iterable = (pod_manager.stats(decode=True) for _ in iter(int, 1))
+        stats_iterable = (self._pod_manager.stats(decode=True) for _ in iter(int, 1))
         # WARNING: Podman API doesn't specify the rate at which stats are sent, so we set it to 1 second
         # to avoid overloading the system with stats calculations. With a lot of pods, this can cause some
         # delay in stats display but it is better than overloading the system.
@@ -191,6 +200,9 @@ class PodmanPodStatsFetcher:
     def activity_stats(self):
         result_stats = {}
         container_stats = self._streamer.stats
+        if self._streamer.stopped():
+            # The stream ends when the Podman service can not be reached
+            self._start_streamer()
         for stat in container_stats:
             io_stats = self._get_io_stats(stat)
             cpu_stats = self._get_cpu_stats(stat)

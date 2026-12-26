@@ -48,8 +48,11 @@ class DockerStatsFetcher:
         # We store time data to enable IoR/s & IoW/s calculations to avoid complexity for consumers of the APIs exposed.
         self._old_computed_stats = {}
 
+        self._start_streamer()
+
+    def _start_streamer(self):
         # Threaded Streamer
-        stats_iterable = container.stats(decode=True)
+        stats_iterable = self._container.stats(decode=True)
         self._streamer = ThreadedIterableStreamer(stats_iterable, initial_stream_value={})
 
     def _log_debug(self, msg, exception=None):
@@ -67,6 +70,9 @@ class DockerStatsFetcher:
         """
         computed_activity_stats = self._compute_activity_stats()
         self._old_computed_stats = computed_activity_stats
+        if self._streamer.stopped():
+            # The stream ends with the Docker daemon, but the container keeps its id
+            self._start_streamer()
         return computed_activity_stats
 
     def _compute_activity_stats(self) -> dict[str, dict[str, Any]]:
