@@ -134,6 +134,31 @@ def test_a_comma_in_a_regex_or_a_command_does_not_make_a_list(cfg):
     assert amps._amps["foo"].get("hosts") == ["alpha", "beta"]
 
 
+def test_a_numeric_regex_or_command_stays_a_text(cfg):
+    """`regex=5432` was loaded as a float, and compiling it lost every AMP."""
+    amps = AmpsList(
+        cfg(
+            """
+            [amp_foo]
+            enable=true
+            regex=5432
+            refresh=3
+            command=1e3
+
+            [amp_bar]
+            enable=true
+            regex=.*bar.*
+            refresh=3
+            command=echo hello
+            """
+        )
+    )
+    assert list(amps._amps) == ["foo", "bar"]
+    assert amps._regex["foo"].pattern == "5432"
+    assert amps._amps["foo"].get("command") == "1e3"
+    assert amps._amps["foo"].refresh() == 3.0
+
+
 def test_config_keys_with_upper_case_letters_are_loaded(cfg):
     amps = AmpsList(
         cfg(

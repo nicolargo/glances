@@ -76,13 +76,16 @@ class GlancesAmp:
             for option, _ in config.items(amp_section):
                 # The option names keep their case: `Enable=true` is `enable`.
                 param = option.lower()
-                try:
-                    self.configs[param] = config.get_float_value(amp_section, option)
-                except ValueError:
-                    value = config.get_value(amp_section, option)
-                    # A comma in a regex or a command is part of it, not a list separator
-                    is_text = param in ('regex', 'command', 'service_cmd', 'systemctl_cmd')
-                    self.configs[param] = value if is_text or ',' not in value else value.split(',')
+                # A regex or a command is always a text: `regex=5432` is not a number,
+                # and a comma is part of it, not a list separator
+                if param in ('regex', 'command', 'service_cmd', 'systemctl_cmd'):
+                    self.configs[param] = config.get_value(amp_section, option)
+                else:
+                    try:
+                        self.configs[param] = config.get_float_value(amp_section, option)
+                    except ValueError:
+                        value = config.get_value(amp_section, option)
+                        self.configs[param] = value.split(',') if ',' in value else value
                 logger.debug(f"AMP - {self.NAME}: Load parameter: {param} = {self.configs[param]}")
         else:
             logger.debug(f"AMP - {self.NAME}: Can not find section {self.amp_name} in the configuration file")
