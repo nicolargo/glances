@@ -52,10 +52,8 @@ _SAFE_IDENTIFIER = re.compile(r"[^`\"\\\x00-\x1f\x7f]+")
 
 
 def _infer_ch_type(values: list[Any]) -> str | None:
-    """The ClickHouse type for a column: String > Float64 > Int64 > Bool (v4).
-
-    None when there is no value to tell, like a rate on the first cycle.
-    """
+    """The ClickHouse type for a column: String > Float64 > Int64 > Bool (v4)."""
+    # None when there is no value to tell, like a rate on the first cycle.
     found: set[str] = set()
     for v in values:
         if v is None:
@@ -75,9 +73,8 @@ def _infer_ch_type(values: list[Any]) -> str | None:
 
 
 def _column_type(existing: str | None, inferred: str | None) -> str:
-    """The type a column must have. An existing column is never narrowed: `False`
-    (a port which does not answer) would turn its stored response times into Bool.
-    """
+    """The type a column must have: an existing column is never narrowed."""
+    # `False` (a port which does not answer) would turn its stored response times into Bool.
     if existing is None:
         return inferred or "Nullable(Float64)"
     if existing not in _VALUE_TYPES or inferred is None:

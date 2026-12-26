@@ -305,8 +305,8 @@ def test_clickhouse_insert_gets_the_quoted_table_name(backend):
 
 
 def test_clickhouse_never_narrows_a_column(backend, monkeypatch):
-    """The status of a port is its response time, `False` when it does not answer,
-    None before the first scan: the stored response times must survive."""
+    """The stored response times of a port must survive a status with another type."""
+    # The status is the response time, `False` without an answer, None before the first scan.
     exporter = run("clickhouse")
     backend.sql.clear()
     backend.writes.clear()
