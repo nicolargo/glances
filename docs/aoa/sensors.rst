@@ -33,8 +33,8 @@ from the SMART attributes.
 Limit values and sensors alias names can be defined in the configuration
 file under the ``[sensors]`` section.
 
-Limit can be defined for a specific sensor, a type of sensor or defineby the system
-thresholds (default behavor).
+Limit can be defined for a specific sensor, a type of sensor or defined by the system
+thresholds (default behavior).
 
 Sensors are slow to read, so the plugin is refreshed every 30 seconds by
 default (use the ``refresh`` key of the ``[sensors]`` section to change it).
