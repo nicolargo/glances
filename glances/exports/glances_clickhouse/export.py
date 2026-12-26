@@ -43,13 +43,17 @@ if TYPE_CHECKING:
 # Columns every table has, with their fixed types.
 _FIXED_COLUMNS = {"time": "DateTime", "hostname_id": "String", "key_id": "String"}
 
+# From the narrowest to the widest: each type can hold the values of the previous ones.
+_VALUE_TYPES = {"Nullable(Bool)": bool, "Nullable(Int64)": int, "Nullable(Float64)": float, "Nullable(String)": str}
+
 # A name holding a quote, a backslash or a control character is no field
 # name: it is refused rather than trusted to the quoting alone.
 _SAFE_IDENTIFIER = re.compile(r"[^`\"\\\x00-\x1f\x7f]+")
 
 
-def _infer_ch_type(values: list[Any]) -> str:
+def _infer_ch_type(values: list[Any]) -> str | None:
     """The ClickHouse type for a column: String > Float64 > Int64 > Bool (v4)."""
+    # None when there is no value to tell, like a rate on the first cycle.
     found: set[str] = set()
     for v in values:
         if v is None:
@@ -65,7 +69,17 @@ def _infer_ch_type(values: list[Any]) -> str:
     for ch_type in ("Float64", "Int64", "Bool"):
         if ch_type in found:
             return f"Nullable({ch_type})"
-    return "Nullable(String)"
+    return None
+
+
+def _column_type(existing: str | None, inferred: str | None) -> str:
+    """The type a column must have: an existing column is never narrowed."""
+    # `False` (a port which does not answer) would turn its stored response times into Bool.
+    if existing is None:
+        return inferred or "Nullable(Float64)"
+    if existing not in _VALUE_TYPES or inferred is None:
+        return existing
+    return max(existing, inferred, key=list(_VALUE_TYPES).index)
 
 
 def _to_cell(value: Any) -> Any:
@@ -156,20 +170,21 @@ class Export(GlancesExportBase):
             logger.debug("ClickHouse table %s: %d unsafe column name(s) skipped", name, len(columns) - len(keep))
         columns = [columns[i] for i in keep]
         rows = [[_to_cell(row[i]) for i in keep] for row in points]
-        schema = {
+        inferred = {
             column: _FIXED_COLUMNS.get(column) or _infer_ch_type([row[i] for row in rows])
             for i, column in enumerate(columns)
         }
 
         quote = self.quote_identifier
         table = quote(name)
-        definition = ", ".join(f"{quote(column)} {ch_type}" for column, ch_type in schema.items())
+        definition = ", ".join(f"{quote(column)} {_column_type(None, ch_type)}" for column, ch_type in inferred.items())
         try:
             self.client.command(
                 f"CREATE TABLE IF NOT EXISTS {table} ({definition}) ENGINE = MergeTree() ORDER BY `time`"
             )
-            # Schema evolution: add the missing columns, fix the changed types.
+            # Schema evolution: add the missing columns, widen the types which became too narrow.
             existing = {row[0]: row[1] for row in self.client.query(f"DESCRIBE TABLE {table}").result_rows}
+            schema = {column: _column_type(existing.get(column), ch_type) for column, ch_type in inferred.items()}
             for column, ch_type in schema.items():
                 if column not in existing:
                     self.client.command(f"ALTER TABLE {table} ADD COLUMN IF NOT EXISTS {quote(column)} {ch_type}")
@@ -178,6 +193,15 @@ class Export(GlancesExportBase):
                         "ClickHouse table %s: changing column %s from %s to %s", name, column, existing[column], ch_type
                     )
                     self.client.command(f"ALTER TABLE {table} MODIFY COLUMN {quote(column)} {ch_type}")
+            # The driver does not convert the values: a float is refused in a String column.
+            converters = [_VALUE_TYPES.get(schema[column]) for column in columns]
+            rows = [
+                [
+                    value if value is None or convert is None else convert(value)
+                    for value, convert in zip(row, converters)
+                ]
+                for row in rows
+            ]
             # The quoted name, as for CREATE/ALTER above: the driver interpolates
             # `table` into `INSERT INTO ...` as given (security audit 2026-10-17, R-1).
             self.client.insert(table=table, data=rows, column_names=columns)
