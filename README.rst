@@ -12,7 +12,7 @@
    :align: center
 An Eye on your System
 
-|  |pypi| |test| |contributors| |codacity| |quality|
+|  |pypi| |test| |contributors| |codacity| 
 |  |starts| |docker| |pypistat| |sponsors|
 |  |reddit|
 
