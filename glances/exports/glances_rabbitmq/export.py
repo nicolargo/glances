@@ -31,6 +31,7 @@ if TYPE_CHECKING:
     import argparse
 
     from glances.config import GlancesConfig
+    from glances.plugins.plugin.base import GlancesPluginBase
 
 
 class Export(GlancesExportBase):
@@ -53,6 +54,7 @@ class Export(GlancesExportBase):
         self.protocol = "amqps" if (self.protocol or "").lower() == "amqps" else "amqp"
         self.hostname = socket.gethostname()
         self.connection: Any = None
+        self._unreachable = False
         self.client = self.init()
 
     def init(self) -> Any:
@@ -65,16 +67,37 @@ class Export(GlancesExportBase):
             # The URL carries the password: it is never logged. Percent-encoded,
             # as CouchDB does: a `@ / # ? %` in it was read as URL syntax (audit R-6).
             user, password = quote(self.user, safe=""), quote(self.password, safe="")
-            parameters = pika.URLParameters(f"{self.protocol}://{user}:{password}@{self.host}:{self.port}/")
-            self.connection = pika.BlockingConnection(parameters)
-            channel = self.connection.channel()
+            self._parameters = pika.URLParameters(f"{self.protocol}://{user}:{password}@{self.host}:{self.port}/")
+            self._connection_class = pika.BlockingConnection
+            channel = self._connect()
         except Exception as e:
             logger.critical("Connection to the RabbitMQ server %s:%s failed (%s)", self.host, self.port, e)
             sys.exit(2)
         logger.info("Stats will be exported to the RabbitMQ server %s:%s", self.host, self.port)
         return channel
 
+    def _connect(self) -> Any:
+        self.connection = self._connection_class(self._parameters)
+        return self.connection.channel()
+
+    def _close(self) -> None:
+        try:
+            self.connection.close()
+        except Exception as e:
+            # pika raises when the connection is already closed
+            logger.debug("Cannot close the RabbitMQ connection (%s)", e)
+
+    def _publish(self, data: str) -> None:
+        self.client.basic_publish(exchange="", routing_key=self.queue, body=data)
+
+    def update(self, plugins: list[GlancesPluginBase]) -> None:
+        # A server that is down is tried once per cycle, not once per plugin.
+        self._unreachable = False
+        super().update(plugins)
+
     def export(self, name: str, columns: list[str], points: list[Any]) -> None:
+        if self._unreachable:
+            return
         # Naive UTC, as v4's datetime.utcnow() (deprecated) produced: no "+00:00".
         dateinfo = datetime.datetime.now(datetime.UTC).replace(tzinfo=None).isoformat()
         data = f"hostname={self.hostname}, name={name}, dateinfo={dateinfo}"
@@ -82,7 +105,16 @@ class Export(GlancesExportBase):
             if isinstance(value, Number):
                 data += f", {column}={value}"
         try:
-            self.client.basic_publish(exchange="", routing_key=self.queue, body=data)
+            try:
+                self._publish(data)
+            except Exception as e:
+                # The server restarted, or closed a connection idle for too long
+                logger.debug("RabbitMQ connection lost (%s), reconnect", e)
+                self._close()
+                self._unreachable = True
+                self.client = self._connect()
+                self._unreachable = False
+                self._publish(data)
         except Exception as e:
             logger.warning("Cannot export %s stats to RabbitMQ (%s)", name, e)
         else:
@@ -91,4 +123,4 @@ class Export(GlancesExportBase):
     def exit(self) -> None:
         # The barrier first (see the base class), then the connection (v4 left it open).
         super().exit()
-        self.connection.close()
+        self._close()

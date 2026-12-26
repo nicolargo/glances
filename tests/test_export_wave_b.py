@@ -353,6 +353,51 @@ def test_rabbitmq_publishes_the_v4_text_line_to_the_queue(monkeypatch, caplog):
     assert connection.calls[-1][0] == "close"
 
 
+def test_rabbitmq_reconnects_after_a_lost_connection(monkeypatch):
+    server = types.SimpleNamespace(up=True, published=0, connections=0)
+
+    class Connection:
+        def __init__(self, parameters):
+            server.connections += 1
+            if not server.up:
+                raise OSError("connection refused")
+            self.is_open = True
+
+        def channel(self):
+            return types.SimpleNamespace(basic_publish=self.publish)
+
+        def publish(self, **kwargs):
+            self.is_open = self.is_open and server.up
+            if not self.is_open:
+                raise OSError("channel is closed")
+            server.published += 1
+
+        def close(self):
+            if not self.is_open:
+                raise OSError("close() called on closed connection")
+
+    fake_module(monkeypatch, "pika", URLParameters=_Recorder, BlockingConnection=Connection)
+    exporter, config = _exporter("rabbitmq", {})
+
+    def cycle():
+        server.published = server.connections = 0
+        exporter.update(plugins(config))
+        return server.published, server.connections
+
+    assert cycle() == (2, 0)
+    server.up = False
+    # One try per cycle while the server is down
+    assert cycle() == (0, 1)
+    assert cycle() == (0, 1)
+    server.up = True
+    assert cycle() == (2, 1)
+    assert cycle() == (2, 0)
+
+    server.up = False
+    assert cycle() == (0, 1)
+    exporter.exit()
+
+
 def test_rabbitmq_percent_encodes_the_user_and_password_in_the_url(monkeypatch, caplog):
     """Audit R-6: `p@ss/w?rd#%` in the AMQP URL was read as URL syntax, and
     its fragments showed in the logged connection error."""
