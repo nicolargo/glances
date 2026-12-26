@@ -252,8 +252,8 @@ async def test_pending_clears_when_observation_returns_to_committed(tmp_path, mo
     assert len(history) == 1
 
 
-async def test_resolution_event_recorded_but_no_action_fired(tmp_path, monkeypatch, store):
-    """Transition non-ok → ok is recorded in history; non-repeat actions do not fire."""
+async def test_resolution_records_event_without_reusing_entry_action(tmp_path, monkeypatch, store):
+    """A configured entry action alone must not trigger on recovery."""
     config = _config_with(
         tmp_path,
         monkeypatch,
@@ -272,8 +272,7 @@ async def test_resolution_event_recorded_but_no_action_fired(tmp_path, monkeypat
     history = alerts.get_history()
     assert history[-1]["level"] == "ok"
     assert history[-1]["previous_level"] == "warning"
-    # No non-repeat action on resolution.
-    assert not any(call["repeat"] is False for call in action.calls)
+    assert action.calls == []
 
 
 # ---------------------------------------------------------- event shape
@@ -738,6 +737,78 @@ async def test_non_repeat_action_fires_on_entry(tmp_path, monkeypatch, store):
     # Second cycle at the same level: no new entry, so no second call.
     await _run_with_levels(plugin, alerts, {"percent": {"level": "warning", "prominent": True}})
     assert [c["repeat"] for c in action.calls] == [False]
+
+
+@pytest.mark.parametrize(
+    ("first", "last", "resolved", "expected"),
+    [("warning", "critical", "ok", "crit-cleared"), ("critical", "warning", "careful", "warn-cleared")],
+)
+async def test_recovery_action_uses_last_alert_level_once(
+    tmp_path, monkeypatch, store, first, last, resolved, expected
+):
+    config = _config_with(
+        tmp_path,
+        monkeypatch,
+        "[alerts]\nmin_duration_seconds=0\n[fakescalar]\n"
+        "warning_action_recovered=warn-cleared\ncritical_action_recovered=crit-cleared\n",
+    )
+    action = _RecordingAction()
+    alerts = GlancesAlerts(config, actions={"action": action})
+    plugin = _FakeScalarPlugin(store, config)
+    for level in ("ok", first, last):
+        await _run_with_levels(plugin, alerts, {"percent": {"level": level}})
+    assert action.calls == []
+
+    plugin._payload["percent"] = 20.0
+    for level in (resolved, "ok"):
+        await _run_with_levels(plugin, alerts, {"percent": {"level": level}})
+    [call] = action.calls
+    assert call["action_value"] == expected
+    assert call["repeat"] is False
+    assert call["level"] == call["context"]["_glances_level"] == "ok"
+    assert call["context"]["percent"] == 20.0
+
+
+async def test_recovery_action_waits_for_confirmed_ok_even_without_logging(tmp_path, monkeypatch, store):
+    config = _config_with(
+        tmp_path,
+        monkeypatch,
+        "[alerts]\nmin_duration_seconds=0\n[fakescalar]\npercent_log=False\n"
+        "percent_ok_min_duration_seconds=5\npercent_warning_action_recovered=cleared\n",
+    )
+    clock = _clock()
+    action = _RecordingAction()
+    alerts = GlancesAlerts(config, actions={"action": action}, now=clock)
+    plugin = _FakeScalarPlugin(store, config)
+    await _run_with_levels(plugin, alerts, {"percent": {"level": "warning"}})
+    await _run_with_levels(plugin, alerts, {"percent": {"level": "ok"}})
+    assert action.calls == []
+
+    clock.tick(5)
+    await _run_with_levels(plugin, alerts, {"percent": {"level": "ok"}})
+    assert [call["action_value"] for call in action.calls] == ["cleared"]
+    assert alerts.get_history() == []
+
+
+async def test_recovery_action_respects_item_precedence_and_skips_missing_items(tmp_path, monkeypatch, store):
+    config = _config_with(
+        tmp_path,
+        monkeypatch,
+        "[alerts]\nmin_duration_seconds=0\n[fakecollection]\n"
+        "critical_action_recovered=default\nrx_critical_action_recovered=field\neth0_rx_critical_action_recovered=item\n",
+    )
+    action = _RecordingAction()
+    alerts = GlancesAlerts(config, actions={"action": action})
+    plugin = _FakeCollectionPlugin(store, config)
+    plugin._payload.append({"name": "gone", "rx": 500})
+    await _run_with_levels(plugin, alerts, {name: {"rx": {"level": "critical"}} for name in ("eth0", "lo", "gone")})
+
+    plugin._payload.pop()
+    await _run_with_levels(plugin, alerts, {name: {"rx": {"level": "ok"}} for name in ("eth0", "lo")})
+    assert sorted((c["context"]["name"], c["action_value"]) for c in action.calls) == [
+        ("eth0", "item"),
+        ("lo", "field"),
+    ]
 
 
 async def test_repeat_action_fires_every_cycle_while_committed_non_ok(tmp_path, monkeypatch, store):
