@@ -58,6 +58,7 @@ from glances.actions import discover_actions
 from glances.alerts import GlancesAlerts
 from glances.config import ConfigFileError, GlancesConfig
 from glances.exports.export_base import GlancesExportBase
+from glances.globals import WINDOWS
 from glances.history import HistoryStore, resolve_history_size
 from glances.logger import LOG_FILENAME
 from glances.plugins.plugin.base import GlancesPluginBase
@@ -101,6 +102,19 @@ def _global_refresh(config: GlancesConfig) -> float:
     if not (isinstance(value, (int, float)) and value > 0):
         value = config.get("global", "refresh_time", 2.0)
     return float(value)
+
+
+def _interrupt() -> None:
+    """Send SIGINT to Glances itself, to quit as Ctrl-C does.
+
+    On Windows, `os.kill` does not send SIGINT: it terminates the process at
+    once, without the cleanup and with the exit code 2. Elsewhere it is needed:
+    called from a thread, `raise_signal` would not wake up the main one.
+    """
+    if WINDOWS:
+        signal.raise_signal(signal.SIGINT)
+    else:
+        os.kill(os.getpid(), signal.SIGINT)
 
 
 def modules_list() -> str:
@@ -1354,7 +1368,7 @@ def assemble(
             stdout_json=args.stdout_json,
             stdout_csv=args.stdout_csv,
             stop_after=getattr(args, "stop_after", None),
-            on_quit=lambda: os.kill(os.getpid(), signal.SIGINT),
+            on_quit=_interrupt,
         )
     elif not getattr(args, "no_tui", False):
         # TUI mode: no FastAPI app, no uvicorn — only the curses thread
@@ -1403,7 +1417,7 @@ def assemble(
             registry=registry,
             fields_by_plugin=fields_by_plugin,
             refresh_interval=refresh,
-            on_quit=lambda: os.kill(os.getpid(), signal.SIGINT),
+            on_quit=_interrupt,
             generate_graph=graph.request if graph is not None else None,
             request_llm_report=llm_reporter.request_report if llm_reporter is not None else None,
             **tui_view_options(args),
