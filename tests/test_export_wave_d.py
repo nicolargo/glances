@@ -396,7 +396,9 @@ def test_duckdb_binds_every_value_and_quotes_every_identifier(monkeypatch):
         ["name", "eth0", 10, "name"],
         ["name", HOSTILE_NAME, 20, "name"],
     ]
-    assert all(text.endswith("VALUES (?, ?, ?, ?, ?, ?, ?);") for text in texts if '"fakecollection" VALUES' in text)
+    inserts = [text for text in texts if text.startswith('INSERT INTO "fakecollection"')]
+    assert inserts
+    assert all(text.endswith("VALUES (?, ?, ?, ?, ?, ?, ?);") for text in inserts)
 
 
 def test_duckdb_time_is_in_utc(monkeypatch):
@@ -455,7 +457,7 @@ def test_duckdb_quotes_the_table_name(monkeypatch, table):
     assert quote_identifier(table) == quoted
     assert _DuckConnection.instances[0].statements[1:] == [
         (f'CREATE TABLE {quoted} ("a" INTEGER);', None),
-        (f"INSERT INTO {quoted} VALUES (?);", [[1]]),
+        (f'INSERT INTO {quoted} ("a") VALUES (?);', [[1]]),  # nosec B608 - expected text, not executed.
     ]
 
 
@@ -579,6 +581,44 @@ def test_duckdb_real_database_hostile_table_name_keeps_the_canary(tmp_path):
     assert tables == ["canary", "my-plugin", "x (a INT); DROP TABLE canary; --"]
     assert check.sql('SELECT "a" FROM "my-plugin"').fetchall() == [(1,)]
     check.close()
+
+
+def test_duckdb_real_database_follows_the_fields_of_the_plugin(tmp_path):
+    """A field added, removed or moved must not stop or shift the export."""
+    # The fields change with the configuration (a threshold) and the Glances version.
+    pytest.importorskip("duckdb")
+    from glances.exports.glances_duckdb.export import Export
+
+    exporter = Export(make_config({"duckdb": {"database": str(tmp_path / "glances.duckdb"), "hostname": "box"}}))
+    for payload in (
+        {"total": 1.5, "Cores": 4},
+        {"total": 2.5, HOSTILE_NAME: 70.0, "Cores": 4},
+        {"cores": 8, "total": 3.5},
+    ):
+        exporter._write("cpu", *exporter._rows(payload))
+    cpu = exporter.client.sql('SELECT * FROM "cpu" ORDER BY "total"')
+    stored = [tuple(dict(zip(cpu.columns, row))[c] for c in ("total", "Cores", HOSTILE_NAME)) for row in cpu.fetchall()]
+    exporter.exit()
+    assert stored == [(1.5, 4, None), (2.5, 4, 70.0), (3.5, 8, None)]
+
+
+def test_duckdb_real_database_survives_a_new_threshold(tmp_path, caplog):
+    """Glances restarted on the same database, with one more threshold configured."""
+    pytest.importorskip("duckdb")
+    from glances.exports.glances_duckdb.export import Export
+
+    section = {"duckdb": {"database": str(tmp_path / "glances.duckdb"), "hostname": "box"}}
+    for extra in ({}, {"fakecollection": {"rx_careful": "60"}}, {}):
+        config = make_config({**section, **extra})
+        exporter = Export(config)
+        exporter.update(plugins(config))
+        exporter.exit()
+    assert "Cannot export" not in caplog.text
+
+    client = Export(make_config(section)).client
+    stored = client.sql('SELECT "name", "rx", "fakecollection_rx_careful" FROM "fakecollection"').fetchall()
+    client.close()
+    assert [row[2] for row in stored if row[0] == "eth0"] == [None, 60.0, None]
 
 
 @pytest.mark.parametrize("name", ["duckdb", "timescaledb"])

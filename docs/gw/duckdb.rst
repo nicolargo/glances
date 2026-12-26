@@ -35,6 +35,10 @@ Data model
 The data model is composed of one table per Glances plugin (the ``sensors``
 and ``fs`` plugins are not exported).
 
+When a plugin gets a new field (for example a threshold added to the Glances
+configuration file), the column is added to the existing table, empty for the
+rows already stored.
+
 Example:
 
 .. code-block:: python
