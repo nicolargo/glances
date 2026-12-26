@@ -56,9 +56,13 @@ class PluginModel(GlancesPluginBase[list]):
     plugin_name: ClassVar[str] = "folders"
     IS_COLLECTION: ClassVar[bool] = True
     EMITS_ALERTS: ClassVar[bool] = True  # v4 calls glances_events.add() on every non-OK level.
-    # `folder_size()` walks the whole directory tree. Can be overridden per
-    # folder with `folder_<nb>_refresh`.
+    # `folder_size()` walks the whole directory tree. Interval of a folder
+    # without a `folder_<nb>_refresh`, see `_resolve_default_refresh`.
     DEFAULT_REFRESH_TIME: ClassVar[float | None] = 60.0
+    # Each folder is walked on its own `Timer` (same as `amps`). Polling the
+    # plugin at `[folders] refresh` instead would keep a folder with a shorter
+    # `folder_<nb>_refresh` waiting for the next poll.
+    SCHEDULE_AT_GLOBAL_REFRESH: ClassVar[bool] = True
 
     fields_description: ClassVar[dict[str, dict[str, Any]]] = {
         "path": {"description": "Absolute path.", "unit": "string", "primary_key": True},
@@ -72,7 +76,22 @@ class PluginModel(GlancesPluginBase[list]):
 
     def __init__(self, store: Any, config: Any) -> None:
         super().__init__(store, config)
-        self._folders = FolderList(config)
+        self._folders = FolderList(config, default_refresh=self._resolve_default_refresh(config))
+
+    def _resolve_default_refresh(self, config: Any) -> float:
+        """Seconds between two walks of a folder without its own refresh:
+        `[folders] refresh` (or the `refresh_time` alias), else
+        `DEFAULT_REFRESH_TIME`. The scheduler does not read the key for this
+        plugin (SCHEDULE_AT_GLOBAL_REFRESH).
+        """
+        for key in ("refresh", "refresh_time"):
+            try:
+                value = float(config.get(self.plugin_name, key, -1.0))
+            except (TypeError, ValueError):
+                continue
+            if value > 0:
+                return value
+        return float(self.DEFAULT_REFRESH_TIME or 60.0)
 
     async def _grab_stats(self) -> list:
         await asyncio.to_thread(self._folders.update, key=self._primary_key)
