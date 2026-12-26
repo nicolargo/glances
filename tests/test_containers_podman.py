@@ -141,7 +141,7 @@ class TestPodmanContainerStatsFetcher:
         container = SimpleNamespace(id='deadbeef', inspect=inspect, stats=lambda decode: iter(()))
         fetcher = PodmanContainerStatsFetcher(container)
         fetcher.stop()
-        fetcher._streamer = SimpleNamespace(stats={'Stats': [sample]})
+        fetcher._streamer = SimpleNamespace(stats={'Stats': [sample]}, stopped=lambda: False)
         stats = fetcher.activity_stats
         assert stats['cpu']['total'] == 1.5
         assert stats['cpu']['limit'] > 0
