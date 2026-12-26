@@ -11,7 +11,7 @@ No Python dependency is needed but Multipass and Virsh binary should be availabl
 - multipass should be executable from /snap/bin/multipass
 - virsh should be executable from /usr/bin/virsh
 
-Note: CPU information is not availble for Multipass VM. Load is not available for Virsh VM.
+Note: CPU information is not available for Multipass VM. Load is not available for Virsh VM.
 
 Configuration file options:
 
