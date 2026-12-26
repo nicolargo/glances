@@ -119,7 +119,8 @@ def modules_list() -> str:
         for info in pkgutil.iter_modules([root])
         if info.ispkg
         and info.name.startswith("glances_")
-        and os.path.isfile(os.path.join(root, info.name, "export.py"))
+        # iter_modules, not a file test: in a zip or a frozen binary the modules are not files
+        and any(m.name == "export" for m in pkgutil.iter_modules([os.path.join(root, info.name)]))
     )
     return f"Plugins list: {', '.join(plugins)}\nExporters list: {', '.join(exporters)}"
 
