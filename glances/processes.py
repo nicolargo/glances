@@ -582,6 +582,26 @@ class GlancesProcesses:
         except (OSError, IndexError, ValueError):
             return False
 
+    @staticmethod
+    def is_running(p):
+        """Return p.is_running(), but only ask psutil if /proc/<pid> is not the same as before.
+
+        psutil creates a new Process for each call. On Linux, a new process with the same PID
+        also has a new /proc/<pid>, so the inode shows if p is still the same process.
+        """
+        if not LINUX:
+            return p.is_running()
+        try:
+            stat = os.stat(f'{psutil.PROCFS_PATH}/{p.pid}')
+        except OSError:
+            return p.is_running()
+        inode = (stat.st_ino, stat.st_ctime_ns)
+        if getattr(p, 'proc_inode', None) != inode:
+            if not p.is_running():
+                return False
+            p.proc_inode = inode
+        return True
+
     def build_process_list(self, sorted_attrs):
         # Build the processes stats list (it is why we need psutil>=5.3.0) (see issue #2755)
         processlist = list(
@@ -601,7 +621,7 @@ class GlancesProcesses:
         running_processlist = []
         for p, info in processlist:
             try:
-                if p.is_running():
+                if self.is_running(p):
                     running_processlist.append(info)
             except (psutil.Error, SystemError, TypeError) as e:
                 logger.debug(f'Could not check process {p.pid}: {e}')
