@@ -58,6 +58,7 @@ from glances.actions import discover_actions
 from glances.alerts import GlancesAlerts
 from glances.config import ConfigFileError, GlancesConfig
 from glances.exports.export_base import GlancesExportBase
+from glances.globals import WINDOWS
 from glances.history import HistoryStore, resolve_history_size
 from glances.logger import LOG_FILENAME
 from glances.plugins.plugin.base import GlancesPluginBase
@@ -103,6 +104,19 @@ def _global_refresh(config: GlancesConfig) -> float:
     return float(value)
 
 
+def _interrupt() -> None:
+    """Send SIGINT to Glances itself, to quit as Ctrl-C does.
+
+    On Windows, `os.kill` does not send SIGINT: it terminates the process at
+    once, without the cleanup and with the exit code 2. Elsewhere it is needed:
+    called from a thread, `raise_signal` would not wake up the main one.
+    """
+    if WINDOWS:
+        signal.raise_signal(signal.SIGINT)
+    else:
+        os.kill(os.getpid(), signal.SIGINT)
+
+
 def modules_list() -> str:
     """`--modules-list` (v4 `standalone.py:122-125`): every plugin and exporter, enabled or not.
 
@@ -119,7 +133,8 @@ def modules_list() -> str:
         for info in pkgutil.iter_modules([root])
         if info.ispkg
         and info.name.startswith("glances_")
-        and os.path.isfile(os.path.join(root, info.name, "export.py"))
+        # iter_modules, not a file test: in a zip or a frozen binary the modules are not files
+        and any(m.name == "export" for m in pkgutil.iter_modules([os.path.join(root, info.name)]))
     )
     return f"Plugins list: {', '.join(plugins)}\nExporters list: {', '.join(exporters)}"
 
@@ -1353,7 +1368,7 @@ def assemble(
             stdout_json=args.stdout_json,
             stdout_csv=args.stdout_csv,
             stop_after=getattr(args, "stop_after", None),
-            on_quit=lambda: os.kill(os.getpid(), signal.SIGINT),
+            on_quit=_interrupt,
         )
     elif not getattr(args, "no_tui", False):
         # TUI mode: no FastAPI app, no uvicorn — only the curses thread
@@ -1402,7 +1417,7 @@ def assemble(
             registry=registry,
             fields_by_plugin=fields_by_plugin,
             refresh_interval=refresh,
-            on_quit=lambda: os.kill(os.getpid(), signal.SIGINT),
+            on_quit=_interrupt,
             generate_graph=graph.request if graph is not None else None,
             request_llm_report=llm_reporter.request_report if llm_reporter is not None else None,
             **tui_view_options(args),
@@ -1897,7 +1912,26 @@ async def serve(
 # --------------------------------------------------------------- main
 
 
+def _restore_library_path() -> None:
+    """Undo the LD_LIBRARY_PATH change of the PyInstaller bootloader.
+
+    It points at the bundled libraries, and every command started by Glances
+    (AMPs, actions, virsh, ping, smartctl...) would inherit it and load them
+    instead of the system ones. The loader has already read it for this
+    process, so only the children are concerned.
+    """
+    if not hasattr(sys, "_MEIPASS"):
+        return
+    original = os.environ.get("LD_LIBRARY_PATH_ORIG")
+    if original is None:
+        os.environ.pop("LD_LIBRARY_PATH", None)
+    else:
+        os.environ["LD_LIBRARY_PATH"] = original
+
+
 def main(argv: list[str] | None = None) -> int:
+    """Run Glances with the given command line and return the exit code."""
+    _restore_library_path()
     args = build_parser().parse_args(argv)
     # `server` decides the console verbosity: only the TUI needs the terminal
     # kept clean, and `-s` never starts one (`assemble`).

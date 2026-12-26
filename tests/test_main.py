@@ -29,8 +29,10 @@ from __future__ import annotations
 import asyncio
 import importlib.util
 import logging
+import os
 import subprocess
 import sys
+import zipfile
 from unittest.mock import AsyncMock, patch
 
 import pytest
@@ -1372,6 +1374,18 @@ def test_stdout_combinations_that_cannot_work_are_refused(argv):
         validate_args(build_parser().parse_args(argv))
 
 
+def test_stdout_mode_quits_cleanly():
+    """A real process: on Windows, `os.kill(SIGINT)` terminated it with the exit code 2."""
+    result = subprocess.run(
+        [sys.executable, "-m", "glances", "--stdout", "cpu.total", "--stop-after", "2"],
+        capture_output=True,
+        text=True,
+        timeout=60,
+    )
+    assert result.returncode == 0, result.stderr
+    assert result.stdout.count("cpu.total: ") == 2
+
+
 def test_stop_after_reaches_the_tui(config, monkeypatch):
     captured = {}
 
@@ -1391,6 +1405,18 @@ def test_modules_list_names_every_plugin_and_exporter():
     plugins, exporters = text.splitlines()
     assert plugins.startswith("Plugins list: ") and "cpu" in plugins and "processlist" in plugins
     assert exporters.startswith("Exporters list: ") and "csv" in exporters and "prometheus" in exporters
+
+
+def test_modules_list_finds_exporters_that_are_not_files_on_disk(tmp_path, monkeypatch):
+    """In a zip or a frozen binary (PyInstaller), a module has no file of its own.
+    A package without an `export` module is still not an exporter."""
+    archive = tmp_path / "bundle.zip"
+    with zipfile.ZipFile(archive, "w") as z:
+        z.writestr("exports/glances_foo/__init__.py", "")
+        z.writestr("exports/glances_foo/export.py", "")
+        z.writestr("exports/glances_bar/__init__.py", "")
+    monkeypatch.setattr("glances.exports.__path__", [str(archive / "exports")])
+    assert modules_list().splitlines()[1] == "Exporters list: foo"
 
 
 def test_modules_list_flag_prints_and_exits(capsys, monkeypatch):
@@ -1676,3 +1702,23 @@ def test_run_client_hands_the_servers_llm_report_request_to_the_tui(config, monk
     main_mod.run_client(build_parser().parse_args(["-c", "srv"]), config)
     assert captured["request_llm_report"].__func__ is RemoteSource.request_llm_report
     assert captured["request_llm_report"].__self__ is captured["remote"]
+
+
+@pytest.mark.parametrize(
+    ("frozen", "original", "expected"),
+    [
+        (True, None, None),  # not set by the user: removed
+        (True, "/opt/lib", "/opt/lib"),  # set by the user: restored
+        (False, None, "/bundle/_internal"),  # regular install: never touched
+    ],
+)
+def test_library_path_of_the_bundle_is_not_inherited_by_commands(monkeypatch, frozen, original, expected):
+    """PyInstaller sets LD_LIBRARY_PATH to the folder of the bundled libraries."""
+    monkeypatch.setenv("LD_LIBRARY_PATH", "/bundle/_internal")
+    monkeypatch.delenv("LD_LIBRARY_PATH_ORIG", raising=False)
+    if original is not None:
+        monkeypatch.setenv("LD_LIBRARY_PATH_ORIG", original)
+    if frozen:
+        monkeypatch.setattr(sys, "_MEIPASS", "/bundle/_internal", raising=False)
+    assert main(["--modules-list"]) == 0
+    assert os.environ.get("LD_LIBRARY_PATH") == expected
