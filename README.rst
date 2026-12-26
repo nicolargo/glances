@@ -19,7 +19,7 @@ An Eye on your System
 .. |pypi| image:: https://img.shields.io/pypi/v/glances.svg
     :target: https://pypi.python.org/pypi/Glances
 
-.. |starts| image:: https://img.shields.io/github/stars/nicolargo/glances.style=plastic
+.. |starts| image:: https://img.shields.io/github/stars/nicolargo/glances?style=plastic
     :target: https://github.com/nicolargo/glances/
     :alt: Github stars
 
