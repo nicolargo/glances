@@ -1898,7 +1898,26 @@ async def serve(
 # --------------------------------------------------------------- main
 
 
+def _restore_library_path() -> None:
+    """Undo the LD_LIBRARY_PATH change of the PyInstaller bootloader.
+
+    It points at the bundled libraries, and every command started by Glances
+    (AMPs, actions, virsh, ping, smartctl...) would inherit it and load them
+    instead of the system ones. The loader has already read it for this
+    process, so only the children are concerned.
+    """
+    if not hasattr(sys, "_MEIPASS"):
+        return
+    original = os.environ.get("LD_LIBRARY_PATH_ORIG")
+    if original is None:
+        os.environ.pop("LD_LIBRARY_PATH", None)
+    else:
+        os.environ["LD_LIBRARY_PATH"] = original
+
+
 def main(argv: list[str] | None = None) -> int:
+    """Run Glances with the given command line and return the exit code."""
+    _restore_library_path()
     args = build_parser().parse_args(argv)
     # `server` decides the console verbosity: only the TUI needs the terminal
     # kept clean, and `-s` never starts one (`assemble`).
