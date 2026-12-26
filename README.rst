@@ -12,7 +12,7 @@
    :align: center
 An Eye on your System
 
-|  |pypi| |test| |contributors| |codacity| 
+|  |pypi| |contributors| |codacity| 
 |  |starts| |docker| |pypistat| |sponsors|
 |  |reddit|
 
@@ -30,10 +30,6 @@ An Eye on your System
 .. |pypistat| image:: https://pepy.tech/badge/glances/month
     :target: https://clickpy.clickhouse.com/dashboard/glances
     :alt: Pypi downloads
-
-.. |test| image:: https://github.com/nicolargo/glances/actions/workflows/ci.yml/badge.svg?branch=develop
-    :target: https://github.com/nicolargo/glances/actions
-    :alt: Linux tests (GitHub Actions)
 
 .. |contributors| image:: https://img.shields.io/github/contributors/nicolargo/glances
     :target: https://github.com/nicolargo/glances/issues?q=is%3Aissue+is%3Aopen+label%3A%22needs+contributor%22
