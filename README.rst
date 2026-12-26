@@ -43,10 +43,6 @@ An Eye on your System
     :target: https://app.codacy.com/gh/nicolargo/glances/dashboard?utm_source=gh&utm_medium=referral&utm_content=&utm_campaign=Badge_grade
     :alt: Codacity
 
-.. |quality| image:: https://scrutinizer-ci.com/g/nicolargo/glances/badges/quality-score.png?b=develop
-    :target: https://scrutinizer-ci.com/g/nicolargo/glances/?branch=develop
-    :alt: Code quality
-
 .. |sponsors| image:: https://img.shields.io/github/sponsors/nicolargo
     :target: https://github.com/sponsors/nicolargo
     :alt: Sponsors
