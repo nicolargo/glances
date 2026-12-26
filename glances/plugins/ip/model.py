@@ -99,7 +99,8 @@ def _public_api_allowed(url: str, allow_internal: bool) -> bool:
     when a proxy is in use, and gives the early, explicit warning.
 
     Pure (no logging, no I/O beyond getaddrinfo) so it is unit-testable in
-    isolation. Fails closed on any resolution error.
+    isolation. A host that cannot be resolved raises `socket.gaierror`: the
+    caller issues no request, but it is not a forbidden address either.
     """
     if not url:
         return False
@@ -112,10 +113,7 @@ def _public_api_allowed(url: str, allow_internal: bool) -> bool:
     if not host:
         return False
     port = parsed.port or (443 if parsed.scheme == "https" else 80)
-    try:
-        infos = socket.getaddrinfo(host, port, proto=socket.IPPROTO_TCP)
-    except socket.gaierror:
-        return False  # cannot resolve -> fail closed
+    infos = socket.getaddrinfo(host, port, proto=socket.IPPROTO_TCP)
     return all(_address_allowed(info[4][0]) for info in infos)
 
 
@@ -307,7 +305,13 @@ class PluginModel(GlancesPluginBase[dict]):
         network error or a reply that is not a JSON object keeps the last
         good cache (v4 parity).
         """
-        if not _public_api_allowed(self.public_api, self.allow_internal):
+        try:
+            allowed = _public_api_allowed(self.public_api, self.allow_internal)
+        except socket.gaierror as e:
+            # No network or no DNS right now: an outage, not a forbidden address.
+            logger.debug("IP plugin - cannot resolve the host of %s (%s)", self.public_api, e)
+            return self._public_cache
+        if not allowed:
             self._log_blocked()
             return {}
         headers = {}
