@@ -48,6 +48,19 @@ To upgrade Glances and all its dependencies to the latest versions:
 
 For additional installation methods, read the official `README`_ file.
 
+Standalone binaries
+===================
+
+An archive for Linux (AMD64 and ARM64), Windows (AMD64) and macOS (Apple silicon)
+is attached to each `release`_. It includes Python and all the optional features:
+nothing else has to be installed. Extract it and run ``glances`` (``glances.exe``
+on Windows) from the extracted folder, which must be kept whole.
+
+The Linux binaries need the glibc 2.28 or higher (Debian 10, Ubuntu 18.10, RHEL 8
+or newer). They do not run on Alpine Linux.
+
+The binaries are not signed: Windows and macOS warn about it at the first start.
+
 Shell tab completion
 ====================
 
@@ -64,3 +77,4 @@ Following shells are supported: bash, zsh, tcsh, fish and powershell (not availa
 
 .. _psutil: https://github.com/giampaolo/psutil
 .. _README: https://github.com/nicolargo/glances/blob/master/README.rst
+.. _release: https://github.com/nicolargo/glances/releases
