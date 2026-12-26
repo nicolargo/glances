@@ -171,7 +171,9 @@ class Export(GlancesExportBase):
                     self.client.execute(f"ALTER TABLE {quoted} ADD COLUMN {column};")
         placeholders = ", ".join("?" for _ in rows[0])
         # By name: the table may have other columns, or the same in another order.
-        self.client.executemany(f"INSERT INTO {quoted} ({', '.join(names)}) VALUES ({placeholders});", rows)
+        # Not an injection: quote_identifier() quotes each name, and the values are bound.
+        insert = f"INSERT INTO {quoted} ({', '.join(names)}) VALUES ({placeholders});"  # nosec B608
+        self.client.executemany(insert, rows)
         self.client.commit()
         logger.debug("Export %s stats to DuckDB", table)
 

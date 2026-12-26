@@ -457,7 +457,7 @@ def test_duckdb_quotes_the_table_name(monkeypatch, table):
     assert quote_identifier(table) == quoted
     assert _DuckConnection.instances[0].statements[1:] == [
         (f'CREATE TABLE {quoted} ("a" INTEGER);', None),
-        (f'INSERT INTO {quoted} ("a") VALUES (?);', [[1]]),
+        (f'INSERT INTO {quoted} ("a") VALUES (?);', [[1]]),  # nosec B608 - expected text, not executed.
     ]
 
 
@@ -584,8 +584,8 @@ def test_duckdb_real_database_hostile_table_name_keeps_the_canary(tmp_path):
 
 
 def test_duckdb_real_database_follows_the_fields_of_the_plugin(tmp_path):
-    """A field added, removed or moved after the table creation (a threshold in the
-    configuration, a new Glances version) must not stop or shift the export."""
+    """A field added, removed or moved must not stop or shift the export."""
+    # The fields change with the configuration (a threshold) and the Glances version.
     pytest.importorskip("duckdb")
     from glances.exports.glances_duckdb.export import Export
 
@@ -596,8 +596,8 @@ def test_duckdb_real_database_follows_the_fields_of_the_plugin(tmp_path):
         {"cores": 8, "total": 3.5},
     ):
         exporter._write("cpu", *exporter._rows(payload))
-    quoted = '"' + HOSTILE_NAME.replace('"', '""') + '"'
-    stored = exporter.client.sql(f'SELECT "total", "Cores", {quoted} FROM "cpu" ORDER BY "total"').fetchall()
+    cpu = exporter.client.sql('SELECT * FROM "cpu" ORDER BY "total"')
+    stored = [tuple(dict(zip(cpu.columns, row))[c] for c in ("total", "Cores", HOSTILE_NAME)) for row in cpu.fetchall()]
     exporter.exit()
     assert stored == [(1.5, 4, None), (2.5, 4, 70.0), (3.5, 8, None)]
 
