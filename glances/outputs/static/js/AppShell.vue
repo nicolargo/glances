@@ -171,7 +171,8 @@ import { visiblePlugins, groupBySlot, applyLeftMenu } from "./layout.js";
 import { PLUGINS } from "./plugins/index.js";
 import { resolveDegrade, sameFlags, TOP_CASCADE, HEADER_CASCADE } from "./degrade.js";
 import { FULL_QUICKLOOK_HIDDEN } from "./full_quicklook.js";
-import { hideTargets, toggleHidden, helpRows, viewFlag, sortKeyFor, startupHidden, HELP_KEY, HELP_DOC_URL, LLM_REPORT } from "./hotkeys.js";
+import { hideTargets, toggleHidden, helpRows, viewFlag, sortKeyFor, startupHidden, FILTER_KEYS, HELP_KEY, HELP_DOC_URL, LLM_REPORT } from "./hotkeys.js";
+import { applyFilter, editFilter, filteredRows, processFilterState } from "./process_filter_state.js";
 import { planRightColumn } from "./row_budget.js";
 import { ampsLineCount } from "./amps.js";
 import { extendedLines } from "./process_extended.js";
@@ -466,15 +467,19 @@ export default {
 		helpLevels() {
 			return ["ok", "careful", "warning", "critical"];
 		},
-		// helpRows() grouped in its own order, plus MISCELLANEOUS for `H` and `h`,
-		// in the TUI's order.
+		// helpRows() grouped in its own order, plus MISCELLANEOUS for the filter
+		// keys, `H` and `h`, in the TUI's order.
 		helpGroups() {
 			const groups = [];
 			for (const row of helpRows()) {
 				if (groups.at(-1)?.name !== row.group) groups.push({ name: row.group, rows: [] });
 				groups.at(-1).rows.push(row);
 			}
-			groups.push({ name: "MISCELLANEOUS", rows: [LLM_REPORT, { key: HELP_KEY, desc: "Show / hide this help" }] });
+			const filterRows = Object.entries(FILTER_KEYS).map(([key, entry]) => ({ key, desc: entry.desc }));
+			groups.push({
+				name: "MISCELLANEOUS",
+				rows: [...filterRows, LLM_REPORT, { key: HELP_KEY, desc: "Show / hide this help" }],
+			});
 			return groups;
 		},
 		// What the server reported, with this viewer's TOGGLE VIEW keys applied
@@ -522,6 +527,11 @@ export default {
 		versionLabel() {
 			return this.version === null ? "Glances" : `Glances v${this.version}`;
 		},
+		// What refitVertical() needs of the process filter.
+		processFilter() {
+			const { filter, editing } = processFilterState;
+			return { filter, editing };
+		},
 		// Both false while `refresh` is still null (before /api/5/config
 		// resolves): there is no cadence to step yet.
 		canSpeedUp() {
@@ -534,6 +544,10 @@ export default {
 	watch: {
 		"results.system.hostname"(hostname) {
 			document.title = hostname ? hostname + " - Glances" : "Glances";
+		},
+		// The filter line comes or goes, or the lists get longer or shorter.
+		processFilter() {
+			this.scheduleRefit();
 		},
 	},
 	async mounted() {
@@ -667,6 +681,11 @@ export default {
 				await this.$nextTick();
 				window.__glancesShowHelp = this.showHelp;
 			};
+			// The filter line's submit, which the probe's fake DOM cannot fire.
+			window.__glancesFilter = async (text) => {
+				applyFilter(text);
+				await this.$nextTick();
+			};
 			window.__glancesHotkey = async (key) => {
 				await this.handleHotkey(key);
 				await this.$nextTick();
@@ -698,6 +717,7 @@ export default {
 			delete window.__glancesRefit;
 			delete window.__glancesTick;
 			delete window.__glancesReconnectNow;
+			delete window.__glancesFilter;
 			delete window.__glancesHotkey;
 			delete window.__glancesUserHidden;
 			delete window.__glancesShowHelp;
@@ -811,6 +831,11 @@ export default {
 				// the alert block is hidden. As it opens the window, the request's
 				// promise, which the render probe awaits.
 				return this.llmReportToggle ? this.llmReportToggle() : false;
+			}
+			if (key in FILTER_KEYS) {
+				if (key === "F4") editFilter();
+				else applyFilter("");
+				return true;
 			}
 			const flag = viewFlag(key);
 			if (flag) {
@@ -1118,7 +1143,10 @@ export default {
 				// them (plus its margins) off the body, or the alerts get pushed below
 				// the fold.
 				const pinned = this.results.processlist?.extended;
-				const bodyHeight = pinned ? Math.max(1, measured - (2 + extendedLines(pinned).length)) : measured;
+				// Same for the filter line: one row, plus its border and margin.
+				const { filter, editing } = this.processFilter;
+				const extraRows = (pinned ? 2 + extendedLines(pinned).length : 0) + (filter || editing ? 2 : 0);
+				const bodyHeight = extraRows ? Math.max(1, measured - extraRows) : measured;
 				// The plugin's own `max_display` caps what the caller asks the solver
 				// to budget (the TUI's `max_display_cap`): a positive int only.
 				const count = (name) => {
@@ -1131,7 +1159,11 @@ export default {
 				// present even though only one is rendered. Summing them would
 				// tell the solver there are twice as many processes as exist.
 				// The visible one is chosen by the same flag `slots()` uses.
-				const processes = this.effectiveArgs.programs ? count("programlist") : count("processlist");
+				const processesName = this.effectiveArgs.programs ? "programlist" : "processlist";
+				let processes = count(processesName);
+				// Never 0 because of the filter: that hides the block, and the filter
+				// line with it.
+				if (filter) processes = Math.min(processes, Math.max(1, filteredRows(this.results[processesName]).length));
 				const alert = this.results.alert || {};
 				const incidents = Array.isArray(alert.incidents) ? alert.incidents : [];
 				const next = planRightColumn({

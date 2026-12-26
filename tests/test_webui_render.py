@@ -15,6 +15,7 @@ test_webserver.py unchanged (G9-6 Task 0).
 
 from __future__ import annotations
 
+import curses
 import json
 import re
 import shutil
@@ -4280,8 +4281,8 @@ def test_the_help_overlay_renders_every_bound_key():
         if "hide" in spec or "sort" in spec or spec.get("group") == "TOGGLE VIEW"
     }
     # One row per bound key (24 SHOW/HIDE + 12 TOGGLE VIEW + 8 SORT
-    # PROCESSES), plus `H` and `h` itself.
-    assert len(rendered) == len(bound) + 2 == 46
+    # PROCESSES), plus the filter's `F4` and `E`, `H` and `h` itself.
+    assert len(rendered) == len(bound) + 4 == 48
 
     joined = " ".join(rendered)
     for key, desc in bound.items():
@@ -4926,3 +4927,73 @@ def test_outputs_left_menu_omits_left_slot_when_nothing_matches():
     payload = _run_render_probe("left-menu-empty-match")
     assert "left" not in payload["slots"]
     assert "processlist" in payload["slots"]["right"]
+
+
+# -------------------------------------------------------- process filter (issue #2231)
+
+
+def _names(payload: dict, plugin: str = "processlist") -> list[str]:
+    """The Command cell of each row."""
+    return [row[-1] for row in payload["pluginRowGroups"][plugin][0]]
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="node not available")
+def test_the_filter_line_is_only_there_when_it_is_used():
+    assert "Filter:" not in _run_render_probe("processlist")["pluginText"]["processlist"]
+    assert "Filter:" in _run_render_probe("processlist", "F4")["pluginText"]["processlist"]
+    assert "Filter:" in _run_render_probe("processlist", "filter:python3")["pluginText"]["processlist"]
+    assert "Filter:" not in _run_render_probe("processlist", "filter:python3,E")["pluginText"]["processlist"]
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="node not available")
+@pytest.mark.parametrize(
+    ("keys", "names"),
+    [
+        ("filter:username:alice", ["python3 myscript.py --verbose"]),
+        ("filter:kthread0", ["[kthread0]"]),
+        ("filter:username:nobody", []),
+        ("filter:username:alice,E", ["python3 myscript.py --verbose", "[kthread0]"]),
+        ("filter:username:alice,filter:", ["python3 myscript.py --verbose", "[kthread0]"]),
+    ],
+)
+def test_the_filter_selects_processes_and_programs(keys, names):
+    assert _names(_run_render_probe("processlist", keys)) == names
+    assert _names(_run_render_probe("programlist", keys), "programlist") == names
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="node not available")
+def test_an_invalid_filter_is_reported_and_changes_nothing():
+    payload = _run_render_probe("processlist", "filter:kthread0,F4,filter:(")
+    assert "Not a valid filter pattern" in payload["pluginText"]["processlist"]
+    assert _names(payload) == ["[kthread0]"]
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="node not available")
+def test_the_filter_is_applied_before_the_row_ceilings():
+    """`proc25` is far below the rows `budget-short` has room for."""
+    assert "proc25" not in _names(_run_render_probe("budget-short"))
+    assert _names(_run_render_probe("budget-short", "filter:proc25")) == ["proc25"]
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="node not available")
+def test_the_filter_line_takes_its_rows_from_the_processes():
+    """One row, plus its border and margin: two off the budget."""
+    before = len(_names(_run_render_probe("budget-short")))
+    assert len(_names(_run_render_probe("budget-short", "F4"))) == before - 2
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="node not available")
+def test_a_filter_without_a_match_does_not_hide_the_process_block():
+    """A quota of 0 hides the block, and the filter line with it."""
+    payload = _run_render_probe("budget-short", "filter:nothing")
+    assert _names(payload) == []
+    assert payload["pluginHidden"]["processlist"] is False
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="node not available")
+def test_the_help_overlay_lists_the_filter_keys():
+    from glances.outputs.glances_curses import Tui
+
+    rows = _run_render_probe("default", "h")["helpRows"]
+    descs = [spec["desc"] for spec in (Tui._SPECIAL_HOTKEYS[curses.KEY_F4], Tui._HOTKEYS["E"])]
+    assert rows[-4:-2] == [f"F4{descs[0]}", f"E{descs[1]}"]
