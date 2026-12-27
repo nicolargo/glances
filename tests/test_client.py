@@ -710,6 +710,43 @@ def test_client_exports_only_while_connected_and_exits_the_exporters():
     assert exporter.exited
 
 
+def test_client_quiet_exports_without_a_tui_and_stops_after(tmp_path, monkeypatch):
+    """`-c host --export x --quiet --stop-after N` used to open the TUI and ignore both options."""
+    from glances import main
+    from glances.config import GlancesConfig
+    from glances.outputs.glances_curses import Tui
+
+    ticks, started = [], []
+
+    class _Exporter:
+        export_name = "fake"
+
+        def update(self, plugins):
+            ticks.append([p.plugin_name for p in plugins])
+
+        def exit(self):
+            pass
+
+    monkeypatch.setattr(GlancesConfig, "SYSTEM_CONFIG_PATH", tmp_path / "none.conf")
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path))
+    monkeypatch.setattr(main, "discover_exporters", lambda config, args: [_Exporter()])
+    monkeypatch.setattr(Tui, "start", lambda self: started.append(self))
+    monkeypatch.setattr(Tui, "join", lambda self, timeout=None: None)
+
+    async def poll_forever(self, refresh):
+        await asyncio.Event().wait()
+
+    monkeypatch.setattr(RemoteSource, "connect", lambda self: setattr(self, "connected", True))
+    monkeypatch.setattr(RemoteSource, "run_forever", poll_forever)
+    monkeypatch.setattr(RemoteSource, "unpin_on_exit", lambda self: None)
+    argv = ["-c", "srv", "--export", "fake", "--quiet", "--stop-after", "2", "-t", "0.01"]
+    args = main.build_parser().parse_args(argv)
+
+    assert main.run_client(args, GlancesConfig()) == 0
+    assert not started, "--quiet: no TUI"
+    assert len(ticks) == 2, "--stop-after counts the export cycles"
+
+
 # ------------------------------------------------ process keys (P3-2)
 
 
