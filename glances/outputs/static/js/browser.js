@@ -37,7 +37,9 @@ export function serverHref(server) {
 	const name = String(server.name || "");
 	let url;
 	try {
-		url = name.includes("://") ? new URL(name) : new URL(`http://${name}:${Number(server.port)}/`);
+		// A bare IPv6 address gets its brackets; the URL parser still checks it.
+		const host = !name.includes("://") && name.includes(":") && !name.startsWith("[") ? `[${name}]` : name;
+		url = name.includes("://") ? new URL(name) : new URL(`http://${host}:${Number(server.port)}/`);
 	} catch {
 		return null;
 	}
