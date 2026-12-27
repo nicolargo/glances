@@ -53,29 +53,6 @@ class TestGlancesGrabSensors:
             print(f"Sensor init failed: {e}")
 
 
-def test_labels_stay_unique_across_chips(monkeypatch):
-    """A label used by several chips is numbered once per sensor: it is the primary key of the plugin."""
-    from types import SimpleNamespace
-
-    import glances.plugins.sensors.grab as grab_mod
-
-    # The Linux sfp driver registers one chip per module, all with the same label
-    chips = {
-        name: [SimpleNamespace(label='temperature', current=current, high=None, critical=None)]
-        for name, current in (('sfp_1', 40), ('sfp_2', 41), ('sfp_3', 42), ('sfp_4', 43))
-    }
-    monkeypatch.setattr(grab_mod.psutil, 'sensors_temperatures', lambda: chips, raising=False)
-
-    stats = GlancesGrabSensors({'type': 'temperature_core', 'unit': 'C'}).update()
-
-    assert [(s['label'], s['value']) for s in stats] == [
-        ('temperature', 40),
-        ('temperature 1', 41),
-        ('temperature 2', 42),
-        ('temperature 3', 43),
-    ]
-
-
 def test_sensor_labels_keep_existing_suffix_order(monkeypatch):
     """Existing numbered and blank labels keep their order across chips."""
     from types import SimpleNamespace
@@ -104,6 +81,29 @@ def test_sensor_labels_keep_existing_suffix_order(monkeypatch):
         'temperature 4',
         'chip_d 0',
         'chip_d 0 1',
+    ]
+
+
+def test_labels_stay_unique_across_chips(monkeypatch):
+    """A label used by several chips is numbered once per sensor: it is the primary key of the plugin."""
+    from types import SimpleNamespace
+
+    import glances.plugins.sensors.grab as grab_mod
+
+    # The Linux sfp driver registers one chip per module, all with the same label
+    chips = {
+        name: [SimpleNamespace(label='temperature', current=current, high=None, critical=None)]
+        for name, current in (('sfp_1', 40), ('sfp_2', 41), ('sfp_3', 42), ('sfp_4', 43))
+    }
+    monkeypatch.setattr(grab_mod.psutil, 'sensors_temperatures', lambda: chips, raising=False)
+
+    stats = GlancesGrabSensors({'type': 'temperature_core', 'unit': 'C'}).update()
+
+    assert [(s['label'], s['value']) for s in stats] == [
+        ('temperature', 40),
+        ('temperature 1', 41),
+        ('temperature 2', 42),
+        ('temperature 3', 43),
     ]
 
 
