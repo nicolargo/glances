@@ -43,12 +43,11 @@ class GlancesGrabSensors:
 
     def __fetch_data(self) -> dict[str, list]:
         if self.sensor_type == sensors_definition.get('cpu_temp').get('type'):
-            # Solve an issue #1203 concerning a RunTimeError warning message displayed
-            # in the curses interface.
-            warnings.filterwarnings("ignore")
-
-            # psutil>=5.1.0, Linux-only
-            return psutil.sensors_temperatures()
+            # psutil warns about inaccessible sensors (issue #1203).
+            with warnings.catch_warnings():
+                warnings.filterwarnings('ignore', message=r'ignoring OSError', category=RuntimeWarning)
+                # psutil>=5.1.0, Linux-only
+                return psutil.sensors_temperatures()
 
         if self.sensor_type == sensors_definition.get('fan_speed').get('type'):
             # psutil>=5.2.0, Linux-only
