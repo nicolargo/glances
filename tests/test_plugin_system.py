@@ -65,6 +65,20 @@ async def test_update_collects_linux_system_info(store, config, monkeypatch):
     assert "64bit" in payload["hr_name"]
 
 
+@pytest.mark.parametrize(
+    ("release", "expected"),
+    [({"NAME": "Example Linux", "VERSION_ID": "12"}, "Example Linux 12"), ({"NAME": "Example Linux"}, "Example Linux")],
+)
+async def test_linux_distro_uses_freedesktop_release(store, config, monkeypatch, release, expected):
+    monkeypatch.setattr("glances.plugins.system.model.platform.system", lambda: "Linux")
+    monkeypatch.setattr("glances.plugins.system.model.platform.freedesktop_os_release", lambda: release)
+    plugin = PluginModel(store, config)
+    await plugin.update()
+    payload = store.get("system")
+    assert payload["linux_distro"] == expected
+    assert payload["hr_name"].startswith(f"{expected} ")
+
+
 async def test_system_info_msg_overrides_hr_name(tmp_path, monkeypatch, store):
     config = _config_with(tmp_path, monkeypatch, "[system]\nsystem_info_msg={hostname} rocks\n")
     monkeypatch.setattr("glances.plugins.system.model.platform.system", lambda: "Linux")
