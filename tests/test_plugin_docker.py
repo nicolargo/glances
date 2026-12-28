@@ -131,6 +131,13 @@ def test_io_and_network_are_rates_between_two_samples():
     assert rates("05.000000001", 200, 300, 400, 500) == (100, 200, 300, 400)
 
 
+def test_command_of_a_stopped_container_is_a_string():
+    container = FakeContainer("web")
+    container.attrs["Config"] = {"Entrypoint": ["/docker-entrypoint.sh"], "Cmd": ["nginx", "-g", "daemon off;"]}
+    stats = make_monitor([container]).generate_stats(container)
+    assert stats["command"] == "/docker-entrypoint.sh nginx -g daemon off;"
+
+
 def make_monitor(containers, url=None):
     """Build a DockerEngineMonitor without connecting to a real daemon."""
     from glances.secure import secure_option
