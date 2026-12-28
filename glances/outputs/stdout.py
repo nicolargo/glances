@@ -17,7 +17,7 @@ reads here is what a time-series database receives.
   value`` per item (all items unless a key is given); ``all`` prints every
   plugin (v4 ``getAll``).
 - ``--stdout-json cpu,mem`` prints one JSON object per refresh, keyed by plugin.
-- ``--stdout-csv cpu,mem.used`` prints a header line on the first refresh,
+- ``--stdout-csv cpu,mem.used`` prints a header line once both have collected,
   then one data line per refresh. A collection's columns are locked at
   header time: an item that disappears prints ``N/A``, one that appears later
   has no column (v4 parity).
@@ -35,6 +35,7 @@ import json
 import logging
 import sys
 import threading
+import time
 from collections.abc import Callable
 from typing import Any
 
@@ -43,6 +44,11 @@ from glances.globals import CONTROL_CHARS_TO_QUESTION_MARK
 logger = logging.getLogger(__name__)
 
 _NA = "N/A"
+
+# Seconds the CSV header waits for the first collection of the selected plugins.
+# Longer than the TUI's start-up window: a plugin missing from the header has
+# no column for the whole run.
+_FIRST_COLLECTION_TIMEOUT = 30.0
 
 
 def parse_selection(spec: str) -> list[tuple[str, str | None, str | None]]:
@@ -276,11 +282,26 @@ class Stdout(threading.Thread):
         elif self._csv is not None:
             self._emit(self._csv.render(exports, self._primary_keys))
 
+    def _late_plugins(self) -> list[str]:
+        """The selected plugins whose first collection is not over yet.
+
+        One that found nothing (no GPU, no container) has published an empty
+        list: it is not late.
+        """
+        return sorted(n for n in self._wanted() if n in self._plugins and not self._plugins[n].get_stats())
+
     def run(self) -> None:
         printed = 0
-        # The first print waits one refresh, so every plugin has collected
-        # at least once (v4 prints after its initial update).
+        deadline = time.monotonic() + _FIRST_COLLECTION_TIMEOUT
+        # The first print waits one refresh, enough for most plugins to
+        # collect once (v4 prints after its initial update).
         while not self._stop_event.wait(self._refresh):
+            # The other formats show a slower plugin at a later refresh, but
+            # the CSV header is printed only once.
+            if self._csv is not None and printed == 0 and (late := self._late_plugins()):
+                if time.monotonic() < deadline:
+                    continue
+                logger.warning("stdout: CSV header printed without waiting any longer for %s", ", ".join(late))
             self.output_once()
             printed += 1
             if self._stop_after is not None and printed >= self._stop_after:
