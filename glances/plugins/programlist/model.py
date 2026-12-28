@@ -33,7 +33,8 @@ from __future__ import annotations
 from typing import Any, ClassVar
 
 from glances.plugins.processlist.list_base import ProcessListModelBase
-from glances.processes import glances_processes
+from glances.processes import glances_processes, sort_stats
+from glances.programs import sort_programs_key_list
 
 # Same ladder as processlist — a single program above 50% is noteworthy.
 # Note: a program's cpu_percent / memory_percent is the SUM across its child
@@ -147,3 +148,13 @@ class PluginModel(ProcessListModelBase):
 
     def _get_engine_list(self) -> Any:
         return glances_processes.get_list(as_programs=True)
+
+    async def _grab_stats(self) -> list:
+        # The engine sorts the processes: the programs come in the order of their
+        # biggest process, not of their total. The TUI sorts them again
+        # (`_apply_live_sort`), the Web UI and the API show this order.
+        programs = await super()._grab_stats()
+        if glances_processes.sort_key not in sort_programs_key_list:
+            # No total to sort on (user name, CPU core): keep the engine's order.
+            return programs
+        return sort_stats(programs, sorted_by=glances_processes.sort_key, reverse=glances_processes.sort_reverse)
