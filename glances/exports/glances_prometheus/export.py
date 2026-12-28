@@ -48,6 +48,7 @@ class Export(GlancesExportBase):
 
     export_name = "prometheus"
 
+    _PRESERVE_BOOLEANS = True
     METRIC_SEPARATOR = "_"
 
     def __init__(self, config: GlancesConfig, args: argparse.Namespace | None = None) -> None:

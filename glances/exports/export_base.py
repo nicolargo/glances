@@ -103,6 +103,9 @@ class GlancesExportBase(ABC):
     (``glances/exports/glances_<export_name>/``) and the CLI token accepted
     by ``--export``."""
 
+    # Numeric backends can keep booleans distinct from the strings "true" and "false".
+    _PRESERVE_BOOLEANS: ClassVar[bool] = False
+
     # Set by InfluxDB-family subclasses via load_conf(); read by normalize_for_influxdb().
     tags: str | None = None
     hostname: str | None = None
@@ -205,7 +208,7 @@ class GlancesExportBase(ABC):
         that looks like an oversight but is not:
 
         - the dict is NOT sorted — sorting broke several exporters (#3449);
-        - booleans become the JSON strings "true"/"false", not 0/1;
+        - by default booleans become the JSON strings "true"/"false", not 0/1;
         - a list value is joined with spaces rather than expanded.
 
         For a collection item, ``stats["key"]`` names the field holding the
@@ -223,7 +226,7 @@ class GlancesExportBase(ABC):
                 pre_key = ""
             for key, value in stats.items():
                 key = str(key).lower()
-                if isinstance(value, bool):
+                if isinstance(value, bool) and not self._PRESERVE_BOOLEANS:
                     value = json_dumps(value).decode()
                 if isinstance(value, list):
                     value = " ".join([str(v) for v in value])

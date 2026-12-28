@@ -346,3 +346,22 @@ async def test_prometheus_removes_the_series_of_an_item_that_is_gone(prometheus_
     assert not [series for series in removed if series.endswith("eth0")]
     exporter.update([plugin])
     assert "glances_fakecollection_rx eth0" in removed
+
+
+def test_prometheus_exports_booleans_but_skips_text(prometheus_client, monkeypatch):
+    """Network is_up must reach the numeric filter as a bool, even when False."""
+    from glances.exports.glances_prometheus.export import Export
+
+    config = make_config(PROM_SECTION)
+    plugin = FakeCollectionPlugin(StatsStore(), config)
+    exporter = Export(config)
+    states = iter((True, False))
+    monkeypatch.setattr(plugin, "get_export", lambda: [{"name": "eth0", "is_up": next(states), "label": "true"}])
+
+    exporter.update([plugin])
+    exporter.update([plugin])
+
+    gauge = prometheus_client.created["glances_fakecollection_is_up"]
+    assert gauge.values == [1.0, 0.0]
+    assert gauge.last_labels == {"src": "glances", "name": "eth0"}
+    assert "glances_fakecollection_label" not in prometheus_client.created
