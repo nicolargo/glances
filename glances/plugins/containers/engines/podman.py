@@ -239,25 +239,28 @@ class PodmanPodStatsFetcher:
 
         return {"total": cpu_usage}
 
+    def _get_usage_pair(self, stats: dict, field: str) -> tuple[float | None, float | None] | None:
+        """Parse a pair of Podman counters without discarding the rest of the sample."""
+        value = stats.get(field)
+        if not isinstance(value, str):
+            self._log_debug(f"Missing {field} usage fields")
+            return None
+        try:
+            first, second = value.split("/")
+            return string_value_to_float(first), string_value_to_float(second)
+        except (KeyError, ValueError) as e:
+            self._log_debug(f"Compute {field} usage failed", e)
+            return None
+
     def _get_memory_stats(self, stats) -> dict | None:
         """Return the container MEMORY.
 
         Output: a dict {'usage': ..., 'limit': ...}
         """
-        if "MemUsage" not in stats or "/" not in stats["MemUsage"]:
-            self._log_debug("Missing MEM usage fields")
+        pair = self._get_usage_pair(stats, "MemUsage")
+        if pair is None:
             return None
-
-        memory_usage_str = stats["MemUsage"]
-        usage_str, limit_str = memory_usage_str.split("/")
-
-        try:
-            usage = string_value_to_float(usage_str)
-            limit = string_value_to_float(limit_str)
-        except (KeyError, ValueError) as e:
-            self._log_debug("Compute MEM usage failed", e)
-            return None
-
+        usage, limit = pair
         return {"usage": usage, "limit": limit, "inactive_file": 0}
 
     def _get_network_stats(self, stats) -> dict | None:
@@ -269,19 +272,10 @@ class PodmanPodStatsFetcher:
             rx: Number of bytes received
             tx: Number of bytes transmitted
         """
-        if "NetIO" not in stats or "/" not in stats["NetIO"]:
-            self._log_debug("Compute MEM usage failed")
+        pair = self._get_usage_pair(stats, "NetIO")
+        if pair is None:
             return None
-
-        net_io_str = stats["NetIO"]
-        rx_str, tx_str = net_io_str.split("/")
-
-        try:
-            rx = string_value_to_float(rx_str)
-            tx = string_value_to_float(tx_str)
-        except (KeyError, ValueError) as e:
-            self._log_debug("Compute MEM usage failed", e)
-            return None
+        rx, tx = pair
 
         # Hardcode `time_since_update` to 1 as podman docs don't specify the rate calculation procedure
         return {"rx": rx, "tx": tx, "time_since_update": 1}
@@ -295,19 +289,10 @@ class PodmanPodStatsFetcher:
             ior: Number of bytes read
             iow: Number of bytes written
         """
-        if "BlockIO" not in stats or "/" not in stats["BlockIO"]:
-            self._log_debug("Missing BlockIO usage fields")
+        pair = self._get_usage_pair(stats, "BlockIO")
+        if pair is None:
             return None
-
-        block_io_str = stats["BlockIO"]
-        ior_str, iow_str = block_io_str.split("/")
-
-        try:
-            ior = string_value_to_float(ior_str)
-            iow = string_value_to_float(iow_str)
-        except (KeyError, ValueError) as e:
-            self._log_debug("Compute BlockIO usage failed", e)
-            return None
+        ior, iow = pair
 
         # Hardcode `time_since_update` to 1 as podman docs don't specify the rate calculation procedure
         return {"ior": ior, "iow": iow, "time_since_update": 1}
