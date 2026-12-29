@@ -100,7 +100,7 @@ following:
     bucket=glances
     token=PUT_YOUR_INFLUXDB2_TOKEN_HERE
     # Set the interval between two exports (in seconds)
-    # If the interval is set to 0, the export refresh time is used (default behavor)
+    # If the interval is set to 0, the export refresh time is used (default behavior)
     #interval=0
     # Prefix will be added for all measurement name
     # Ex: prefix=foo

@@ -114,6 +114,6 @@ expression works as expected. You can use an online tool like `regex101`_ in
 order to test your regular expression.
 
 .. _regex101: https://regex101.com/
-.. _docker-py: https://github.com/containers/containers-py
+.. _docker-py: https://github.com/docker/docker-py
 .. _podman-py: https://github.com/containers/podman-py
 .. _pylxd: https://github.com/canonical/pylxd
