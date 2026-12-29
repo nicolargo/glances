@@ -175,6 +175,21 @@ def test_influxdb2_flush_interval_falls_back_to_the_global_refresh(influxdb_clie
     assert exporter.client.write_options.kwargs["flush_interval"] == 5000
 
 
+@pytest.mark.parametrize("refresh", ["0.0005", "0.5", "2.5"])
+@pytest.mark.parametrize("source", ["global", "export"])
+@pytest.mark.parametrize("interval", [None, "0", "-1", "soon"])
+def test_influxdb2_preserves_fractional_refresh(influxdb_client_module, refresh, source, interval):
+    from glances.exports.glances_influxdb2.export import Export
+
+    sections = dict(SECTION, **{"global": {"refresh": "0.0001"}})
+    sections[source] = {"refresh": refresh}
+    if interval is not None:
+        sections["influxdb2"] = dict(SECTION["influxdb2"], interval=interval)
+    exporter = Export(make_config(sections), args=None)
+
+    assert exporter.client.write_options.kwargs["flush_interval"] == float(refresh) * 1000
+
+
 def test_influxdb2_explicit_interval_wins(influxdb_client_module):
     from glances.exports.glances_influxdb2.export import Export
 

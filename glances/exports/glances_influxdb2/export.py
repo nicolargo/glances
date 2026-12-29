@@ -91,7 +91,7 @@ class Export(GlancesExportBase):
             logger.warning("InfluxDB export interval is not an integer, use default value")
             self.interval = 0
         if self.interval <= 0:
-            self.interval = int(resolve_export_refresh(self.config))
+            self.interval = resolve_export_refresh(self.config)
         logger.debug("InfluxDB export interval is set to %s seconds", self.interval)
 
         # The hostname is always added as a tag — read by normalize_for_influxdb().
