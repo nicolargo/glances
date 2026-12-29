@@ -73,7 +73,7 @@ def parse_columns(text: str) -> list[Column]:
     """`system:hr_name,sensors:value:Ambient` -> columns. A malformed entry is skipped with a warning."""
     columns = []
     for raw in text.split(","):
-        parts = [p.strip() for p in raw.split(":")]
+        parts = [p.strip() for p in raw.split(":", 2)]  # the key may contain a ":" (`C:\`, `eth0:1`)
         if len(parts) not in (2, 3) or not all(parts):
             logger.warning("[%s] columns: %r is not plugin:field[:key], skipped", SECTION, raw.strip())
             continue
