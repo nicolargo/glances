@@ -9,7 +9,7 @@
 """Glances v5 — GPU plugin (collection, per-card).
 
 Migrated from `glances/plugins/gpu/__init__.py`. Reuses the v4 hardware
-card backends (`glances/plugins/gpu/cards/{nvidia,amd,intel,arm}.py`) as
+card backends (`glances/plugins/gpu/cards/{nvidia,amd,intel,arm,apple}.py`) as
 pure collectors — each is instantiated once (guarded; a backend whose
 init raises is simply left out) and polled every cycle inside
 `asyncio.to_thread`. One backend failing never drops the others.
@@ -44,11 +44,12 @@ def _build_backends() -> list:
     """
     backends: list = []
     from glances.plugins.gpu.cards.amd import AmdGPU
+    from glances.plugins.gpu.cards.apple import AppleGPU
     from glances.plugins.gpu.cards.arm import ArmGPU
     from glances.plugins.gpu.cards.intel import IntelGPU
     from glances.plugins.gpu.cards.nvidia import NvidiaGPU
 
-    for cls in (NvidiaGPU, AmdGPU, IntelGPU, ArmGPU):
+    for cls in (NvidiaGPU, AmdGPU, IntelGPU, ArmGPU, AppleGPU):
         try:
             backends.append(cls())
         except Exception as exc:  # noqa: BLE001 — any driver/lib error → skip vendor

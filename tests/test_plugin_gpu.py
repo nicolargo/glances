@@ -156,7 +156,7 @@ def test_build_backends_skips_a_constructor_that_raises(monkeypatch):
 
     monkeypatch.setattr(nvidia, "NvidiaGPU", boom)
     names = [type(b).__name__ for b in model._build_backends()]
-    assert names == ["AmdGPU", "IntelGPU", "ArmGPU"]
+    assert names == ["AmdGPU", "IntelGPU", "ArmGPU", "AppleGPU"]
 
 
 def test_intel_temperature_from_hwmon(tmp_path):
@@ -527,6 +527,7 @@ def test_card_backends_declare_sensors_coverage():
     # hwmon-backed vendors only: NVML/Tegra and the ARM SoC-zone fallback are
     # not guaranteed to appear in psutil.sensors_temperatures().
     from glances.plugins.gpu.cards.amd import AmdGPU
+    from glances.plugins.gpu.cards.apple import AppleGPU
     from glances.plugins.gpu.cards.arm import ArmGPU
     from glances.plugins.gpu.cards.nvidia import NvidiaGPU
 
@@ -534,6 +535,7 @@ def test_card_backends_declare_sensors_coverage():
     assert IntelGPU.TEMPERATURE_IN_SENSORS is True
     assert NvidiaGPU.TEMPERATURE_IN_SENSORS is False
     assert ArmGPU.TEMPERATURE_IN_SENSORS is False
+    assert AppleGPU.TEMPERATURE_IN_SENSORS is False
 
 
 # Contents of /sys/class/drm/card0/device/resource on an Arc A310 (resizable BAR on).
