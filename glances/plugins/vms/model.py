@@ -171,14 +171,21 @@ class PluginModel(GlancesPluginBase[list]):
                 vm["engine_version"] = version
                 self._compute_memory_percent(vm)
             stats.extend(vms)
-        # Pre-sort the list to follow the dynamic process sort key (v4
-        # parity). The returned key is not exposed — the renderer underlines
-        # from the global view["sort_key"], processlist-aligned.
-        _, stats = sort_vm_stats(stats)
         return stats
 
     async def _grab_stats(self) -> list:
         return await asyncio.to_thread(self._collect)
+
+    def _expand_parameters(self) -> None:
+        """Sort the VMs to follow the dynamic process sort key (v4 parity).
+
+        Here and not in `_collect()`: `cpu_time` is a counter there, and
+        sorting on it ranks the VMs on the CPU used since they started, not on
+        the CPU% displayed. The returned key is not exposed — the renderer
+        underlines from the global view["sort_key"], processlist-aligned.
+        """
+        super()._expand_parameters()
+        _, self._stats = sort_vm_stats(self._stats)
 
     def _add_metadata(self) -> None:
         super()._add_metadata()
