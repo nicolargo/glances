@@ -46,7 +46,12 @@ _TREND_SERIES: dict[str, tuple[str, str, str]] = {
 }
 # Historised percent fields of the gpu plugin, a collection: one trend line per GPU.
 _GPU_TREND_FIELDS = ("proc", "mem")
-_STATUS_RE = re.compile(r"\b(ok|degraded|critical)\b", re.IGNORECASE)
+# Allow list markers and Markdown around the label and value.
+_STATUS_RE = re.compile(
+    r"^[\W\d_]*(?:overall\s+)?(?:system\s+)?(?:health\s+)?status"
+    r"[\W_]+(?:is[\W_]+)?(ok|degraded|critical)(?=[\W_]|$)",
+    re.IGNORECASE,
+)
 
 # The report describes; it never prescribes: an action the model suggests, such
 # as killing a process, can degrade the system it only saw through these numbers.
@@ -308,12 +313,10 @@ def construct_prompt(ctx: ReportContext) -> str:
 def parse_status(report: str) -> str:
     """The health status a report states — ``ok``, ``degraded`` or ``critical`` — else ``unknown``.
 
-    Read after the word "status" on the first line that states one, as the
-    prompt asks the model to answer.
+    Read the status line so a component mentioned in the summary cannot override it.
     """
     for line in report.splitlines():
-        _, found, after = line.lower().partition("status")
-        match = _STATUS_RE.search(after) if found else None
+        match = _STATUS_RE.match(line)
         if match:
             return match.group(1).lower()
     return "unknown"
