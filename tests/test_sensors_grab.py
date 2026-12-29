@@ -53,6 +53,37 @@ class TestGlancesGrabSensors:
             print(f"Sensor init failed: {e}")
 
 
+def test_sensor_labels_keep_existing_suffix_order(monkeypatch):
+    """Existing numbered and blank labels keep their order across chips."""
+    from types import SimpleNamespace
+
+    import glances.plugins.sensors.grab as grab_mod
+
+    def feature(label):
+        return SimpleNamespace(label=label, current=40, high=None, critical=None)
+
+    chips = {
+        'chip_a': [feature('temperature'), feature('temperature 2')],
+        'chip_b': [feature('temperature'), feature('temperature')],
+        'chip_c': [feature('temperature 1'), feature('temperature')],
+        'chip_d': [feature(''), feature('chip_d 0')],
+    }
+    monkeypatch.setattr(grab_mod.psutil, 'sensors_temperatures', lambda: chips, raising=False)
+
+    stats = GlancesGrabSensors({'type': 'temperature_core', 'unit': 'C'}).update()
+
+    assert [sensor['label'] for sensor in stats] == [
+        'temperature',
+        'temperature 2',
+        'temperature 1',
+        'temperature 3',
+        'temperature 1 1',
+        'temperature 4',
+        'chip_d 0',
+        'chip_d 0 1',
+    ]
+
+
 def test_labels_stay_unique_across_chips(monkeypatch):
     """A label used by several chips is numbered once per sensor: it is the primary key of the plugin."""
     from types import SimpleNamespace
