@@ -119,7 +119,8 @@ Client and browser
 .. option:: -c <server>, --client <server>
 
     show a remote Glances v5 server in the TUI: ``host``, ``host:port`` or an
-    ``http(s)://`` URL (default port: ``--port``, else 61208)
+    ``http(s)://`` URL (default port: ``--port``, else 61208). With
+    ``--quiet``, no TUI: only run the exports
 
 .. option:: -u <name>, --username <name>
 

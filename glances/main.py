@@ -1639,7 +1639,6 @@ def open_client(
         parse_target,
         remote_plugins,
     )
-    from glances.outputs.glances_curses import Tui
 
     base_url, host = parse_target(target)
     connection = RemoteConnection(
@@ -1672,24 +1671,31 @@ def open_client(
     if getattr(args, "time", None) is not None and args.time > 0:
         config._merged.setdefault("global", {})["refresh"] = float(args.time)
     refresh = _global_refresh(config)
-    options = tui_view_options(args)
-    tui = Tui(
-        store=store,
-        # The server's alert block, mirrored: no local engine, no actions.
-        alerts=source.alerts,
-        config=config,
-        registry=source.registry,
-        fields_by_plugin=source.fields_by_plugin,
-        refresh_interval=float(config.get("outputs", "tui_refresh_interval", refresh)),
-        # `e` pins on the server; `k`, `+` and `-` are refused (they would
-        # act on this machine); the process filter applies locally.
-        remote=source,
-        # `H` asks the server's llm_reporter plugin, which holds the API key.
-        request_llm_report=source.request_llm_report,
-        **options,
-    )
+    # `-c --quiet`: no screen, the exports alone (v4 #1139). The browser needs its screen.
+    quiet = bool(getattr(args, "client", None)) and getattr(args, "no_tui", False)
+    tui = None
+    if not quiet:
+        # Local import: curses is only needed when the TUI is on (as in `assemble`).
+        from glances.outputs.glances_curses import Tui
+
+        options = tui_view_options(args)
+        tui = Tui(
+            store=store,
+            # The server's alert block, mirrored: no local engine, no actions.
+            alerts=source.alerts,
+            config=config,
+            registry=source.registry,
+            fields_by_plugin=source.fields_by_plugin,
+            refresh_interval=float(config.get("outputs", "tui_refresh_interval", refresh)),
+            # `e` pins on the server; `k`, `+` and `-` are refused (they would
+            # act on this machine); the process filter applies locally.
+            remote=source,
+            # `H` asks the server's llm_reporter plugin, which holds the API key.
+            request_llm_report=source.request_llm_report,
+            **options,
+        )
     exports = None
-    if exporters:
+    if exporters or quiet:
         from glances.exports.export_base import resolve_export_refresh
 
         exports = _client_exports(
@@ -1697,6 +1703,8 @@ def open_client(
             exporters,
             lambda: remote_plugins(source.schema, store, config, not_exportable),
             resolve_export_refresh(config, refresh),
+            # The TUI counts its own refreshes for `--stop-after`.
+            stop_after=getattr(args, "stop_after", None) if quiet else None,
         )
     try:
         asyncio.run(_serve_client(source, tui, refresh, exports))
@@ -1713,6 +1721,8 @@ def open_client(
 async def _serve_client(source: Any, tui: Any, refresh: float, exports: Any = None) -> None:
     """The client's poller, its exports and the TUI thread, until the TUI ends (`q`, ESC) or Ctrl-C.
 
+    Without a TUI (`--quiet`), until the exports end (`--stop-after`) or Ctrl-C.
+
     The TUI thread's end is the signal, not a SIGINT: the browser opens one
     client after the other in the same process, and quitting one returns to
     its list (v4 parity).
@@ -1720,12 +1730,16 @@ async def _serve_client(source: Any, tui: Any, refresh: float, exports: Any = No
     tasks = [asyncio.create_task(source.run_forever(refresh))]
     if exports is not None:
         tasks.append(asyncio.create_task(exports))
-    tui.start()
     try:
-        await asyncio.to_thread(tui.join)
+        if tui is None:
+            await tasks[-1]
+        else:
+            tui.start()
+            await asyncio.to_thread(tui.join)
     finally:
-        tui.stop()
-        await asyncio.to_thread(tui.join, 2.0)
+        if tui is not None:
+            tui.stop()
+            await asyncio.to_thread(tui.join, 2.0)
         for task in tasks:
             task.cancel()
             with contextlib.suppress(asyncio.CancelledError, Exception):
@@ -1733,7 +1747,9 @@ async def _serve_client(source: Any, tui: Any, refresh: float, exports: Any = No
         await asyncio.to_thread(source.unpin_on_exit)
 
 
-async def _client_exports(source: Any, exporters: list[Any], build_plugins: Any, interval: float) -> None:
+async def _client_exports(
+    source: Any, exporters: list[Any], build_plugins: Any, interval: float, stop_after: int | None = None
+) -> None:
     """`--export` under `-c` (issue #1527): the server's stats, exported from the client.
 
     The plugins are built from the server's schema once it is known (the
@@ -1742,8 +1758,9 @@ async def _client_exports(source: Any, exporters: list[Any], build_plugins: Any,
     TUI shows but a backend must not record again as new points.
     """
     plugins: list[Any] = []
+    cycles = 0
     try:
-        while True:
+        while stop_after is None or cycles < stop_after:
             await asyncio.sleep(interval)
             if not source.connected:
                 continue
@@ -1754,6 +1771,7 @@ async def _client_exports(source: Any, exporters: list[Any], build_plugins: Any,
                     await asyncio.to_thread(exporter.update, plugins)
                 except Exception as e:
                     logger.warning("Export %s failed: %s", exporter.export_name or type(exporter).__name__, e)
+            cycles += 1
     finally:
         for exporter in exporters:
             with contextlib.suppress(Exception):
