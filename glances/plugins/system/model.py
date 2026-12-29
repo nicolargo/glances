@@ -17,9 +17,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
-import os
 import platform
-import re
 from typing import Any, ClassVar
 
 from glances.config import GlancesConfig
@@ -29,40 +27,13 @@ from glances.stats_store import StatsStore
 logger = logging.getLogger(__name__)
 
 
-def _linux_os_release() -> str:
-    """Read a human distro name from /etc/os-release (NAME + VERSION_ID)."""
-    pretty_name = ""
-    ashtray: dict[str, str] = {}
-    keys = ["NAME", "VERSION_ID"]
-    try:
-        with open(os.path.join("/etc", "os-release")) as f:
-            for line in f:
-                for key in keys:
-                    if line.startswith(key):
-                        ashtray[key] = re.sub(r'^"|"$', "", line.strip().split("=")[1])
-    except OSError:
-        return pretty_name
-    if "NAME" in ashtray:
-        pretty_name = ashtray["NAME"]
-    if "VERSION_ID" in ashtray:
-        pretty_name += f" {ashtray['VERSION_ID']}"
-    return pretty_name
-
-
 def _linux_distro() -> str:
-    """Best-effort Linux distribution string.
-
-    platform.linux_distribution was removed in Python 3.8 — fall back to /etc/os-release.
-    """
-    legacy = getattr(platform, "linux_distribution", None)
-    if callable(legacy):
-        try:
-            parts = legacy()
-            if parts and parts[0]:
-                return " ".join(parts[:2])
-        except Exception:
-            pass
-    return _linux_os_release()
+    """Read NAME and optional VERSION_ID from the system's os-release file."""
+    try:
+        release = platform.freedesktop_os_release()
+    except OSError:
+        return ""
+    return " ".join(filter(None, (release["NAME"], release.get("VERSION_ID"))))
 
 
 class PluginModel(GlancesPluginBase[dict]):
