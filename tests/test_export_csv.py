@@ -724,7 +724,8 @@ async def test_csv_append_waits_for_staggered_plugins_before_checking_the_header
 
 
 @pytest.mark.asyncio
-async def test_csv_rotation_failure_does_not_exit_and_keeps_original_file_usable(tmp_path, caplog, monkeypatch):
+@pytest.mark.parametrize("stage", ["open", "write", "flush"])
+async def test_csv_rotation_failure_does_not_exit_and_keeps_original_file_usable(tmp_path, caplog, monkeypatch, stage):
     """A rotation-target OSError must log an ERROR and survive, not sys.exit().
 
     The exporter runs inside a worker thread; an uncaught SystemExit there
@@ -733,6 +734,7 @@ async def test_csv_rotation_failure_does_not_exit_and_keeps_original_file_usable
     fatal like an init failure).
     """
     import builtins
+    from unittest.mock import Mock
 
     from glances.exports.glances_csv import export
 
@@ -753,11 +755,16 @@ async def test_csv_rotation_failure_does_not_exit_and_keeps_original_file_usable
 
     rotation_target = str(tmp_path / "glances-001.csv")
     real_open = builtins.open
+    candidate = Mock()
+    error = OSError("disk full (simulated)")
 
     def failing_open(file, *args, **kwargs):
-        if str(file) == rotation_target:
-            raise OSError("disk full (simulated)")
-        return real_open(file, *args, **kwargs)
+        if str(file) != rotation_target:
+            return real_open(file, *args, **kwargs)
+        if stage == "open":
+            raise error
+        getattr(candidate, stage).side_effect = error
+        return candidate
 
     monkeypatch.setattr(export, "open", failing_open, raising=False)
     with caplog.at_level("ERROR"):
@@ -765,6 +772,8 @@ async def test_csv_rotation_failure_does_not_exit_and_keeps_original_file_usable
 
     error_records = [r for r in caplog.records if r.levelname == "ERROR"]
     assert len(error_records) == 1
+    if stage != "open":
+        candidate.close.assert_called_once_with()
     assert not exporter.csv_file.closed, "original file must stay open after a failed rotation"
     assert exporter.csv_filename == str(path), "must not have switched to the (failed) rotation target"
 
