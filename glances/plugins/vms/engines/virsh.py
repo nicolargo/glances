@@ -91,15 +91,14 @@ class VmExtension(VmsExtension):
         #  -    Kali_Linux_2024   shut off
         ret_cmd = _run_virsh(self._virsh_cmd(*VIRSH_INFO_OPTIONS.split()))
 
-        try:
-            # Ignore first two lines (header) and the last one (empty)
-            lines = ret_cmd.splitlines()[2:-1]
-        except IndexError:
-            return {}
-
         ret = {}
-        for line in lines:
-            domain = re.split(r'\s{2,}', line)
+        for line in ret_cmd.splitlines()[2:]:
+            stripped = line.strip()
+            if not stripped:
+                continue
+            domain = re.split(r'\s{2,}', stripped)
+            if len(domain) < 3:
+                continue
             ret[domain[1]] = {
                 'id': domain[0],
                 'state': domain[2],
