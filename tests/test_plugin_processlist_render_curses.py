@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import os
 
 import pytest
@@ -119,6 +120,13 @@ def test_render_cpu_cell_inherits_level_color(payload, fields):
     rows = render(payload, fields)
     assert rows[1].cells[CPU_COL].color == ColorRole.WARNING
     assert rows[1].cells[CPU_COL].prominent is False
+
+
+def test_render_levels_keyed_by_string_after_json_still_colour(payload, fields):
+    """Through REST the `_levels` keys are strings: a remote TUI must colour too."""
+    rows = render(json.loads(json.dumps(payload)), fields)
+    assert rows[1].cells[CPU_COL].color == ColorRole.WARNING
+    assert rows[2].cells[CPU_COL].color == ColorRole.OK
 
 
 def test_render_mem_cell_inherits_level_color(payload, fields):

@@ -811,7 +811,8 @@ def render(
     # higher (tall terminal — the list fills the screen).
     for position, item in enumerate(items[:budget]):
         pid = item.get("pid")
-        pid_levels = levels_index.get(pid) if isinstance(levels_index, dict) else None
+        # Keyed by the raw pid in process, by its string once through JSON (`-c`).
+        pid_levels = levels_index.get(pid, levels_index.get(str(pid)))
         pid_levels = pid_levels if isinstance(pid_levels, dict) else {}
 
         r_rate, r_unknown = _io_rate(item, read=True)
