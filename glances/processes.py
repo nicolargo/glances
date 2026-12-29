@@ -680,7 +680,9 @@ class GlancesProcesses:
         proc['time_since_update'] = time_since_update
 
         # Process status (only keep the first char)
-        proc['status'] = str(proc.get('status', '?'))[:1].upper()
+        # A stopped process is T, as in ps: S is for the sleeping ones
+        status = str(proc.get('status', '?'))
+        proc['status'] = 'T' if status == psutil.STATUS_STOPPED else status[:1].upper()
 
         return proc
 
