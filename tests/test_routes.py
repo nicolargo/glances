@@ -34,7 +34,6 @@ from __future__ import annotations
 import argparse
 import asyncio
 import base64
-import os
 from typing import Any, ClassVar
 
 import pytest
@@ -1054,13 +1053,14 @@ def test_every_real_plugin_answers_through_rest(config_factory):
 def _latin1_app(config_factory):
     """The real app, with a file and a mount point named in Latin-1.
 
-    `os.fsdecode` is what psutil applies to a command line and a mount point.
+    `\\udce9` is what psutil gives on Linux for the byte `E9`. It is written as is:
+    `os.fsdecode(b"\\xe9")` raises an error on Windows.
     """
     from glances.main import assemble, build_parser
 
     app, *_ = assemble(build_parser().parse_args(["-s"]), config_factory())
-    mnt_point = os.fsdecode(b"/mnt/caf\xe9")
-    process = {"pid": 42, "name": "日本", "cmdline": ["vim", os.fsdecode(b"caf\xe9.txt")]}
+    mnt_point = "/mnt/caf\udce9"
+    process = {"pid": 42, "name": "日本", "cmdline": ["vim", "caf\udce9.txt"]}
     disk = {"mnt_point": mnt_point, "percent": 95.0}
     levels = {mnt_point: {"percent": {"level": "critical", "prominent": True}}}
 
@@ -1595,7 +1595,7 @@ def test_history_nb_field_and_an_item_with_a_slash(config_factory, store):
 
 def test_history_of_an_item_which_is_not_utf8(config_factory, store, monkeypatch):
     async def grab(self):
-        return [{"mnt_point": os.fsdecode(b"/mnt/caf\xe9"), "percent": 50.0, "free": 1}]
+        return [{"mnt_point": "/mnt/caf\udce9", "percent": 50.0, "free": 1}]
 
     monkeypatch.setattr(FakeHistFs, "_grab_stats", grab)
     app = _history_app(config_factory(), store)
