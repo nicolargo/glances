@@ -10,9 +10,8 @@
 """Tests for the stats of the Windows processes, read at once (issue #3046)."""
 
 import ctypes
+import multiprocessing
 import os
-import subprocess
-import sys
 import threading
 import time
 
@@ -98,7 +97,8 @@ def test_cpu_percent_of_a_new_process_with_the_same_pid(table):
 
 
 def test_a_suspended_process_is_stopped(table):
-    child = subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(60)'])
+    child = multiprocessing.Process(target=time.sleep, args=(60,))
+    child.start()
     try:
         process = psutil.Process(child.pid)
         assert table.read(ATTRS)[child.pid]['status'] == process.status() == psutil.STATUS_RUNNING
@@ -109,7 +109,7 @@ def test_a_suspended_process_is_stopped(table):
         assert table.read(ATTRS)[child.pid]['status'] == process.status() == psutil.STATUS_STOPPED
     finally:
         child.kill()
-        child.wait()
+        child.join()
 
 
 def test_the_buffer_grows(table):
