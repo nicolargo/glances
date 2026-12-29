@@ -615,6 +615,48 @@ def test_hardware_tier_has_no_careful(store, config):
     assert lv["Core 0"]["value"]["level"] == "ok"
 
 
+def _fan_row(label, value):
+    return {"label": label, "unit": "R", "value": value, "type": "fan_speed", "warning": None, "critical": None}
+
+
+def test_fan_does_not_replace_the_level_of_a_temperature_with_the_same_label(tmp_path, monkeypatch, store):
+    """A chip without sensor names (it87) labels its first temperature and its first fan alike."""
+    cfg = _cfg_with(
+        tmp_path,
+        monkeypatch,
+        "[sensors]\ntemperature_core_critical=80\nfan_speed_critical=3000\n",
+    )
+    p = PluginModel(store, cfg)
+    levels = _levels(p, [_temp_row("it8622 0", 95), _fan_row("it8622 0", 1200)])
+    assert [(r["label"], r["type"]) for r in p._stats] == [
+        ("it8622 0", "temperature_core"),
+        ("it8622 0 fan", "fan_speed"),
+    ]
+    assert levels["it8622 0"]["value"]["level"] == "critical"
+    assert levels["it8622 0 fan"]["value"]["level"] == "ok"
+
+
+def test_fan_without_threshold_does_not_take_the_level_of_a_temperature(tmp_path, monkeypatch, store):
+    cfg = _cfg_with(tmp_path, monkeypatch, "[sensors]\ntemperature_core_critical=80\n")
+    p = PluginModel(store, cfg)
+    levels = _levels(p, [_temp_row("it8622 0", 95), _fan_row("it8622 0", 1200)])
+    assert set(levels) == {"it8622 0"}
+    assert p._stats[1]["label"] == "it8622 0 fan"
+
+
+def test_shared_label_keeps_its_per_sensor_threshold_key(tmp_path, monkeypatch, store):
+    cfg = _cfg_with(tmp_path, monkeypatch, "[sensors]\nfan_speed_it8622 0_critical=1000\n")
+    p = PluginModel(store, cfg)
+    levels = _levels(p, [_temp_row("it8622 0", 40), _fan_row("it8622 0", 1200)])
+    assert levels["it8622 0 fan"]["value"]["level"] == "critical"
+
+
+def test_label_used_by_one_type_is_unchanged(store, config):
+    p = PluginModel(store, config)
+    _levels(p, [_temp_row("Core 0", 40), _temp_row("Core 1", 41), _fan_row("fan1", 1200)])
+    assert [r["label"] for r in p._stats] == ["Core 0", "Core 1", "fan1"]
+
+
 def test_emits_alerts_default_true():
     assert PluginModel.EMITS_ALERTS is True
 
