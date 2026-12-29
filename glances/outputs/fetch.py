@@ -254,5 +254,11 @@ def run(
                 "v4 templates need updating for v5 field names; see the plugin fields in docs/api/python.rst.", file=err
             )
             return 2
-    out.write(text if text.endswith("\n") else text + "\n")
+    text = text if text.endswith("\n") else text + "\n"
+    try:
+        out.write(text)
+    except UnicodeEncodeError:
+        # Redirected on Windows, the output uses the ANSI code page, which has no emoji.
+        out.reconfigure(encoding="utf-8")
+        out.write(text)
     return 0

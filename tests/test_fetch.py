@@ -168,6 +168,15 @@ def test_run_prints_the_summary_without_escapes_when_piped():
     assert "🧠 MEM" in out.getvalue()
 
 
+def test_run_writes_utf8_when_the_output_cannot_encode_the_summary():
+    """Windows opens a redirected stdout in the ANSI code page."""
+    raw = io.BytesIO()
+    out = io.TextIOWrapper(raw, encoding="cp1252")
+    assert fetch.run(None, None, out=out, err=io.StringIO(), wait=0) == 0
+    out.flush()
+    assert "🧠 MEM" in raw.getvalue().decode("utf-8")
+
+
 def test_a_v4_template_fails_with_a_hint(tmp_path):
     """v4 templates break on purpose (maintainer, 2026-09-26): say why."""
     template = tmp_path / "v4.jinja"
