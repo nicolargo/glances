@@ -230,6 +230,37 @@ async def test_hysteresis_resets_when_observed_level_oscillates(tmp_path, monkey
     assert alerts.get_history() == []
 
 
+async def test_alert_raised_when_stat_keeps_crossing_critical(tmp_path, monkeypatch, store):
+    """A stat moving between warning and critical is above warning all the time."""
+    config = _config_with(tmp_path, monkeypatch, "[alerts]\nmin_duration_seconds=5\n")
+    clock = _clock()
+    alerts = GlancesAlerts(config, now=clock)
+    plugin = _FakeScalarPlugin(store, config)
+
+    for level in ("critical", "warning", "critical", "warning", "critical", "warning"):
+        await _run_with_levels(plugin, alerts, {"percent": {"level": level, "prominent": True}})
+        clock.tick(2.0)
+    # Never critical for 5 s in a row.
+    assert [(e["previous_level"], e["level"]) for e in alerts.get_history()] == [("ok", "warning")]
+
+
+async def test_critical_alert_lowered_when_stat_keeps_crossing_warning(tmp_path, monkeypatch, store):
+    """An alert does not stay critical when the stat never goes back to critical."""
+    config = _config_with(tmp_path, monkeypatch, "[alerts]\nmin_duration_seconds=5\n")
+    clock = _clock()
+    alerts = GlancesAlerts(config, now=clock)
+    plugin = _FakeScalarPlugin(store, config)
+
+    for level in ("critical",) * 4 + ("ok", "warning") * 3:
+        await _run_with_levels(plugin, alerts, {"percent": {"level": level, "prominent": True}})
+        clock.tick(2.0)
+    # Never ok for 5 s in a row.
+    assert [(e["previous_level"], e["level"]) for e in alerts.get_history()] == [
+        ("ok", "critical"),
+        ("critical", "warning"),
+    ]
+
+
 async def test_pending_clears_when_observation_returns_to_committed(tmp_path, monkeypatch, store):
     """An observation matching the committed level cancels any pending transition."""
     config = _config_with(tmp_path, monkeypatch, "[alerts]\nmin_duration_seconds=5\n")
