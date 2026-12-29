@@ -368,12 +368,34 @@ async def test_unprimed_process_engine_does_not_report_a_missing_process(cfg, pr
     assert amps._amps["python"].result() is None
 
 
-async def test_no_match_without_countmin_leaves_the_result_alone(cfg, procs):
+async def test_no_match_without_countmin_has_no_result(cfg, procs):
     procs([_PROC_NGINX])
     amps = AmpsList(cfg("[amp_python]\nenable=true\nregex=.*python.*\nrefresh=3\n"))
     await amps.update()
     await _settle(amps)
     assert amps._amps["python"].result() is None
+
+
+@pytest.mark.parametrize("command", ["", "command=echo running\n"])
+async def test_result_is_dropped_when_the_processes_are_gone(cfg, procs, command):
+    """The CPU and memory of a stopped process are not shown next to a count of 0."""
+    procs([_PROC_PYTHON])
+    amps = AmpsList(cfg(f"[amp_python]\nenable=true\nregex=.*python.*\nrefresh=0\n{command}"))
+    await amps.update()
+    await _settle(amps)
+    assert amps._amps["python"].result()
+
+    procs([_PROC_NGINX])
+    await amps.update()
+    await _settle(amps)
+    assert amps._amps["python"].count() == 0
+    assert amps._amps["python"].result() is None
+
+    procs([_PROC_PYTHON])
+    await amps.update()
+    await _settle(amps)
+    assert amps._amps["python"].count() == 1
+    assert amps._amps["python"].result()
 
 
 async def test_no_match_does_not_run_the_command(cfg, procs):

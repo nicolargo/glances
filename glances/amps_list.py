@@ -203,9 +203,13 @@ class AmpsList:
 
             # No match: v4 does NOT run the AMP on this branch. It only
             # surfaces the absence when the operator asked for a minimum.
+            # Otherwise drop the last result: it describes processes which
+            # are gone, and v4 went on showing it next to a count of 0.
             count_min = amp.count_min()
             if count_min is not None and count_min > 0:
                 amp.set_result("No running process")
+            else:
+                amp.configs["result"] = None
 
         return list(self._amps.values())
 
