@@ -30,6 +30,7 @@ import asyncio
 import importlib.util
 import logging
 import os
+import signal
 import subprocess
 import sys
 import zipfile
@@ -1381,6 +1382,20 @@ def test_stdout_mode_quits_cleanly():
         capture_output=True,
         text=True,
         timeout=60,
+    )
+    assert result.returncode == 0, result.stderr
+    assert result.stdout.count("cpu.total: ") == 2
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="a POSIX shell behaviour")
+def test_stdout_mode_quits_in_the_background_of_a_script():
+    """`glances --stop-after 2 &` in a shell script: the shell starts it with SIGINT ignored."""
+    result = subprocess.run(
+        [sys.executable, "-m", "glances", "--stdout", "cpu.total", "--stop-after", "2"],
+        capture_output=True,
+        text=True,
+        timeout=60,
+        preexec_fn=lambda: signal.signal(signal.SIGINT, signal.SIG_IGN),
     )
     assert result.returncode == 0, result.stderr
     assert result.stdout.count("cpu.total: ") == 2
