@@ -11,12 +11,14 @@
 
 from __future__ import annotations
 
+import asyncio
 import csv as csv_module
 import io
 import json
 from unittest.mock import patch
 
 from glances.outputs.stdout import CsvRenderer, Stdout, parse_selection, render_json, render_plain
+from glances.plugins.plugin.base import GlancesPluginBase
 
 EXPORTS = {
     "cpu": {"total": 12.5, "user": 8.0},
@@ -36,6 +38,9 @@ class _Plugin:
 
     def get_export(self):
         return self._export
+
+    def get_stats(self):
+        return {"data": self._export}
 
 
 def _plugins():
@@ -231,6 +236,69 @@ def test_stop_after_counts_prints_then_quits():
     printer.join(5)
     assert written == ["cpu.total: 12.5"] * 3
     assert quits == [True]
+
+
+class _Fs(GlancesPluginBase[list]):
+    """A real plugin: the CSV header depends on what the base class publishes, and when."""
+
+    plugin_name = "fs"
+    IS_COLLECTION = True
+    fields_description = {
+        "mnt_point": {"description": "m", "unit": "string", "primary_key": True},
+        "used": {"description": "u", "unit": "bytes"},
+    }
+
+    def __init__(self, store, config, grabbed, seconds=0):
+        super().__init__(store, config)
+        self._grabbed = grabbed
+        self._seconds = seconds
+
+    async def _grab_stats(self):
+        await asyncio.sleep(self._seconds)
+        return self._grabbed
+
+
+def _start_csv(selection, fs):
+    """Start a printer which stops after two lines, 0.1 s apart."""
+    written = []
+    printer = Stdout(
+        plugins=[*_plugins(), fs], refresh_interval=0.1, stdout_csv=selection, stop_after=2, write=written.append
+    )
+    printer.start()
+    return printer, written
+
+
+async def test_csv_header_waits_for_a_slow_first_collection(store_with, config_with):
+    """A busy host, a mount point that does not answer: the first collection
+    outlasts a refresh. The header was printed without the columns of the
+    plugin, so every later line missed them too."""
+    fs = _Fs(store_with(), config_with({}), [{"mnt_point": "/", "used": 7}], seconds=0.5)
+    printer, written = _start_csv("cpu.total,fs", fs)
+    await fs.update()
+    printer.join(5)
+    assert written == ["cpu.total,fs./.mnt_point,fs./.used", "12.5,/,7"]
+
+
+async def test_csv_header_does_not_wait_for_an_empty_collection(store_with, config_with):
+    """No mount point, no GPU, no container: an empty list is an answer. A
+    disabled or unknown plugin is not waited for either."""
+    fs = _Fs(store_with(), config_with({}), [])
+    await fs.update()
+    printer, written = _start_csv("fs,nope,cpu.total", fs)
+    printer.join(5)
+    assert written == ["cpu.total", "12.5"]
+
+
+async def test_csv_header_gives_up_on_a_plugin_that_never_collects(store_with, config_with, monkeypatch, caplog):
+    """A plugin whose update keeps failing delays the other columns, it does
+    not hide them."""
+    monkeypatch.setattr("glances.outputs.stdout._FIRST_COLLECTION_TIMEOUT", 0.3)
+    fs = _Fs(store_with(), config_with({}), None)
+    await fs.update()
+    printer, written = _start_csv("cpu.total,fs", fs)
+    printer.join(5)
+    assert written == ["cpu.total", "12.5"]
+    assert "CSV header printed without waiting any longer for fs" in caplog.text
 
 
 def test_a_failing_plugin_does_not_end_the_stream():
