@@ -11,7 +11,7 @@
 from __future__ import annotations
 
 import plistlib
-import subprocess
+import subprocess  # nosec B404
 from types import SimpleNamespace
 
 import pytest

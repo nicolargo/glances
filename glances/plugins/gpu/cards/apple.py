@@ -16,7 +16,7 @@ Temperature and fan speed are not exposed without root.
 from __future__ import annotations
 
 import plistlib
-import subprocess
+import subprocess  # nosec B404 - only runs the fixed ioreg command
 from xml.parsers.expat import ExpatError
 
 import psutil
@@ -79,7 +79,7 @@ class AppleGPU:
 def get_apple_accelerators() -> list[dict] | None:
     """Run ioreg and return Apple IOAccelerator entries, or None if the probe failed."""
     try:
-        result = subprocess.run(
+        result = subprocess.run(  # nosec B603 - constant arguments, no shell
             list(IOREG_ARGS),
             capture_output=True,
             check=False,
