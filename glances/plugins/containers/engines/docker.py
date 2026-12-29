@@ -436,8 +436,8 @@ class DockerEngineMonitor:
             stats['command'].extend(container.attrs['Config'].get('Entrypoint', []))
         if container.attrs['Config'].get('Cmd', None):
             stats['command'].extend(container.attrs['Config'].get('Cmd', []))
-        if not stats['command']:
-            stats['command'] = None
+        # Manage special chars in command (see issue#2733)
+        stats['command'] = replace_special_chars(' '.join(stats['command'])) or None
 
         # The health status hides the container state: a running container can be
         # starting or unhealthy, and a stopped one is reported as unhealthy
@@ -468,9 +468,6 @@ class DockerEngineMonitor:
         started_at = container.attrs['State']['StartedAt']
         stats['uptime'] = pretty_date(parser.parse(started_at).astimezone(tz.tzlocal()).replace(tzinfo=None))
         stats['started_at'] = int(parser.parse(started_at).timestamp())
-
-        # Manage special chars in command (see issue#2733)
-        stats['command'] = replace_special_chars(' '.join(stats['command']))
 
         # Manage ports (see issue#2054)
         if hasattr(container, 'ports'):
