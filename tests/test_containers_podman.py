@@ -179,6 +179,13 @@ class TestPodmanStatsParsing:
     def test_missing_separator(self):
         assert build_fetcher()._get_memory_stats({'MemUsage': '1MB'}) is None
 
+    @pytest.mark.parametrize('value', [None, 'N/A / N/A'])
+    def test_invalid_usage_pair(self, value):
+        fetcher = build_fetcher()
+        assert fetcher._get_memory_stats({'MemUsage': value}) is None
+        assert fetcher._get_network_stats({'NetIO': value}) is None
+        assert fetcher._get_io_stats({'BlockIO': value}) is None
+
     def test_cpu_usage_with_an_unknown_unit(self):
         # '5 XYZ' used to raise KeyError('XYZ') out of _get_cpu_stats()
         assert build_fetcher()._get_cpu_stats({'CPU': '5 XYZ'}) is None
