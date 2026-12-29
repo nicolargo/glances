@@ -117,6 +117,9 @@ class ThreadScanner(threading.Thread):
 
     def _port_scan(self, port):
         """Scan the port structure (dict) and update the status key."""
+        if port['host'] is None:
+            # The default gateway could not be found: nothing to scan
+            return None
         if int(port['port']) == 0:
             return self._port_scan_icmp(port)
         return self._port_scan_tcp(port)

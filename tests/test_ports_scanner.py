@@ -127,6 +127,26 @@ class TestIcmpPingCommand:
         assert resolved == ['example.net']
 
 
+class TestUnknownDefaultGateway:
+    """The default gateway has no host when it can not be found (always the case out of Linux)."""
+
+    @pytest.mark.parametrize('platform', ['LINUX', 'MACOS', 'WINDOWS'])
+    def test_the_other_ports_are_scanned(self, platform, monkeypatch):
+        """The gateway is the first of the list: it must not stop the scan of the next ones."""
+        pinged = []
+
+        for name in ('WINDOWS', 'MACOS', 'BSD'):
+            monkeypatch.setattr(ports_mod, name, name == platform)
+        monkeypatch.setattr(ports_mod.subprocess, 'check_call', lambda cmd, **kwargs: pinged.append(cmd[-1]) or 0)
+        monkeypatch.setattr(ports_mod.time, 'sleep', lambda seconds: None)
+        gateway = {'indice': 'port_0', 'host': None, 'port': 0, 'timeout': 3, 'status': None}
+        port = {'indice': 'port_1', 'host': '192.0.2.1', 'port': 0, 'timeout': 3, 'status': None}
+        ThreadScanner([gateway, port], {}).run()
+        assert pinged == ['192.0.2.1']
+        assert gateway['status'] is None
+        assert port['status'] is not None
+
+
 class TestTcpScanSocket:
     """Test that a TCP scan configures its own socket and cleans up after itself."""
 
