@@ -553,7 +553,8 @@ def folder_size(path, errno=0):
         for f in entries:
             try:
                 if f.is_dir(follow_symlinks=False):
-                    st = f.stat(follow_symlinks=False)
+                    # Not f.stat(): its st_dev and st_ino are always 0 on Windows.
+                    st = os.stat(f.path, follow_symlinks=False)
                     if (st.st_dev, st.st_ino) not in visited:
                         visited.add((st.st_dev, st.st_ino))
                         stack.append(f.path)

@@ -383,6 +383,16 @@ def test_folder_size_survives_a_thousand_nested_folders(tmp_path):
     assert err == 0
 
 
+def test_folder_size_counts_every_subfolder(tmp_path):
+    """On Windows only one subfolder was counted: DirEntry.stat() has no file ids there."""
+    from glances.globals import folder_size
+
+    for name in ("a", "b", "b/c"):
+        (tmp_path / name).mkdir()
+        (tmp_path / name / "f.bin").write_bytes(b"\x00" * 1000)
+    assert folder_size(str(tmp_path)) == (3000, 0)
+
+
 @pytest.mark.skipif(sys.platform == "win32", reason="symbolic links need a privilege on Windows")
 def test_folder_size_does_not_follow_links_and_keeps_its_errno_contract(tmp_path):
     from glances.globals import folder_size
