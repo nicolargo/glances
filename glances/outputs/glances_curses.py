@@ -1373,7 +1373,8 @@ class Tui(threading.Thread):
             glances_processes.extended_process = None
         return None
 
-    _FILTER_PROMPT = "Process filter (regex, empty to clear): "
+    # Short enough for the popup (prompt, `_INPUT_FIELD`, borders) to fit in 80 columns.
+    _FILTER_PROMPT = "Filter (regex, empty to clear): "
     _FILTER_HELP = (
         "Examples:  python  |  .*python.*  |  name:.*nautilus.*\n           cmdline:.*glances.*  |  username:^root"
     )
