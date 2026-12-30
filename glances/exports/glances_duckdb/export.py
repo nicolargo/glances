@@ -73,7 +73,10 @@ def normalize(value: Any) -> Any:
     return str(value)
 
 
-def _column(name: str, value: Any) -> str:
+def _column(name: str, value: Any, rates: frozenset[str] = frozenset()) -> str:
+    # A rate is None on the first sample, and the table is created from it.
+    if value is None and name in rates:
+        return f"{quote_identifier(name)} DOUBLE"
     return f"{quote_identifier(name)} {convert_types.get(type(normalize(value)).__name__, 'VARCHAR')}"
 
 
@@ -111,17 +114,19 @@ class Export(GlancesExportBase):
 
     # ------------------------------------------------------------ rows
 
-    def _rows(self, payload: dict | list) -> tuple[list[str], list[list[Any]]] | None:
+    def _rows(self, payload: dict | list, rates: frozenset[str] = frozenset()) -> tuple[list[str], list[list[Any]]] | None:
         """Build (column definitions, rows) in the v4 layout."""
         now = datetime.now(UTC).replace(microsecond=0)
         columns = [f"{quote_identifier('time')} TIMETZ", f"{quote_identifier('hostname_id')} VARCHAR"]
         if isinstance(payload, dict):
-            columns += [_column(key, value) for key, value in payload.items()]
+            columns += [_column(key, value, rates) for key, value in payload.items()]
             return columns, [[now, self.hostname] + [normalize(v) for v in payload.values()]]
         if isinstance(payload, list) and payload and "key" in payload[0]:
             keys = list(dict.fromkeys(k for item in payload for k in item))
             columns.append(f"{quote_identifier('key_id')} VARCHAR")
-            columns += [_column(k, next((item[k] for item in payload if item.get(k) is not None), None)) for k in keys]
+            columns += [
+                _column(k, next((item[k] for item in payload if item.get(k) is not None), None), rates) for k in keys
+            ]
             rows = [
                 [now, self.hostname, f"{item.get('key')}"] + [normalize(item.get(k)) for k in keys] for item in payload
             ]
@@ -146,7 +151,9 @@ class Export(GlancesExportBase):
                     payload = plugin.get_export()
                     if not payload:
                         continue
-                    built = self._rows(self._merge_limits(plugin, self._inject_key(plugin, payload)))
+                    fields = getattr(plugin, "fields_description", {})
+                    rates = frozenset(n for n, s in fields.items() if s.get("rate"))
+                    built = self._rows(self._merge_limits(plugin, self._inject_key(plugin, payload)), rates)
                     if built is not None:
                         self._write(name, *built)
                 except Exception as e:
