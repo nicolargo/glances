@@ -62,6 +62,11 @@ under the ``[containers]`` section:
     # Define Podman sock (legacy fallback if podman_urls is not set)
     #podman_sock=unix:///run/user/1000/podman/podman.sock
 
+When containers of several endpoints have the same name, they share one alert and one
+colour: the most severe level is reported, and ``min_duration_seconds`` applies to all of
+them together. The variables of an action (``{{id}}``, ``{{engine_url}}``) are those of
+the container which has this level.
+
 Every container is shown unless the right column runs out of height: the
 process list (down to 3 rows) and resolved alerts give way first, then the list
 is cut and the ``CONTAINER`` header shows ``N/M`` (``N`` displayed out of ``M``).

@@ -41,6 +41,7 @@ from glances.config import GlancesConfig
 from glances.globals import split_esc
 from glances.history import HistoryStore
 from glances.plugins.plugin.thresholds import (
+    LEVELS,
     compute_level,
     compute_level_categorical,
     read_thresholds,
@@ -323,6 +324,9 @@ class GlancesPluginBase(Generic[T], ABC):
         self._raw_previous: dict[str, Any] | None = None
         self._metadata: dict[str, Any] = {}
         self._levels: dict[str, Any] = {}
+        # Position in the stats of the item a level comes from, only for the
+        # items which share their primary key: {(str(pk_value), field): position}.
+        self.level_positions: dict[tuple[str, str], int] = {}
         self._last_update_ts: float | None = None
         self._cycle_ts: float | None = None
 
@@ -828,6 +832,7 @@ class GlancesPluginBase(Generic[T], ABC):
         — indexed by the primary-key value of each item.
         """
         self._levels = {}
+        self.level_positions = {}
 
         if not self.IS_COLLECTION:
             if not isinstance(self._stats, dict):
@@ -849,22 +854,36 @@ class GlancesPluginBase(Generic[T], ABC):
         plugin_thresholds = self._precompute_plugin_thresholds()
         fields_with_pk_overrides = self._scan_pk_override_fields()
 
-        for item in self._stats:
+        seen: set[str] = set()
+        shared: set[str] = set()
+        positions: dict[tuple[str, str], int] = {}
+        for position, item in enumerate(self._stats):
             if not isinstance(item, dict):
                 continue
             pk_value = item.get(self._primary_key)
             if pk_value is None:
                 continue
+            key = str(pk_value)
+            (shared if key in seen else seen).add(key)
             entry: dict[str, Any] = {}
             self._compute_levels_for_item(
                 item,
                 entry,
-                pk_value=str(pk_value),
+                pk_value=key,
                 plugin_thresholds=plugin_thresholds,
                 fields_with_pk_overrides=fields_with_pk_overrides,
             )
-            if entry:
-                self._levels[pk_value] = entry
+            if not entry:
+                continue
+            # Items can share the key, e.g. containers of the same name on two
+            # hosts: keep the most severe level of each field.
+            levels = self._levels.setdefault(pk_value, {})
+            for field_name, new in entry.items():
+                old = levels.get(field_name)
+                if old is None or LEVELS.index(new["level"]) > LEVELS.index(old["level"]):
+                    levels[field_name] = new
+                    positions[key, field_name] = position
+        self.level_positions = {source: position for source, position in positions.items() if source[0] in shared}
 
     # --------------------------------------------------- threshold precompute
 

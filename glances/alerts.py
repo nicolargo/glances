@@ -711,8 +711,9 @@ class GlancesAlerts:
         # Collection — levels is keyed by pk_value.
         pk = plugin._primary_key
         items_by_pk: dict[Any, dict[str, Any]] = {}
+        items = payload.get("data", [])
         if pk:
-            for item in payload.get("data", []):
+            for item in items:
                 if isinstance(item, dict):
                     pk_value = item.get(pk)
                     if pk_value is not None:
@@ -721,12 +722,13 @@ class GlancesAlerts:
         for pk_value, fields_entry in levels.items():
             if not isinstance(fields_entry, dict):
                 continue
-            item = items_by_pk.get(pk_value, {})
             for field_name, entry in fields_entry.items():
                 level = entry.get("level") if isinstance(entry, dict) else None
                 if not isinstance(level, str):
                     continue
                 prominent = bool(entry.get("prominent", True))
+                position = plugin.level_positions.get((str(pk_value), field_name))
+                item = items_by_pk.get(pk_value, {}) if position is None else items[position]
                 yield (str(pk_value), field_name, _alert_level(level), item.get(field_name), prominent)
 
     # ------------------------------------------------------------ hysteresis
@@ -803,20 +805,23 @@ class GlancesAlerts:
         """Lookup config keys, build context, schedule action.execute() coroutines."""
         if not self.actions:
             return
-        context = self._build_context(plugin, key, level)
+        context = self._build_context(plugin, key, field_name, level)
         for action_name, action in self.actions.items():
             action_value = self._lookup_action_value(plugin.plugin_name, key, field_name, level, action_name, repeat)
             if not action_value:
                 continue
             self._schedule_action(action, plugin.plugin_name, key, field_name, level, context, action_value, repeat)
 
-    def _build_context(self, plugin: GlancesPluginBase, key: str | None, level: str) -> dict[str, Any]:
+    def _build_context(self, plugin: GlancesPluginBase, key: str | None, field_name: str, level: str) -> dict[str, Any]:
         """Mustache rendering context: `plugin.get_export()` + built-in variables."""
         export = plugin.get_export()
         if plugin.IS_COLLECTION and key is not None:
             pk = plugin._primary_key
             base: dict[str, Any] = {}
-            if pk:
+            position = plugin.level_positions.get((key, field_name))
+            if position is not None:
+                base = dict(export[position])
+            elif pk:
                 for item in export if isinstance(export, list) else []:
                     if isinstance(item, dict) and str(item.get(pk)) == key:
                         base = dict(item)
