@@ -80,7 +80,9 @@ class _Network:
                 if server.password is None:
                     return _Response(404)
                 return (
-                    _Response(200, {"access_token": "tok"}) if auth and auth[1] == server.password else _Response(401)
+                    _Response(200, {"access_token": "tok"})
+                    if auth and auth[1] == server.password.encode()
+                    else _Response(401)
                 )
 
             def get(self, url, headers=None, timeout=None, stream=False, allow_redirects=True):
@@ -240,7 +242,7 @@ def test_a_configured_password_opens_a_protected_server(network):
     config = _Config(passwords={"default": "secret"})
     assert _poll(network, _Server(dict(_API5_SERVER), password="secret"), config, name="beta").status == sl.ONLINE
     # No -u: the token request names v4's default user.
-    assert {auth for url, auth in network.sent if url.endswith("/api/5/token")} == {("glances", "secret")}
+    assert {auth for url, auth in network.sent if url.endswith("/api/5/token")} == {(b"glances", b"secret")}
 
 
 def test_a_typed_password_is_used_from_the_next_round(network):
@@ -486,7 +488,7 @@ def test_run_browser_polls_with_the_username_and_the_tls_check_of_the_client(net
     )
     args = main.build_parser().parse_args(["--browser", "--disable-autodiscover", "-u", "admin"])
     assert main.run_browser(args, config) == 0
-    assert {auth for url, auth in network.sent if url.endswith("/api/5/token")} == {("admin", "secret")}
+    assert {auth for url, auth in network.sent if url.endswith("/api/5/token")} == {(b"admin", b"secret")}
     assert network.verify == ["/etc/ssl/my-ca.pem"]
 
 

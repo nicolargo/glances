@@ -145,7 +145,8 @@ class RemoteConnection:
         try:
             response = self._session.post(
                 url,
-                auth=(self._username, self._password or ""),
+                # Bytes: `requests` encodes a str as latin-1, the server reads UTF-8.
+                auth=(self._username.encode(), (self._password or "").encode()),
                 timeout=self._timeout,
                 stream=True,
                 allow_redirects=self._follow_redirects,
