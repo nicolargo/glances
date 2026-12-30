@@ -32,6 +32,7 @@ import csv
 import os.path
 import sys
 import time
+from contextlib import suppress
 from typing import TYPE_CHECKING, Any
 
 from glances.exports.export_base import GlancesExportBase
@@ -254,9 +255,16 @@ class Export(GlancesExportBase):
             self._format_column_names(removed),
         )
 
+        new_file = None
         try:
             new_file = open(new_path, "w", newline="")
+            new_writer = csv.writer(new_file)
+            new_writer.writerow(_safe_row(new_header))
+            new_file.flush()  # A buffered write can succeed even on a full disk.
         except OSError as e:
+            if new_file is not None:
+                with suppress(OSError):  # close() can retry the failed flush.
+                    new_file.close()
             logger.error(
                 "CSV export: cannot create rotation file %s (%s) — keeping %s open, skipping this cycle's row",
                 new_path,
@@ -267,12 +275,11 @@ class Export(GlancesExportBase):
 
         self.csv_file.close()
         self.csv_file = new_file
-        self.writer = csv.writer(self.csv_file)
+        self.writer = new_writer
         self.csv_filename = new_path
         self._needs_separator = False
         self.committed_header = list(new_header)
 
-        self.writer.writerow(_safe_row(new_header))
         logger.info("Stats exported to CSV file: %s", self.csv_filename)
         return True
 
