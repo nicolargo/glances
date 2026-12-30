@@ -162,12 +162,12 @@ class PodmanContainerStatsFetcher:
         the last result is kept.
         """
         old = self._old_computed_stats.get(name)
-        if old and old["sampled_at"] == sampled_at:
+        if sampled_at is not None and old and old["sampled_at"] == sampled_at:
             return old
 
         stats = {"sampled_at": sampled_at}
         stats.update({f"cumulative_{key}": value for key, value in counters.items()})
-        if old:
+        if sampled_at is not None and old and old["sampled_at"] is not None:
             stats["time_since_update"] = max(1, round((sampled_at - old["sampled_at"]) / 1e9))
             # The counters restart from 0 with the container
             stats.update({key: max(0, value - old[f"cumulative_{key}"]) for key, value in counters.items()})

@@ -130,6 +130,13 @@ class TestPodmanContainerStatsFetcher:
         # Restarted container: the counters start again from 0
         assert rates(sample(25, 100, 100, 100, 100)) == (0, 0, 0, 0)
 
+        # A sample without a timestamp breaks the interval for both rates.
+        untimed = sample(30, 200, 200, 200, 200)
+        del untimed["Stats"][0]["SystemNano"]
+        assert rates(untimed) == (None, None, None, None)
+        assert rates(sample(35, 300, 300, 300, 300)) == (None, None, None, None)
+        assert rates(sample(40, 350, 400, 450, 500)) == (10, 20, 30, 40)
+
     def test_a_failed_inspect_keeps_the_stats(self):
         """The CPU limit is unknown then: the number of cores is used."""
 
