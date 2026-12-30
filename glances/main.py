@@ -2009,6 +2009,10 @@ def main(argv: list[str] | None = None) -> int:
             open_web_ui(host, port, scheme)
     else:
         logger.info("Starting Glances %s in TUI mode (no REST API bound).", __version__)
+    if tui is not None and signal.getsignal(signal.SIGINT) is signal.SIG_IGN:
+        # A shell script starts its background commands with SIGINT ignored,
+        # and `_interrupt` needs it to end this process (`--stop-after`, `q`).
+        signal.signal(signal.SIGINT, signal.default_int_handler)
     try:
         asyncio.run(serve(args, app, scheduler, host, port, tui, ssl))
     except KeyboardInterrupt:
