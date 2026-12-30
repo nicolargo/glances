@@ -341,12 +341,14 @@ class PodmanEngineMonitor:
         return {}
 
     def stop(self) -> None:
-        # Stop all streaming threads
+        # Stop all streaming threads and release fetchers so a later update reopens them cleanly
         for t in self.container_stats_fetchers.values():
             t.stop()
+        self.container_stats_fetchers.clear()
 
         if self.pods_stats_fetcher:
             self.pods_stats_fetcher.stop()
+            self.pods_stats_fetcher = None
 
     def update(self, all_tag) -> tuple[dict, list[dict[str, Any]]]:
         """Update Podman stats using the input method."""

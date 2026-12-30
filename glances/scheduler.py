@@ -94,6 +94,7 @@ class AsyncScheduler:
         # Idle mode (see `enable_idle_mode`): off until a server turns it on.
         self._idle_factor: float = 1.0
         self._last_activity: float = time.monotonic()
+        self._idle: bool = False
         self._wake = asyncio.Event()
 
     # ------------------------------------------------------------ idle mode
@@ -113,20 +114,48 @@ class AsyncScheduler:
 
     def touch(self) -> None:
         """Record client activity; wake the loops if they were in idle mode."""
-        was_idle = self._is_idle()
+        was_idle = self._idle or self._is_idle()
         self._last_activity = time.monotonic()
+        self._idle = False
         if was_idle:
+            self._notify_resume()
             woken, self._wake = self._wake, asyncio.Event()
             woken.set()
 
     def _is_idle(self) -> bool:
         return self._idle_factor > 1.0 and time.monotonic() - self._last_activity > _IDLE_AFTER
 
+    async def _notify_idle(self) -> None:
+        for entry in self._entries:
+            hook = getattr(entry.plugin, "on_idle", None)
+            if hook is None:
+                continue
+            try:
+                await asyncio.to_thread(hook)
+            except Exception as e:
+                logger.warning("Scheduler: on_idle() of %s failed: %s", entry.plugin.plugin_name, e)
+
+    def _notify_resume(self) -> None:
+        for entry in self._entries:
+            hook = getattr(entry.plugin, "on_resume", None)
+            if hook is None:
+                continue
+            try:
+                hook()
+            except Exception as e:
+                logger.warning("Scheduler: on_resume() of %s failed: %s", entry.plugin.plugin_name, e)
+
     async def _sleep(self, seconds: float) -> None:
         if self._idle_factor == 1.0:
             await asyncio.sleep(seconds)
             return
         if self._is_idle():
+            if not self._idle:
+                self._idle = True
+                await self._notify_idle()
+                # If client activity resumed while on_idle() ran, skip the idle sleep.
+                if not self._idle:
+                    return
             seconds *= self._idle_factor
         try:
             await asyncio.wait_for(self._wake.wait(), seconds)
