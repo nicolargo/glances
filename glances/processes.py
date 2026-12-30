@@ -993,17 +993,15 @@ class GlancesProcesses:
         return p.wait(timeout)
 
 
-def weighted(value):
-    """Manage None value in dict value."""
-    return -float('inf') if value is None else value
+def sort_by_these_keys(first, second, reverse=True, *, primary_key=None):
+    secondary_key = _sort_lambda(second)
 
-
-def sort_by_these_keys(first, second, reverse=True):
-    # A row without the first key sorts last in both directions. The flag is compared before
-    # the value, so None is never compared with a string like the user name.
     def keys(process):
-        value = process.get(first)
-        return (value is None) != reverse, value, weighted(process.get(second))
+        value = primary_key(process) if primary_key else process.get(first)
+        tie = secondary_key(process) if secondary_key else process.get(second)
+        # A missing primary comes last either way. A missing tie-breaker ranks
+        # below a present one without comparing, for instance, a username to a float.
+        return (value is None) != reverse, value, tie is not None, tie
 
     return keys
 
@@ -1056,7 +1054,8 @@ def sort_stats(stats, sorted_by='cpu_percent', sorted_by_secondary='memory_perce
     if sort_lambda is not None:
         # Specific sort
         try:
-            stats = sorted(stats, key=sort_lambda, reverse=reverse)
+            key = sort_by_these_keys(sorted_by, sorted_by_secondary, reverse, primary_key=sort_lambda)
+            stats = sorted(stats, key=key, reverse=reverse)
         except Exception as e:
             # If an error is detected, fallback to cpu_percent
             logger.debug(f'Error while sorting by {sorted_by}, fallback to cpu_percent ({e})')
