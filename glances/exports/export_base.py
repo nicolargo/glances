@@ -295,8 +295,10 @@ class GlancesExportBase(ABC):
             fields = {k: v for k, v in fields.items() if v is not None}
             if not fields:
                 continue
+            # Tags are strings too: casting core number 0 would tag it '0.0'.
+            string_fields = {*FIELD_TO_STRING, *FIELD_TO_TAG, fields.get("key")}
             for k in fields:
-                if k in FIELD_TO_STRING:
+                if k in string_fields:
                     # Keep these as strings, and skip the float cast below: it
                     # would turn a numeric-looking value such as the UID
                     # username '1000' into '1000.0'.
