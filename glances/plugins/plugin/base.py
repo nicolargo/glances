@@ -936,12 +936,12 @@ class GlancesPluginBase(Generic[T], ABC):
             key = key.lower()
             for field_name, schema in self._watched_fields:
                 tkey = self._threshold_key(field_name, schema)
-                # Pattern: `<pk>_<tkey>_<level>` — `<pk>` must be non-empty
-                # and must NOT be ``<tkey>_`` (that's the plain
-                # `<tkey>_<level>` key, already handled by precompute).
+                # Pattern: `<pk>_<tkey>_<level>` -- `<pk>` must be non-empty.
+                # The plain `<tkey>_<level>` key can't end with the suffix,
+                # and `<pk>` may itself start with `<tkey>_` (e.g. `cpu_worker`).
                 for level in levels:
                     suffix = f"_{tkey}_{level}"
-                    if key.endswith(suffix) and not key.startswith(f"{tkey}_"):
+                    if key.endswith(suffix):
                         # `<pk>` is whatever precedes `_<tkey>_<level>` —
                         # must be non-empty.
                         prefix_len = len(key) - len(suffix)
