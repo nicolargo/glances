@@ -72,8 +72,9 @@ def make_cpu_fetcher(system_delta):
     return fetcher
 
 
-def test_zero_system_cpu_delta_defaults_to_zero_usage():
-    fetcher = make_cpu_fetcher(0)
+@pytest.mark.parametrize("system_delta", [0, -100])
+def test_nonpositive_system_cpu_delta_defaults_to_zero_usage(system_delta):
+    fetcher = make_cpu_fetcher(system_delta)
     with (
         patch.object(fetcher, "_get_io_stats", return_value=None),
         patch.object(fetcher, "_get_memory_stats", return_value=None),
