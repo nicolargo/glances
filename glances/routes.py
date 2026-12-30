@@ -58,6 +58,7 @@ from typing import TYPE_CHECKING, Any
 from fastapi import APIRouter, HTTPException, Path, Query, Request, status
 from fastapi.responses import JSONResponse, Response
 from pydantic import TypeAdapter
+from pydantic_core import PydanticSerializationError, to_json
 
 from glances import __apiversion__
 from glances.alerts_incidents import incidents_payload
@@ -75,11 +76,41 @@ except ImportError:
 
 if TYPE_CHECKING:
     import argparse
+    from collections.abc import Callable
 
 logger = logging.getLogger(__name__)
 
 # Converts /all/msgpack's payload the way FastAPI converts /all's.
 _ALL_STATS = TypeAdapter(dict[str, Any])
+
+
+def _replace_invalid(value: Any) -> Any:
+    """`value` with a `?` for each byte that is not UTF-8, in the keys too (`_levels`)."""
+    if isinstance(value, str):
+        return value.encode("utf-8", errors="replace").decode("utf-8")
+    if isinstance(value, dict):
+        return {_replace_invalid(key): _replace_invalid(item) for key, item in value.items()}
+    if isinstance(value, (list, tuple)):
+        return [_replace_invalid(item) for item in value]
+    return value
+
+
+def _encode(encoder: Callable[[Any], bytes], content: Any) -> bytes:
+    """Encode the stats, whatever the names read from the system hold.
+
+    A command line or a mount point is bytes, often but not always UTF-8:
+    Python keeps the other bytes as lone surrogates, which no encoder accepts.
+    The stats are only walked when that happens.
+    """
+    try:
+        return encoder(content)
+    except (UnicodeEncodeError, PydanticSerializationError):
+        return encoder(_replace_invalid(content))
+
+
+class _StatsJSONResponse(JSONResponse):
+    def render(self, content: Any) -> bytes:
+        return _encode(lambda value: to_json(value, inf_nan_mode="null"), content)
 
 
 # Static path segments that the dynamic ``/{plugin_name}`` handler must not
@@ -133,17 +164,17 @@ def _register_history_route(router: APIRouter) -> None:
     Filters are query parameters, not path segments: an item can be `/home`.
     """
 
-    @router.get("/{plugin_name}/history")
+    @router.get("/{plugin_name}/history", response_model=dict[str, Any])
     async def plugin_history(
         plugin_name: str,
         request: Request,
         nb: int = Query(0, ge=0, description="Last nb points (0 = all)."),
         field: str | None = Query(None, description="One historised field."),
         item: str | None = Query(None, description="One item of a collection plugin (raw primary-key value)."),
-    ) -> dict[str, Any]:
+    ) -> Response:
         plugin = _resolve_plugin(request, plugin_name)
         try:
-            return plugin.get_history(nb=nb, field=field, item=item)
+            return _StatsJSONResponse(plugin.get_history(nb=nb, field=field, item=item))
         except KeyError as exc:
             raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc.args[0])) from exc
 
@@ -279,7 +310,7 @@ def build_router() -> APIRouter:
     router into its own factory keeps the routes testable in isolation and
     keeps ``webserver.py`` focused on middlewares.
     """
-    router = APIRouter(prefix=f"/api/{__apiversion__}", tags=["v5"])
+    router = APIRouter(prefix=f"/api/{__apiversion__}", tags=["v5"], default_response_class=_StatsJSONResponse)
 
     @router.post("/token", tags=["auth"])
     async def issue_token(request: Request):
@@ -323,17 +354,19 @@ def build_router() -> APIRouter:
         plugins = _plugins(request)
         return sorted(plugins.keys())
 
-    @router.get("/all")
-    async def all_stats(request: Request) -> dict[str, Any]:
-        return _get_all_stats(request)
+    # A response, not a dict: FastAPI would convert the stats before encoding them.
+    @router.get("/all", response_model=dict[str, Any])
+    async def all_stats(request: Request) -> Response:
+        return _StatsJSONResponse(_get_all_stats(request))
 
     if msgpack is not None:
 
         @router.get("/all/msgpack", response_class=Response)
         async def all_stats_msgpack(request: Request) -> Response:
-            out = _ALL_STATS.dump_python(_get_all_stats(request), mode="json")
             return Response(
-                content=msgpack.packb(out),
+                content=_encode(
+                    lambda stats: msgpack.packb(_ALL_STATS.dump_python(stats, mode="json")), _get_all_stats(request)
+                ),
                 media_type="application/vnd.msgpack",
                 headers={"Content-Disposition": 'attachment; filename="all.msgpack"'},
             )

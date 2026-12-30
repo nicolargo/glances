@@ -1047,6 +1047,62 @@ def test_every_real_plugin_answers_through_rest(config_factory):
                 assert all(isinstance(item, dict) for item in payload["data"]), name
 
 
+# ------------------------------------------- names which are not UTF-8
+
+
+def _latin1_app(config_factory):
+    """The real app, with a file and a mount point named in Latin-1.
+
+    `\\udce9` is what psutil gives on Linux for the byte `E9`. It is written as is:
+    `os.fsdecode(b"\\xe9")` raises an error on Windows.
+    """
+    from glances.main import assemble, build_parser
+
+    app, *_ = assemble(build_parser().parse_args(["-s"]), config_factory())
+    mnt_point = "/mnt/caf\udce9"
+    process = {"pid": 42, "name": "日本", "cmdline": ["vim", "caf\udce9.txt"]}
+    disk = {"mnt_point": mnt_point, "percent": 95.0}
+    levels = {mnt_point: {"percent": {"level": "critical", "prominent": True}}}
+
+    async def publish():
+        await app.state.store.set("processlist", {"data": [process], "_levels": {}})
+        await app.state.store.set("fs", {"data": [disk], "_levels": levels})
+
+    asyncio.run(publish())
+    return app
+
+
+def _check_latin1_stats(stats):
+    assert stats["processlist"]["data"][0]["cmdline"] == ["vim", "caf?.txt"]
+    assert stats["processlist"]["data"][0]["name"] == "日本"
+    assert stats["fs"]["data"][0]["mnt_point"] == "/mnt/caf?"
+    assert list(stats["fs"]["_levels"]) == ["/mnt/caf?"]
+
+
+def test_all_with_names_which_are_not_utf8(config_factory):
+    with TestClient(_latin1_app(config_factory), raise_server_exceptions=False) as client:
+        response = client.get("/api/5/all")
+    assert response.status_code == 200
+    _check_latin1_stats(response.json())
+
+
+def test_all_msgpack_with_names_which_are_not_utf8(config_factory):
+    msgpack = pytest.importorskip("msgpack")
+    with TestClient(_latin1_app(config_factory), raise_server_exceptions=False) as client:
+        response = client.get("/api/5/all/msgpack")
+    assert response.status_code == 200
+    _check_latin1_stats(msgpack.unpackb(response.content, raw=False))
+
+
+def test_plugin_routes_with_names_which_are_not_utf8(config_factory):
+    with TestClient(_latin1_app(config_factory), raise_server_exceptions=False) as client:
+        stats = {name: client.get(f"/api/5/{name}") for name in ("processlist", "fs")}
+        field = client.get("/api/5/processlist/cmdline")
+    assert [response.status_code for response in (*stats.values(), field)] == [200, 200, 200]
+    _check_latin1_stats({name: response.json() for name, response in stats.items()})
+    assert field.json() == {"cmdline": [["vim", "caf?.txt"]]}
+
+
 # ------------------------------------------------------------------ /args
 
 
@@ -1535,6 +1591,18 @@ def test_history_nb_field_and_an_item_with_a_slash(config_factory, store):
         body = client.get("/api/5/fakehistfs/history", params={"nb": 2, "field": "percent", "item": "/home"}).json()
     assert len(body["timestamps"]) == 2
     assert body["series"] == {"percent": {"/home": [50.0, 50.0]}}
+
+
+def test_history_of_an_item_which_is_not_utf8(config_factory, store, monkeypatch):
+    async def grab(self):
+        return [{"mnt_point": "/mnt/caf\udce9", "percent": 50.0, "free": 1}]
+
+    monkeypatch.setattr(FakeHistFs, "_grab_stats", grab)
+    app = _history_app(config_factory(), store)
+    with TestClient(app, raise_server_exceptions=False) as client:
+        response = client.get("/api/5/fakehistfs/history", params={"field": "percent"})
+    assert response.status_code == 200
+    assert response.json()["series"] == {"percent": {"/mnt/caf?": [50.0]}}
 
 
 def test_history_item_alone_keeps_every_field(config_factory, store):
