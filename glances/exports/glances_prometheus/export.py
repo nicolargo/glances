@@ -136,7 +136,7 @@ class Export(GlancesExportBase):
 
             # Prometheus is very sensitive to metric names.
             # See: https://prometheus.io/docs/practices/naming/
-            for c in " .-/:[]":
+            for c in " .-/:[]\\":
                 metric_name = metric_name.replace(c, self.METRIC_SEPARATOR)
 
             if metric_name not in self._metric_dict:
