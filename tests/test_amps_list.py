@@ -551,3 +551,11 @@ async def test_update_returns_every_loaded_amp(cfg, procs):
     await _settle(amps)
     assert [type(a).__module__ for a in returned] == ["glances.amps.default", "glances.amps.default"]
     assert len(returned) == 2
+
+
+async def test_empty_regex_counts_no_process(cfg, procs):
+    procs([{"pid": 1, "name": "python3", "cpu_percent": 0.0, "memory_percent": 0.0}])
+    amps = AmpsList(cfg("[amp_a]\nenable=true\nregex=\nrefresh=3\ncommand=echo a\n"))
+    await amps.update()
+    await _settle(amps)
+    assert amps._amps["a"].count() == 0

@@ -152,7 +152,7 @@ class AmpsList:
         disables an AMP that lacks the mandatory `refresh` key.
         """
         pattern = amp.regex()
-        if pattern is None:
+        if not pattern:
             return
         try:
             self._regex[name] = re.compile(pattern)
