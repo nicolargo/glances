@@ -1039,7 +1039,7 @@
 					"measurement": "$host.network",
 					"orderByTime": "ASC",
 					"policy": "default",
-					"query": "SELECT mean(\"rx\")/mean(\"time_since_update\")*8 FROM \"network\" WHERE (\"hostname\" =~ /^$host$/) AND (\"interface_name\" =~ /^$interface$/) AND $timeFilter GROUP BY time($interval) fill(none)",
+					"query": "SELECT mean(\"bytes_recv\")*8 FROM \"network\" WHERE (\"hostname\" =~ /^$host$/) AND (\"interface_name\" =~ /^$interface$/) AND $timeFilter GROUP BY time($interval) fill(none)",
 					"rawQuery": true,
 					"refId": "A",
 					"resultFormat": "time_series",
@@ -1080,7 +1080,7 @@
 					"measurement": "$host.network",
 					"orderByTime": "ASC",
 					"policy": "default",
-					"query": "SELECT mean(\"tx\")/mean(\"time_since_update\")*-8 FROM \"network\" WHERE (\"hostname\" =~ /^$host$/) AND (\"interface_name\" =~ /^$interface$/) AND $timeFilter GROUP BY time($interval) fill(none)",
+					"query": "SELECT mean(\"bytes_sent\")*-8 FROM \"network\" WHERE (\"hostname\" =~ /^$host$/) AND (\"interface_name\" =~ /^$interface$/) AND $timeFilter GROUP BY time($interval) fill(none)",
 					"rawQuery": true,
 					"refId": "B",
 					"resultFormat": "time_series",
@@ -1384,7 +1384,7 @@
 					"measurement": "$host.diskio",
 					"orderByTime": "ASC",
 					"policy": "default",
-					"query": "SELECT mean(\"read_bytes\")/mean(\"time_since_update\") FROM \"diskio\" WHERE (\"hostname\" =~ /^$host$/) AND  (\"disk_name\" =~ /^$disk$/) AND $timeFilter GROUP BY time($__interval) fill(none)",
+					"query": "SELECT mean(\"read_bytes\") FROM \"diskio\" WHERE (\"hostname\" =~ /^$host$/) AND  (\"disk_name\" =~ /^$disk$/) AND $timeFilter GROUP BY time($__interval) fill(none)",
 					"rawQuery": true,
 					"refId": "A",
 					"resultFormat": "time_series",
@@ -1425,7 +1425,7 @@
 					"measurement": "$host.diskio",
 					"orderByTime": "ASC",
 					"policy": "default",
-					"query": "SELECT mean(\"write_bytes\")/mean(\"time_since_update\") FROM \"diskio\" WHERE (\"hostname\" =~ /^$host$/) AND  (\"disk_name\" =~ /^$disk$/) AND $timeFilter GROUP BY time($__interval) fill(none)",
+					"query": "SELECT mean(\"write_bytes\") FROM \"diskio\" WHERE (\"hostname\" =~ /^$host$/) AND  (\"disk_name\" =~ /^$disk$/) AND $timeFilter GROUP BY time($__interval) fill(none)",
 					"rawQuery": true,
 					"refId": "B",
 					"resultFormat": "time_series",
@@ -2067,7 +2067,7 @@
 							"condition": "AND",
 							"key": "type",
 							"operator": "=~",
-							"value": "/^SensorType.CPU_TEMP$/"
+							"value": "/^temperature_core$/"
 						}
 					]
 				}
@@ -2207,7 +2207,7 @@
 							"condition": "AND",
 							"key": "type",
 							"operator": "=~",
-							"value": "/^SensorType.FAN_SPEED$/"
+							"value": "/^fan_speed$/"
 						}
 					]
 				}
