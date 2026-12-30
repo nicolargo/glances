@@ -142,9 +142,12 @@ class PluginModel(GlancesPluginBase[list]):
             if raw is None:
                 continue
             try:
-                thresholds[level_name] = int(raw) * _MB_TO_BYTES
+                threshold = float(raw)
             except (TypeError, ValueError):
                 continue
+            # A negative threshold is ignored, as in `read_thresholds`.
+            if threshold >= 0:
+                thresholds[level_name] = threshold * _MB_TO_BYTES
         # Strict `>`, unlike `compute_level`'s `>=`: v4 parity
         # (folders/__init__.py:105-109 on support/glancesv4).
         for level_name in ("critical", "warning", "careful"):

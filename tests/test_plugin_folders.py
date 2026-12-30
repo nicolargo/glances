@@ -183,6 +183,28 @@ def test_a_size_equal_to_a_threshold_does_not_reach_it(store, config, size, leve
     assert lv["/tmp"]["size"]["level"] == level
 
 
+@pytest.mark.parametrize(
+    ("size", "level"), [(400_000, "ok"), (1_000_000, "careful"), (3_000_000, "warning"), (6_000_000, "critical")]
+)
+def test_a_threshold_can_be_a_fraction_of_a_megabyte(store, config, size, level):
+    p = PluginModel(store, config)
+    lv = _levels(p, [_item(size=size, careful="0.5", warning="2.5", critical="5.5")])
+    assert lv["/tmp"]["size"]["level"] == level
+
+
+def test_a_zero_threshold_is_not_ignored(store, config):
+    p = PluginModel(store, config)
+    lv = _levels(p, [_item(size=1, critical="0")])
+    assert lv["/tmp"]["size"]["level"] == "critical"
+
+
+@pytest.mark.parametrize("raw", ["-1", "-0.5", "-inf", "inf", "nan", "", "abc", "0,5"])
+def test_a_negative_or_unreadable_threshold_is_ignored(store, config, raw):
+    p = PluginModel(store, config)
+    lv = _levels(p, [_item(size=1_000_000, critical=raw)])
+    assert lv["/tmp"]["size"]["level"] == "ok"
+
+
 def test_errno_short_circuits_and_emits_no_level(store, config):
     # No thresholds configured at all -> the ladder alone would say "ok".
     # errno != 0 must still short-circuit it and emit NO _levels entry at
