@@ -432,7 +432,7 @@ def test_folder_size_counts_names_that_end_with_a_space_or_dots(tmp_path):
 def test_folder_size_does_not_follow_junctions(tmp_path):
     """Windows puts some that deny listing into Documents: their errno hid the size of the whole folder."""
     import _winapi
-    import subprocess
+    import subprocess  # nosec B404
 
     from glances.globals import folder_size
 
@@ -441,7 +441,7 @@ def test_folder_size_does_not_follow_junctions(tmp_path):
         folder.mkdir()
         (folder / "f.bin").write_bytes(b"\x00" * 1000)
         _winapi.CreateJunction(str(folder), str(watched / f"to_{folder.name}"))
-    subprocess.run(["icacls", str(watched / "to_other"), "/deny", "*S-1-1-0:(RD)", "/L"], check=True)
+    subprocess.run(["icacls", str(watched / "to_other"), "/deny", "*S-1-1-0:(RD)", "/L"], check=True)  # nosec B603 B607
     assert folder_size(str(watched)) == (1000, 0)
 
 
