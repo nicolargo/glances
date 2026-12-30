@@ -24,6 +24,9 @@ from glances.logger import logger
 from glances.programs import processes_to_programs
 from glances.timer import Timer, getTimeSinceLastUpdate
 
+if WINDOWS:
+    from glances.processes_windows import ProcessTable
+
 psutil_version_info = tuple([int(num) for num in psutil.__version__.split('.')])
 
 # This constant defines the list of mandatory processes stats. Thoses stats can not be disabled by the user
@@ -87,6 +90,9 @@ class GlancesProcesses:
 
         # Same for the stats which do not have to be read at each refresh, see get_fixed_stats
         self.fixed_stats = {}
+
+        # Windows only: the stats of all the processes, read at once
+        self.process_table = ProcessTable() if WINDOWS else None
 
         # List of processes to focus on
         self._filter_focus = GlancesFilterList()
@@ -544,19 +550,21 @@ class GlancesProcesses:
         # Same as psutil.process_iter(attrs=attrs, ad_value=None) but skip a process raising
         # NoSuchProcess or SystemError instead of aborting the whole list (see psutil
         # issue #3024 and issue #3811), and do not read the hidden kernel threads and the
-        # fixed stats
+        # fixed stats. On Windows, most of the stats come from the process table
         # Yield (process, info) pairs: setting Process.info is deprecated since psutil 8.0
+        table = self.process_table.read(attrs) if self.process_table else {}
         for p in psutil.process_iter():
             if self.no_kernel_threads and LINUX and self.is_kernel_thread(p.pid):
                 continue
             fixed = self.fixed_stats.get(p.pid)
+            known = {**(fixed or {}), **table.get(p.pid, {})}
             try:
-                info = p.as_dict(attrs=[a for a in attrs if a not in fixed] if fixed else attrs, ad_value=None)
+                info = p.as_dict(attrs=[a for a in attrs if a not in known] if known else attrs, ad_value=None)
             except (psutil.NoSuchProcess, SystemError):
                 continue
+            info.update(known)
             if fixed is None:
-                fixed = self.fixed_stats[p.pid] = self.get_fixed_stats(p.pid, info)
-            info.update(fixed)
+                self.fixed_stats[p.pid] = self.get_fixed_stats(p.pid, info)
             yield p, info
 
     def get_fixed_stats(self, pid, info):
