@@ -389,7 +389,9 @@ min_duration_seconds=10.0
 
 A new level becomes "committed" only after it has been observed
 continuously for ``min_duration_seconds``. Oscillations during the
-debounce window reset the timer. ``min_duration_seconds=0`` disables
+debounce window reset the timer. A level is also held while the stat is
+beyond it: a stat moving between ``warning`` and ``critical`` is above
+``warning`` all the time. ``min_duration_seconds=0`` disables
 hysteresis entirely (mostly useful for tests).
 
 **Hysteresis precedence — `min_duration_seconds`** (symmetric with thresholds and action keys). The resolution walks the chain below at *each* observation; the first non-negative float wins.

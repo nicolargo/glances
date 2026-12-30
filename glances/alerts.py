@@ -41,7 +41,7 @@ import socket
 import time
 from collections import Counter, deque
 from collections.abc import Callable, Iterable
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from typing import Any
 
@@ -69,6 +69,8 @@ _DEFAULT_WARMUP_CYCLES = 3
 # it never enters the alert history or the footer list. Mirrors v4, whose
 # logs record WARNING/CRITICAL only.
 _ALERTABLE_LEVELS = frozenset({"warning", "critical"})
+# The levels of the alert state machine, by severity.
+_LEVELS = ("ok", "warning", "critical")
 
 # Top-process capture depth: sample the N highest processes each cycle, keep
 # the M most frequently sampled names. v4 values, deliberately hard-coded —
@@ -102,8 +104,9 @@ class _AlertState:
     """Per-(plugin, key, field) hysteresis state."""
 
     committed_level: str = "ok"
-    pending_level: str | None = None
-    pending_since: float | None = None
+    # When each level between the committed one (excluded) and the last observed
+    # one (included) was reached. Empty when no transition is pending.
+    pending_since: dict[str, float] = field(default_factory=dict)
     # ISO-8601 UTC instant of the transition that took this tuple OUT of
     # ``ok``; ``None`` while it is ``ok``. Not moved by an escalation — a
     # ``warning -> critical`` is the same incident. ``_history`` is a bounded
@@ -396,7 +399,7 @@ class GlancesAlerts:
             # ~5800 config reads/cycle. We still need ``has_committed``
             # book-keeping and the steady-state repeat-action dispatch
             # below, so we set the flag and fall through.
-            if observed_level == state.committed_level and state.pending_level is None:
+            if observed_level == state.committed_level and not state.pending_since:
                 state.has_committed = True
                 transition = None
             else:
@@ -665,7 +668,7 @@ class GlancesAlerts:
         for state_key in plugin_keys - observed:
             state = self._state[state_key]
             _, key, field_name = state_key
-            if state.committed_level != "ok" or state.pending_level is not None:
+            if state.committed_level != "ok" or state.pending_since:
                 min_duration = self._min_duration_for(plugin_name, key, field_name, "ok")
                 transition = self._reconcile(state, "ok", min_duration)
                 if transition is not None and state.logged:
@@ -683,7 +686,7 @@ class GlancesAlerts:
                     )
                     state.committed_since = None
                     self._release_top(state)
-            if state.committed_level == "ok" and state.pending_level is None:
+            if state.committed_level == "ok" and not state.pending_since:
                 del self._state[state_key]
                 plugin_keys.discard(state_key)
 
@@ -735,41 +738,29 @@ class GlancesAlerts:
             # transition AND record that we have now seen at least one
             # observation. Later transitions out of this state will be real
             # changes (``is_initial=False``).
-            state.pending_level = None
-            state.pending_since = None
+            state.pending_since = {}
             state.has_committed = True
             return None
 
-        # No hysteresis configured — commit immediately. Useful for tests
-        # and for users who explicitly disable debouncing.
-        if min_duration <= 0:
-            previous = state.committed_level
-            is_initial = not state.has_committed
-            state.committed_level = observed
-            state.pending_level = None
-            state.pending_since = None
-            state.has_committed = True
-            return _Transition(previous=previous, new=observed, is_initial=is_initial)
+        # ``min_duration <= 0``: no hysteresis configured, commit immediately.
+        # Useful for tests and for users who explicitly disable debouncing.
+        if min_duration > 0:
+            now = self._now()
+            # Each level has its own window, which goes on as long as the stat
+            # stays at this level or beyond: a stat moving between warning and
+            # critical is above warning all the time.
+            committed, new = _LEVELS.index(state.committed_level), _LEVELS.index(observed)
+            reached = _LEVELS[committed + 1 : new + 1] if new > committed else _LEVELS[new:committed]
+            state.pending_since = {level: state.pending_since.get(level, now) for level in reached}
+            if now - state.pending_since[observed] < min_duration:
+                return None
 
-        now = self._now()
-        if state.pending_level == observed:
-            # Still pending the same candidate — check the elapsed window.
-            assert state.pending_since is not None
-            if now - state.pending_since >= min_duration:
-                previous = state.committed_level
-                is_initial = not state.has_committed
-                state.committed_level = observed
-                state.pending_level = None
-                state.pending_since = None
-                state.has_committed = True
-                return _Transition(previous=previous, new=observed, is_initial=is_initial)
-            return None
-
-        # Either no pending candidate, or the candidate just changed — start
-        # a fresh debounce window from this cycle.
-        state.pending_level = observed
-        state.pending_since = now
-        return None
+        previous = state.committed_level
+        is_initial = not state.has_committed
+        state.committed_level = observed
+        state.pending_since = {}
+        state.has_committed = True
+        return _Transition(previous=previous, new=observed, is_initial=is_initial)
 
     # ------------------------------------------------------------ event build
 
