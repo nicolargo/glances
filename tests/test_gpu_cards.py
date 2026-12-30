@@ -315,6 +315,25 @@ class TestArmBackendNoHardware:
 
 
 @pytest.mark.skipif(not LINUX, reason="ARM GPU backend is Linux-only")
+class TestArmDuplicatedClient:
+    """One DRM client seen through several fds (dup, fork) is counted once."""
+
+    def test_same_client_id_counted_once(self, tmp_path):
+        record = (
+            "drm-driver:\tpanfrost\ndrm-client-id:\t{}\ndrm-engine-fragment:\t1000 ns\ndrm-resident-memory:\t512 KiB\n"
+        )
+        # pid 10 holds client 7 twice (dup), pid 11 inherited it (fork), pid 12 has its own.
+        for pid, fd, client in [(10, 3, 7), (10, 4, 7), (11, 3, 7), (12, 3, 8)]:
+            fdinfo = tmp_path / str(pid) / "fdinfo"
+            fdinfo.mkdir(parents=True, exist_ok=True)
+            (fdinfo / str(fd)).write_text(record.format(client))
+
+        stats = aggregate_fdinfo(str(tmp_path), [("card0", "panfrost", None)])
+
+        assert stats["card0"]["engine_total_ns"] == 2000
+        assert stats["card0"]["mem_used_bytes"] == 2 * 512 * 1024
+
+
 class TestArmAggregation:
     """Aggregation layer tests."""
 
