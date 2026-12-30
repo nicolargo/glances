@@ -160,6 +160,14 @@ def test_columns_parse_v4s_syntax(caplog):
     assert caplog.text.count("skipped") == 2
 
 
+def test_a_column_key_may_contain_a_colon(caplog):
+    """A Windows drive or a Linux interface alias is a key like any other."""
+    with caplog.at_level(logging.WARNING, logger="glances.servers_list"):
+        columns = parse_columns("fs:percent:C:\\, network:bytes_recv:eth0:1")
+    assert columns == [Column("fs", "percent", "C:\\"), Column("network", "bytes_recv", "eth0:1")]
+    assert "skipped" not in caplog.text
+
+
 # ----------------------------------------------------------- the poller
 
 
@@ -178,6 +186,22 @@ def test_an_online_server_gets_its_columns_and_their_levels(network):
         # The key matches case-insensitively, as in v4.
         "sensors:value:ambient": {"value": 41, "level": "warning"},
     }, "gpu is not served (404): its column stays empty, the server stays online"
+
+
+def test_a_column_whose_key_has_a_colon_is_filled(network):
+    network.servers["http://alpha:61208"] = _Server(
+        {
+            "/status": {"version": "5"},
+            "/api/5/fs": {
+                "data": [{"mnt_point": "C:\\", "percent": 81.5}, {"mnt_point": "D:\\", "percent": 12.0}],
+                "_key": "mnt_point",
+                "_levels": {"C:\\": {"percent": {"level": "warning"}}},
+            },
+        }
+    )
+    entry = ServerEntry(name="alpha", port=61208)
+    sl.ServersPoller([entry], _Config(), parse_columns("fs:percent:C:\\")).poll_round()
+    assert entry.columns == {"fs:percent:C:\\": {"value": 81.5, "level": "warning"}}
 
 
 @pytest.mark.parametrize(

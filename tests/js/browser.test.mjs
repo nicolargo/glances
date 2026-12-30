@@ -64,6 +64,9 @@ test("the headers are every server's labels, in first-seen order", () => {
 	assert.deepEqual(columnLabels(servers), ["cpu:total", "mem:percent", "sensors:value:Ambient"]);
 	assert.deepEqual(headerRows("sensors:value:Ambient"), ["SENSORS", "VALUE AMBIENT"]);
 	assert.deepEqual(headerRows("load:min5"), ["LOAD", "MIN5"]);
+	// The key keeps its own colons (a Windows drive, an interface alias).
+	assert.deepEqual(headerRows("fs:percent:C:\\"), ["FS", "PERCENT C:\\"]);
+	assert.deepEqual(headerRows("network:bytes_recv:eth0:1"), ["NETWORK", "BYTES_RECV ETH0:1"]);
 });
 
 test("a cell reads as in the TUI browser", () => {

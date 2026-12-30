@@ -62,7 +62,8 @@ export function columnLabels(servers) {
 // `sensors:value:Ambient` -> ["SENSORS", "VALUE AMBIENT"]: the TUI's two
 // header rows (plugin, then field and key).
 export function headerRows(label) {
-	const [plugin, field, key] = label.split(":");
+	const [plugin, field, ...rest] = label.split(":");
+	const key = rest.join(":"); // It may contain a ":" (a Windows drive, `eth0:1`)
 	return [plugin.toUpperCase(), (key ? `${field} ${key}` : field || "").toUpperCase()];
 }
 
