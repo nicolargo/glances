@@ -573,7 +573,8 @@ class GlancesMcpServer:
                     all_procs = all_procs.get("data", [])
                 processes = sorted(
                     all_procs,
-                    key=lambda p: p.get("cpu_percent", 0),
+                    # The value can be None, e.g. macOS system processes.
+                    key=lambda p: p.get("cpu_percent") or 0,
                     reverse=True,
                 )[:nb]
             return (
