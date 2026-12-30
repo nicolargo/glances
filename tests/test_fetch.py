@@ -161,6 +161,16 @@ def test_an_undefined_name_fails_loudly(gl):
 # -------------------------------------------------------------------- run
 
 
+def test_default_summary_skips_disabled_plugins(tmp_path):
+    conf = tmp_path / "glances.conf"
+    conf.write_text("[ip]\ndisable=True\n[network]\ndisable=True\n[processlist]\ndisable=True\n")
+    out, err = io.StringIO(), io.StringIO()
+    assert fetch.run(str(conf), None, out=out, err=err, wait=0) == 0
+    text = out.getvalue()
+    assert "Uptime:" in text and "🧠 MEM" in text
+    assert "📡 NET" not in text and "TOP PROCESS" not in text
+
+
 def test_run_prints_the_summary_without_escapes_when_piped():
     out, err = io.StringIO(), io.StringIO()
     assert fetch.run(None, None, out=out, err=err, wait=0) == 0
