@@ -238,6 +238,64 @@ def test_csv_and_json_file_flags_have_v4_defaults():
 # ---------------------------------------------------- --stop-after under --quiet
 
 
+async def test_first_json_snapshot_waits_for_stats_without_delaying_other_exports(tmp_path):
+    """--quiet --stop-after 1 must not export before the first sample."""
+    import json
+    from argparse import Namespace
+
+    from glances.exports.glances_json.export import Export
+
+    loop = asyncio.get_running_loop()
+    release = asyncio.Event()
+
+    class SlowPlugin(TinyPlugin):
+        async def _grab_stats(self):
+            await release.wait()
+            # A slow lookup can take longer than the requested refresh.
+            await asyncio.sleep(0.05)
+            return await super()._grab_stats()
+
+    class OtherExport(RecordingExport):
+        def update(self, plugins):
+            loop.call_soon_threadsafe(release.set)
+
+    config = make_config({"global": {"refresh": "0.01"}})
+    store = StatsStore()
+    scheduler = AsyncScheduler(store, config)
+    scheduler.register(SlowPlugin(store, config))
+    path = tmp_path / "glances.json"
+    scheduler.register_exporter(Export(config, Namespace(export_json_file=str(path))))
+    scheduler.register_exporter(OtherExport(config))
+
+    await asyncio.wait_for(scheduler.run_forever(stop_after=1), timeout=5)
+    await scheduler.stop()
+
+    assert json.loads(path.read_text())["tiny"]["percent"] == 1.0
+
+
+async def test_stalled_plugin_does_not_block_the_first_export(monkeypatch, caplog):
+    monkeypatch.setattr("glances.scheduler._FIRST_COLLECTION_TIMEOUT", 0.05)
+
+    class StalledPlugin(TinyPlugin):
+        async def _grab_stats(self):
+            await asyncio.Event().wait()
+
+    class SnapshotExport(RecordingExport):
+        WAIT_FOR_FIRST_UPDATE = True
+
+    config = make_config({"global": {"refresh": "0.05"}, "export": {"refresh": "60"}})
+    store = StatsStore()
+    scheduler = AsyncScheduler(store, config)
+    scheduler.register(StalledPlugin(store, config))
+    exporter = SnapshotExport(config)
+    scheduler.register_exporter(exporter)
+
+    await asyncio.wait_for(scheduler.run_forever(stop_after=1), timeout=5)
+
+    assert exporter.ticks == 1
+    assert "without waiting any longer for tiny" in caplog.text
+
+
 async def test_stop_after_returns_after_n_export_cycles():
     """`run_forever(stop_after=n)` exports exactly n times, then stops every loop."""
     config = make_config({"global": {"refresh": "0.01"}, "export": {"refresh": "0.01"}})
