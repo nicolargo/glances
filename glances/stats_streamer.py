@@ -40,8 +40,8 @@ class ThreadedIterableStreamer:
         if callable(close):
             try:
                 close()
-            except Exception:
-                pass
+            except Exception as e:
+                logger.debug(f"docker plugin - Failed to close stream ({e})")
 
     def stopped(self):
         """Return True if the thread is stopped, or if the iterable has ended."""
