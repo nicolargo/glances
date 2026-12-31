@@ -14,7 +14,10 @@ from glances.processes import GlancesProcesses
 
 @pytest.fixture
 def processes():
-    return GlancesProcesses()
+    processes = GlancesProcesses()
+    # The process table of Windows has the real processes: one of them may have the PID of a fake one
+    processes.process_table = None
+    return processes
 
 
 def test_remove_non_running_procs_keeps_running_pids(processes):
