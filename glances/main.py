@@ -48,6 +48,7 @@ import os
 import pkgutil
 import signal
 import sys
+import threading
 import tracemalloc
 from typing import TYPE_CHECKING, Any
 
@@ -115,6 +116,29 @@ def _interrupt() -> None:
         signal.raise_signal(signal.SIGINT)
     else:
         os.kill(os.getpid(), signal.SIGINT)
+
+
+def _quit_on_sigterm() -> None:
+    """Make SIGTERM (`systemctl stop`, `docker stop`) quit as Ctrl-C does.
+
+    By default it ends the process without closing the exporters, and the
+    points they still hold are lost. To be called right before `asyncio.run`,
+    whose callers handle `KeyboardInterrupt`.
+    """
+    if threading.current_thread() is not threading.main_thread():
+        # Python only lets the main thread set a handler.
+        return
+
+    def quit_as_ctrl_c(_signum: int, _frame: Any) -> None:
+        # The exit waits for the worker threads, and one may hang (a dead
+        # mount, a lost server): a second SIGTERM ends the process at once.
+        signal.signal(signal.SIGTERM, signal.SIG_DFL)
+        if signal.getsignal(signal.SIGINT) is signal.SIG_IGN:
+            # Started in the background by a shell script: a SIGINT would be lost.
+            raise KeyboardInterrupt
+        signal.raise_signal(signal.SIGINT)
+
+    signal.signal(signal.SIGTERM, quit_as_ctrl_c)
 
 
 def modules_list() -> str:
@@ -1706,6 +1730,9 @@ def open_client(
             # The TUI counts its own refreshes for `--stop-after`.
             stop_after=getattr(args, "stop_after", None) if quiet else None,
         )
+    if getattr(args, "client", None):
+        # Not from the browser: quitting a client goes back to its list.
+        _quit_on_sigterm()
     try:
         asyncio.run(_serve_client(source, tui, refresh, exports))
     except KeyboardInterrupt:
@@ -1909,7 +1936,10 @@ async def serve(
                 **(ssl or {}),
             )
             server = uvicorn.Server(uvi_config)
-            await server.serve()
+            # In its own task: once stopped by a signal, uvicorn raises it again,
+            # which cancels this one. Awaited directly, the cancellation would
+            # hit the first `await` of the cleanup below and skip the rest.
+            await asyncio.create_task(server.serve())
         else:
             # TUI mode: block until the scheduler task is cancelled by
             # SIGINT (TUI quit or Ctrl-C). If no plugins were discovered
@@ -2013,6 +2043,7 @@ def main(argv: list[str] | None = None) -> int:
         # A shell script starts its background commands with SIGINT ignored,
         # and `_interrupt` needs it to end this process (`--stop-after`, `q`).
         signal.signal(signal.SIGINT, signal.default_int_handler)
+    _quit_on_sigterm()
     try:
         asyncio.run(serve(args, app, scheduler, host, port, tui, ssl))
     except KeyboardInterrupt:

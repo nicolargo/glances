@@ -31,10 +31,13 @@ import importlib.util
 import logging
 import os
 import signal
+import socket
 import subprocess
 import sys
+import time
 import zipfile
-from unittest.mock import AsyncMock, patch
+from concurrent.futures import ThreadPoolExecutor
+from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
@@ -42,6 +45,7 @@ from glances.config import GlancesConfig
 from glances.main import (
     _console_handlers,
     _load_server_webserver,
+    _quit_on_sigterm,
     apply_plugin_flags,
     assemble,
     build_parser,
@@ -1399,6 +1403,87 @@ def test_stdout_mode_quits_in_the_background_of_a_script():
     )
     assert result.returncode == 0, result.stderr
     assert result.stdout.count("cpu.total: ") == 2
+
+
+# A real Glances whose CSV exporter says when it is closed: `serve()` closes
+# the exporters last, so the line shows that the whole cleanup ran.
+_GLANCES_WITH_A_TALKING_EXPORTER = """
+import sys
+from glances.exports.glances_csv.export import Export
+from glances.main import main
+
+close = Export.exit
+
+def exit(self):
+    close(self)
+    print("exporter closed", flush=True)
+
+Export.exit = exit
+sys.exit(main(sys.argv[1:]))
+"""
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="Windows cannot send these signals to one process")
+@pytest.mark.parametrize(
+    ("sig", "mode", "sigint"),
+    [
+        (signal.SIGTERM, "server", signal.default_int_handler),
+        (signal.SIGTERM, "quiet", signal.default_int_handler),
+        # A shell script starts `glances &` with SIGINT ignored.
+        (signal.SIGTERM, "server", signal.SIG_IGN),
+        (signal.SIGTERM, "quiet", signal.SIG_IGN),
+        (signal.SIGINT, "server", signal.default_int_handler),
+    ],
+    ids=["term-server", "term-quiet", "term-server-background", "term-quiet-background", "int-server"],
+)
+def test_a_signal_stops_glances_after_its_cleanup(sig, mode, sigint, tmp_path):
+    """`systemctl stop`, `docker stop` and Ctrl-C: the exporters are closed first."""
+    with socket.socket() as sock:
+        sock.bind(("127.0.0.1", 0))
+        port = sock.getsockname()[1]
+    options = ["-s", "--disable-autodiscover", "--port", str(port)] if mode == "server" else ["--quiet"]
+    csv_file = tmp_path / "glances.csv"
+    process = subprocess.Popen(
+        [sys.executable, "-c", _GLANCES_WITH_A_TALKING_EXPORTER, *options]
+        + ["--export", "csv", "--export-csv-file", str(csv_file)],
+        stdout=subprocess.PIPE,
+        stderr=subprocess.DEVNULL,
+        text=True,
+        preexec_fn=lambda: signal.signal(signal.SIGINT, sigint),
+    )
+    try:
+        deadline = time.monotonic() + 30
+        while not (csv_file.exists() and csv_file.stat().st_size):
+            assert process.poll() is None, "Glances stopped before its first export"
+            assert time.monotonic() < deadline, "Glances exported nothing in 30 s"
+            time.sleep(0.1)
+        process.send_signal(sig)
+        stdout, _ = process.communicate(timeout=30)
+    finally:
+        process.kill()
+    assert stdout == "exporter closed\n"
+    assert process.returncode == 0
+
+
+def test_a_second_sigterm_ends_glances_at_once(monkeypatch):
+    """The cleanup may wait for a thread that hangs (a dead mount, a lost server)."""
+    before = signal.getsignal(signal.SIGTERM)
+    monkeypatch.setattr(signal, "raise_signal", MagicMock())
+    try:
+        _quit_on_sigterm()
+        signal.getsignal(signal.SIGTERM)(signal.SIGTERM, None)
+        signal.raise_signal.assert_called_once_with(signal.SIGINT)
+        assert signal.getsignal(signal.SIGTERM) is signal.SIG_DFL
+    finally:
+        signal.signal(signal.SIGTERM, before)
+
+
+def test_sigterm_is_left_alone_outside_the_main_thread():
+    """Only the main thread may set a signal handler: elsewhere `main()` runs without it."""
+    before = signal.getsignal(signal.SIGTERM)
+    with ThreadPoolExecutor(1) as pool:
+        pool.submit(_quit_on_sigterm).result()
+    assert signal.getsignal(signal.SIGTERM) is before
 
 
 def test_stop_after_reaches_the_tui(config, monkeypatch):
