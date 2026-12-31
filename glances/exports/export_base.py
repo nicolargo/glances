@@ -103,6 +103,10 @@ class GlancesExportBase(ABC):
     (``glances/exports/glances_<export_name>/``) and the CLI token accepted
     by ``--export``."""
 
+    # One-shot snapshots can wait for the first collection. Other backends
+    # may infer column types from the first non-empty batch.
+    WAIT_FOR_FIRST_UPDATE: ClassVar[bool] = False
+
     # Numeric backends can keep booleans distinct from the strings "true" and "false".
     _PRESERVE_BOOLEANS: ClassVar[bool] = False
 
