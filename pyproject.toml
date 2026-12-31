@@ -48,6 +48,7 @@ dev = [
   "playwright",
   "pytest",
   "pytest-asyncio",
+  "pytest-cov",
   "pytest-xdist",
   "rstcheck",
   "ruff",
