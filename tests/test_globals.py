@@ -15,6 +15,8 @@ from collections import OrderedDict
 from types import SimpleNamespace
 from unittest.mock import mock_open, patch
 
+import pytest
+
 from glances.globals import exit_after, get_default_gateway, get_ip_address
 
 
@@ -179,6 +181,78 @@ class TestGetIpAddress:
             ip_address, ip_netmask = get_ip_address()
 
         assert ip_address is None
+        assert ip_netmask is None
+
+    @pytest.mark.parametrize(
+        'loopback_name,ipv6,loopback_addr,loopback_mask,lan_addr,lan_mask',
+        [
+            ('lo0', False, '127.0.0.1', '255.0.0.0', '192.0.2.10', '255.255.255.0'),
+            ('Loopback Pseudo-Interface 1', False, '127.0.0.1', '255.0.0.0', '192.0.2.10', '255.255.255.0'),
+            ('lo0', True, '::1', 'ffff:ffff:ffff:ffff:ffff:ffff:ffff:ffff', '2001:db8::10', None),
+            ('Loopback Pseudo-Interface 1', True, '::1', None, '2001:db8::10', None),
+        ],
+    )
+    def test_skips_non_linux_loopback_interfaces(
+        self, loopback_name, ipv6, loopback_addr, loopback_mask, lan_addr, lan_mask
+    ):
+        family = socket.AF_INET6 if ipv6 else socket.AF_INET
+        stats = OrderedDict([(loopback_name, _stat()), ('en0', _stat())])
+        addrs = {
+            loopback_name: [_addr(family, loopback_addr, loopback_mask)],
+            'en0': [_addr(family, lan_addr, lan_mask)],
+        }
+
+        with (
+            patch('glances.globals.socket.socket', _no_route),
+            patch('glances.globals.psutil.net_if_stats', return_value=stats),
+            patch('glances.globals.psutil.net_if_addrs', return_value=addrs),
+        ):
+            ip_address, ip_netmask = get_ip_address(ipv6=ipv6)
+
+        assert ip_address == lan_addr
+        assert ip_netmask == lan_mask
+
+    @pytest.mark.parametrize(
+        'ipv6,loopback_addr,unspecified_addr',
+        [
+            (False, '127.0.0.1', '0.0.0.0'),
+            (True, '::1', '::'),
+        ],
+    )
+    def test_skips_unspecified_and_returns_none_when_only_loopback_is_up(self, ipv6, loopback_addr, unspecified_addr):
+        family = socket.AF_INET6 if ipv6 else socket.AF_INET
+        stats = OrderedDict([('lo0', _stat()), ('eth0', _stat())])
+        addrs = {
+            'lo0': [_addr(family, loopback_addr, None)],
+            'eth0': [_addr(family, unspecified_addr, None)],
+        }
+
+        with (
+            patch('glances.globals.socket.socket', _no_route),
+            patch('glances.globals.psutil.net_if_stats', return_value=stats),
+            patch('glances.globals.psutil.net_if_addrs', return_value=addrs),
+        ):
+            ip_address, ip_netmask = get_ip_address(ipv6=ipv6)
+
+        assert ip_address is None
+        assert ip_netmask is None
+
+    def test_skips_invalid_address_and_keeps_zone_scoped_ipv6(self):
+        stats = OrderedDict([('bad0', _stat()), ('lo0', _stat()), ('en0', _stat())])
+        addrs = {
+            'bad0': [_addr(socket.AF_INET6, 'not-an-ip', None)],
+            'lo0': [_addr(socket.AF_INET6, '::1%lo0', None)],
+            'en0': [_addr(socket.AF_INET6, 'fe80::1%en0', None)],
+        }
+
+        with (
+            patch('glances.globals.socket.socket', _no_route),
+            patch('glances.globals.psutil.net_if_stats', return_value=stats),
+            patch('glances.globals.psutil.net_if_addrs', return_value=addrs),
+        ):
+            ip_address, ip_netmask = get_ip_address(ipv6=True)
+
+        assert ip_address == 'fe80::1%en0'
         assert ip_netmask is None
 
 
