@@ -74,12 +74,12 @@ jobs:
 
       - name: Unitary tests
         run: |
-          python -m pytest tests/ -m "not memoryleak and not performance" -n auto --dist worksteal ${{ matrix.python-version == '3.14' && '--cov --cov-report=xml' || '' }}
+          python -m pytest tests/ -m "not memoryleak and not performance" -n auto --dist worksteal ${{ matrix.python-version == '3.15' && '--cov --cov-report=xml' || '' }}
 
       # Pull requests from forks have no access to the token. A Codacy outage
       # must not block the build jobs.
       - name: Upload coverage to Codacy
-        if: github.event_name == 'push' && github.ref == 'refs/heads/develop' && matrix.python-version == '3.14'
+        if: github.event_name == 'push' && github.ref == 'refs/heads/develop' && matrix.python-version == '3.15'
         continue-on-error: true
         uses: codacy/codacy-coverage-reporter-action@89d6c85cfafaec52c72b6c5e8b2878d33104c699 # v1.3.0
         with:
@@ -94,7 +94,7 @@ jobs:
     timeout-minutes: 15
     strategy:
       matrix:
-        python-version: ["3.14"]
+        python-version: ["3.15"]
 
     permissions:
       contents: read
@@ -132,7 +132,7 @@ jobs:
     strategy:
       matrix:
         # Only test the latest stable version
-        python-version: ["3.14"]
+        python-version: ["3.15"]
 
     permissions:
       contents: read
