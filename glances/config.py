@@ -14,8 +14,7 @@ Loading model (v4-aligned, **single config file**):
 1. Hardcoded DEFAULTS — codebase baseline.
 2. **Exactly one** glances.conf file:
    - If ``-C <path>`` is passed, that file is used (no search, no
-     fallback merging). A missing CLI path logs a WARNING and the
-     loader proceeds with DEFAULTS only.
+     fallback merging). A missing CLI path raises ``ConfigFileError``.
    - Otherwise the loader walks the v4 search path and stops at the
      first existing file:
        a. ``$XDG_CONFIG_HOME/glances/glances.conf`` (or
@@ -96,7 +95,7 @@ def _coerce_list(raw: str) -> list[str]:
 
 
 class ConfigFileError(Exception):
-    """The selected glances.conf exists but cannot be read or parsed."""
+    """The selected glances.conf is missing, or cannot be read or parsed."""
 
 
 class _GlancesConfigParser(configparser.ConfigParser):
@@ -206,7 +205,7 @@ class GlancesConfig:
         self._overlay_dict(self.DEFAULTS)
 
         # 2. Exactly one glances.conf — see module docstring for the
-        # resolution rules. Missing-file paths are silent no-ops.
+        # resolution rules. No file on the search path is a silent no-op.
         chosen = self._resolve_config_file()
         if chosen is not None:
             self._overlay_file(chosen)
