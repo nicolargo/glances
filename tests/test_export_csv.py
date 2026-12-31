@@ -720,6 +720,36 @@ async def test_csv_append_waits_for_staggered_plugins_before_checking_the_header
     assert [row[1:] for row in rows[1:]] == [["50.0", "1024", "7"]] * 3  # one row in the first run, two in the second
 
 
+@pytest.mark.asyncio
+@pytest.mark.parametrize("cycles", [1, 2])
+async def test_csv_writes_the_held_row_when_the_run_ends_during_warm_up(tmp_path, cycles):
+    """--stop-after 1 or 2 ends before the column set repeats; the file must not stay empty."""
+    from glances.exports.glances_csv.export import Export
+
+    store = StatsStore()
+    config = make_config({})
+    early = FakeScalarPlugin(store, config)
+    late = FakeLateScalarPlugin(store, config)
+    await early.update()
+
+    path = tmp_path / "glances.csv"
+    exporter = Export(config, make_args(path))
+    exporter.update([early, late])
+    if cycles == 2:
+        await late.update()
+        exporter.update([early, late])
+    exporter.exit()
+
+    rows = list(csv_module.reader(path.open()))
+    header = ["timestamp", "fakescalar.percent", "fakescalar.total"]
+    values = ["50.0", "1024"]
+    if cycles == 2:
+        header.append("fakelate.value")
+        values.append("7")
+    assert rows[0] == header
+    assert [row[1:] for row in rows[1:]] == [values]
+
+
 # ---------------------------------------------------------- FIX 4: rotation must not sys.exit()
 
 
