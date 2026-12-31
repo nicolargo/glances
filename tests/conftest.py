@@ -20,6 +20,17 @@ from glances.config import GlancesConfig
 from glances.stats_store import StatsStore
 
 
+def pytest_collection_modifyitems(items):
+    """Run the memory leak test first, then the performance tests, then the rest."""
+
+    def rank(item) -> int:
+        if item.get_closest_marker("memoryleak"):
+            return 0
+        return 1 if item.get_closest_marker("performance") else 2
+
+    items.sort(key=rank)
+
+
 @pytest.fixture(autouse=True)
 def _isolate_user_config(tmp_path: Path, monkeypatch):
     """Never load the developer's ~/.config/glances/glances.conf.

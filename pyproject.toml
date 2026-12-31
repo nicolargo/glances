@@ -48,6 +48,7 @@ dev = [
   "playwright",
   "pytest",
   "pytest-asyncio",
+  "pytest-xdist",
   "rstcheck",
   "ruff",
   "sphinx",
@@ -279,6 +280,12 @@ asyncio_mode = "auto"
 # Some v5 tests import shared helpers as `tests.<module>`: the editable install
 # only maps `glances`, so the repo root must be on sys.path explicitly.
 pythonpath = ["."]
+# Both kinds measure the process or the clock: the CI runs them alone, before
+# the other tests are spread over the cores with pytest-xdist.
+markers = [
+  "memoryleak: measures the memory growth of the scheduler (run first)",
+  "performance: compares a duration with a tight bound (run after memoryleak)",
+]
 
 [tool.flake8]
 max-line-length = 120

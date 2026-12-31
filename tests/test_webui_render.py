@@ -19,6 +19,8 @@ import json
 import re
 import shutil
 import subprocess
+import tempfile
+import threading
 from pathlib import Path
 
 import pytest
@@ -27,6 +29,7 @@ from glances.outputs.curses_renderer import HEADER_SLOT_LEFT, HEADER_SLOT_RIGHT,
 
 _BUNDLE_PATH = Path(__file__).parent.parent / "glances" / "outputs" / "static" / "public" / "glances.js"
 _RENDER_PROBE_PATH = Path(__file__).parent / "fixtures" / "webui_render_probe.js"
+_RENDER_SERVER_PATH = Path(__file__).parent / "fixtures" / "webui_render_server.js"
 
 
 @pytest.mark.skipif(shutil.which("node") is None, reason="node not available")
@@ -314,20 +317,72 @@ def test_the_cadence_is_flanked_by_two_stepper_buttons():
 # --------------------------------------------------------- mem TUI parity (G9-3 Task 5)
 
 
+class _RenderServer:
+    """One node process shared by every `_run_render_probe` call of this file.
+
+    Started by the first call, and again by the call that follows a crash.
+    """
+
+    def __init__(self) -> None:
+        self._process: subprocess.Popen | None = None
+        self._stderr = None
+
+    def _start(self) -> None:
+        self.close()
+        # A file, not a pipe: nobody reads it until node has crashed.
+        self._stderr = tempfile.TemporaryFile("w+", encoding="utf-8")
+        self._process = subprocess.Popen(
+            ["node", str(_RENDER_SERVER_PATH)],
+            stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE,
+            stderr=self._stderr,
+            text=True,
+            encoding="utf-8",
+        )
+
+    def run(self, scenario: str, keys: str) -> dict:
+        if self._process is None or self._process.poll() is not None:
+            self._start()
+        request = {"bundle": str(_BUNDLE_PATH), "scenario": scenario, "keys": keys}
+        watchdog = threading.Timer(30, self._process.kill)
+        watchdog.start()
+        try:
+            self._process.stdin.write(json.dumps(request) + "\n")
+            self._process.stdin.flush()
+            answer = self._process.stdout.readline()
+        finally:
+            watchdog.cancel()
+        if not answer:
+            self._process.wait()
+            self._stderr.seek(0)
+            pytest.fail(f"render probe crashed or timed out:\n{self._stderr.read()}")
+        return json.loads(answer)
+
+    def close(self) -> None:
+        if self._process is None:
+            return
+        self._process.kill()
+        self._process.communicate()
+        self._stderr.close()
+        self._process = None
+
+
+_render_server = _RenderServer()
+
+
+@pytest.fixture(scope="module", autouse=True)
+def _stop_render_server():
+    yield
+    _render_server.close()
+
+
 def _run_render_probe(scenario: str, keys: str = "") -> dict:
     if not _BUNDLE_PATH.exists():
         pytest.fail(f"{_BUNDLE_PATH} is missing -- run `npm run build` in glances/outputs/static/")
 
-    result = subprocess.run(
-        ["node", str(_RENDER_PROBE_PATH), str(_BUNDLE_PATH), scenario, keys],
-        capture_output=True,
-        text=True,
-        encoding="utf-8",
-        timeout=30,
-    )
-    assert result.returncode == 0, f"render probe crashed:\n{result.stderr}"
-    assert result.stderr == "", f"render probe printed to stderr:\n{result.stderr}"
-    return json.loads(result.stdout)
+    result = _render_server.run(scenario, keys)
+    assert result["stderr"] == "", f"render probe printed to stderr:\n{result['stderr']}"
+    return json.loads(result["stdout"])
 
 
 def _countdowns(waits: list) -> list[int]:

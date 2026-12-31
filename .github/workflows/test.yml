@@ -42,7 +42,8 @@ jobs:
       matrix:
         # Python EOL version are note tested
         # Multiple Python version only tested for Linux
-        python-version: ["3.11", "3.12", "3.13", "3.14", "3.15"]
+        # A pull request only runs the oldest and the newest ones
+        python-version: ${{ fromJSON(github.event_name == 'pull_request' && '["3.11", "3.15"]' || '["3.11", "3.12", "3.13", "3.14", "3.15"]') }}
 
     permissions:
       contents: read
@@ -59,12 +60,18 @@ jobs:
 
       - name: Install dependencies
         run: |
-          python -m pip install ".[all]" pytest pytest-asyncio docutils playwright
+          python -m pip install ".[all]" pytest pytest-asyncio pytest-xdist docutils playwright
           python -m playwright install --with-deps chromium
+
+      # Alone on the runner, in its own step: PowerShell only reports the exit
+      # code of the last command of a step
+      - name: Memory leak and performance tests
+        run: |
+          python -m pytest tests/ -m "memoryleak or performance"
 
       - name: Unitary tests
         run: |
-          python -m pytest tests/
+          python -m pytest tests/ -m "not memoryleak and not performance" -n auto --dist worksteal
 
   test-windows:
 
@@ -91,11 +98,17 @@ jobs:
 
     - name: Install dependencies
       run: |
-        python -m pip install ".[all]" pytest pytest-asyncio docutils
+        python -m pip install ".[all]" pytest pytest-asyncio pytest-xdist docutils
+
+    # Alone on the runner, in its own step: PowerShell only reports the exit
+    # code of the last command of a step
+    - name: Memory leak and performance tests
+      run: |
+        python -m pytest tests/ -m "memoryleak or performance"
 
     - name: Unitary tests
       run: |
-        python -m pytest tests/
+        python -m pytest tests/ -m "not memoryleak and not performance" -n auto --dist worksteal
 
   test-macos:
 
@@ -123,11 +136,17 @@ jobs:
 
       - name: Install dependencies
         run: |
-          python -m pip install ".[all]" pytest pytest-asyncio docutils
+          python -m pip install ".[all]" pytest pytest-asyncio pytest-xdist docutils
+
+      # Alone on the runner, in its own step: PowerShell only reports the exit
+      # code of the last command of a step
+      - name: Memory leak and performance tests
+        run: |
+          python -m pytest tests/ -m "memoryleak or performance"
 
       - name: Unitary tests
         run: |
-          python -m pytest tests/
+          python -m pytest tests/ -m "not memoryleak and not performance" -n auto --dist worksteal
 
   test-freebsd:
 

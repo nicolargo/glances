@@ -107,6 +107,7 @@ def _cpu_time(fn):
     return time.perf_counter() - start
 
 
+@pytest.mark.performance
 def test_process_iter_uses_no_more_cpu_than_psutil_process_iter(processes):
     attrs = list(dict.fromkeys(processes.get_sorted_attrs() + ['pid'] + processes.get_cached_attrs()))
 
