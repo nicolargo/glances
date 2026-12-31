@@ -272,7 +272,8 @@ class GlancesConfig:
         # stops too. The open() is inside the try: ConfigParser.read(path)
         # would swallow a permission error (Snap confinement included).
         try:
-            with open(path, encoding="utf-8") as f:
+            # utf-8-sig: Windows editors may start the file with a byte order mark.
+            with open(path, encoding="utf-8-sig") as f:
                 parser.read_file(f)
         except (OSError, UnicodeDecodeError, configparser.Error) as e:
             raise ConfigFileError(f"Cannot load config file {path}: {e}") from e

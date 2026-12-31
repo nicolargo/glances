@@ -222,6 +222,13 @@ def test_unparsable_cli_file_raises(env: Path) -> None:
         GlancesConfig(cli_config_path=str(cli_file))
 
 
+def test_file_with_byte_order_mark_is_read(env: Path) -> None:
+    path = xdg_path(env)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_bytes(b"\xef\xbb\xbf[outputs]\r\npassword = secret\r\n")
+    assert GlancesConfig().get_value("outputs", "password") == "secret"
+
+
 def test_non_utf8_file_raises(env: Path) -> None:
     path = xdg_path(env)
     path.parent.mkdir(parents=True, exist_ok=True)
