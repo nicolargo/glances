@@ -192,6 +192,36 @@ def test_a_wrong_password_is_an_auth_error():
         _connection(_FakeSession(password="right"), "wrong").get_json("/status")
 
 
+def test_a_refused_password_is_not_sent_again_at_every_poll(monkeypatch):
+    """The server counts each try: 10 a minute and it locks the address out."""
+    now = [1000.0]
+    monkeypatch.setattr(client.time, "monotonic", lambda: now[0])
+    session = _FakeSession(password="right")
+    conn = _connection(session, "wrong")
+
+    def poll() -> int:
+        with pytest.raises(AuthError, match="refused"):
+            conn.get_json("/api/5/all")
+        return len([r for r in session.requests if r[0] == "POST"])
+
+    assert [poll() for _ in range(5)] == [1] * 5
+    now[0] += client._REFUSED_RETRY
+    assert poll() == 2
+
+
+def test_a_token_is_dropped_when_the_password_has_changed_on_the_server():
+    session = _FakeSession(password="s3cret")
+    conn = _connection(session, "s3cret")
+    conn.get_json("/status")
+    session.password, session.expired = "changed", True
+    with pytest.raises(AuthError):
+        conn.get_json("/status")
+    session.requests.clear()
+    with pytest.raises(AuthError):
+        conn.get_json("/status")
+    assert [(method, headers) for method, _url, headers in session.requests] == [("GET", {})]
+
+
 def test_a_missing_password_is_an_auth_error_that_says_how_to_fix_it():
     with pytest.raises(AuthError, match="--password"):
         _connection(_FakeSession(password="right")).get_json("/status")

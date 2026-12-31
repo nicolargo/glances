@@ -62,6 +62,10 @@ DEFAULT_TIMEOUT = 3.0
 MAX_BODY_BYTES = 32 * 1024 * 1024
 _READ_CHUNK = 16 * 1024
 _DEADLINE_FACTOR = 5
+# A refused password is not sent again for this long. The server counts each
+# try and locks the address out (`[outputs] auth_fail_per_minute`, 10 by
+# default), which also refuses the right password typed afterwards.
+_REFUSED_RETRY = 60.0
 
 
 class RemoteError(Exception):
@@ -132,6 +136,8 @@ class RemoteConnection:
         self._follow_redirects = follow_redirects
         self._token: str | None = None
         self._auth_checked = False
+        # Monotonic time before which a refused password is not tried again.
+        self._retry_login_at = 0.0
         plain_http = base_url.startswith("http://")
         if password and plain_http and not _is_loopback(urlsplit(base_url).hostname or ""):
             logger.warning(
@@ -165,6 +171,9 @@ class RemoteConnection:
         if response.status_code == 404:
             self._token = None
         elif response.status_code == 401:
+            # Drop a token from before the password changed: each use would count as a try.
+            self._token = None
+            self._retry_login_at = time.monotonic() + _REFUSED_RETRY
             raise AuthError(f"{self.base_url} refused the username or password")
         else:
             # Busy (503) or limited (429): credentials first next time too. A GET
@@ -235,10 +244,14 @@ class RemoteConnection:
                 return self._read_json(response, f"{self.base_url}{path}")
             response.close()
             if response.status_code == 401:
-                if self._password and attempt == 1:
+                if not self._password:
+                    raise AuthError(
+                        f"{self.base_url} requires a password: use --password, or [passwords] in glances.conf"
+                    )
+                if attempt == 1 and time.monotonic() >= self._retry_login_at:
                     self._authenticate()  # the token may have expired: one new one, then give up
                     continue
-                raise AuthError(f"{self.base_url} requires a password: use --password, or [passwords] in glances.conf")
+                raise AuthError(f"{self.base_url} refused the username or password")
             if response.status_code == 404:
                 raise NotFound(f"{self.base_url}{path} answered HTTP 404")
             raise RemoteError(f"{self.base_url}{path} answered HTTP {response.status_code}")
