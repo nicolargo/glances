@@ -1,7 +1,6 @@
 """Tests for the Systemd AMP: parsing of the systemctl output, and systemctl failures."""
 
 from argparse import Namespace
-from subprocess import CalledProcessError, TimeoutExpired
 
 import pytest
 
@@ -71,8 +70,8 @@ SYSTEMCTL_CMD = 'systemctl --plain --host=admin@private-host'
 HEALTHY = 'Services\nloaded: 3\nactive: 2\nfailed: 1\n'
 UNAVAILABLE = 'Systemd status unavailable'
 FAILURES = [
-    pytest.param(CalledProcessError(1, SYSTEMCTL_CMD.split()), id='exit 1'),
-    pytest.param(TimeoutExpired(SYSTEMCTL_CMD.split(), 3), id='timeout'),
+    pytest.param(systemd_amp.CalledProcessError(1, SYSTEMCTL_CMD.split()), id='exit 1'),
+    pytest.param(systemd_amp.TimeoutExpired(SYSTEMCTL_CMD.split(), 3), id='timeout'),
     pytest.param(FileNotFoundError(2, 'No such file or directory', 'systemctl'), id='missing command'),
 ]
 
