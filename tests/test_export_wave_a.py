@@ -14,6 +14,7 @@ Each client library is faked: the tests assert on what reaches it.
 from __future__ import annotations
 
 import re
+from types import SimpleNamespace
 
 import pytest
 
@@ -54,6 +55,7 @@ def test_graphite_sends_numbers_under_v4_names(monkeypatch):
         "graphite_port": 2003,
         "prefix": "glances",
         "lowercase_metric_names": True,
+        "connect_on_create": False,
         "system_name": "box",
     }
     sent = {k: v for method, args, _ in client.calls if method == "send_dict" for k, v in args[0].items()}
@@ -102,6 +104,71 @@ def test_graphite_reconnects_after_a_lost_connection(monkeypatch):
     client.up = True
     assert cycle() == ["reconnect", *healthy]
     assert cycle() == healthy
+
+
+def test_graphite_connects_later_when_the_server_is_down_at_start(monkeypatch):
+    class _Server(_Recorder):
+        up = False
+
+        def connect(self):
+            self.calls.append(("connect", (), {}))
+            if not self.up:
+                raise OSError("connection refused")
+
+        reconnect = connect
+
+    fake_module(monkeypatch, "graphitesend", GraphiteClient=_Server)
+    from glances.exports.glances_graphite.export import Export
+
+    config = make_config({"graphite": {"host": "carbon", "port": "2003"}})
+    exporter = Export(config)
+    client = _Recorder.instances[0]
+    exporter.update(plugins(config))
+    assert [method for method, _, _ in client.calls] == ["connect", "connect"]
+    client.up = True
+    exporter.update(plugins(config))
+    assert "send_dict" in [method for method, _, _ in client.calls]
+
+
+def test_graphite_waits_longer_when_the_first_connection_times_out(monkeypatch):
+    clock = [100.0]
+
+    class _Silent(_Recorder):
+        up = False
+
+        def connect(self):
+            self.calls.append(("connect", (), {}))
+            if not self.up:
+                clock[0] += 2
+                raise OSError("timed out")
+
+        def send_dict(self, metrics):
+            if not self.up:
+                raise OSError("connection reset")
+
+        reconnect = connect
+
+    fake_module(monkeypatch, "graphitesend", GraphiteClient=_Silent)
+    from glances.exports.glances_graphite import export
+
+    monkeypatch.setattr(export, "time", SimpleNamespace(monotonic=lambda: clock[0]))
+    config = make_config({"graphite": {"host": "carbon", "port": "2003"}})
+    exporter = export.Export(config)
+    client = _Recorder.instances[0]
+
+    def tries(cycles):
+        client.calls.clear()
+        for _ in range(cycles):
+            exporter.update(plugins(config))
+            clock[0] += 2
+        return len(client.calls)
+
+    assert [tries(1), tries(9), tries(1)] == [1, 0, 1]
+    # Once connected, a lost connection is tried again at every cycle
+    client.up = True
+    assert tries(12) == 1
+    client.up = False
+    assert tries(4) == 3
 
 
 def test_graphite_and_statsd_names_cannot_carry_a_second_metric():

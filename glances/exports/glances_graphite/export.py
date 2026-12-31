@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import re
 import sys
+import time
 from numbers import Number
 from typing import TYPE_CHECKING, Any
 
@@ -57,6 +58,8 @@ class Export(GlancesExportBase):
         self.prefix = self.prefix or "glances"
         self.port = int(self.port)
         self._connection_lost = False
+        self._never_connected = False
+        self._next_try = 0.0
         self.client = self.init()
 
     def init(self) -> Any:
@@ -65,32 +68,42 @@ class Export(GlancesExportBase):
         except ImportError as e:
             logger.critical("Export graphite needs the graphitesend library (%s)", e)
             sys.exit(2)
-        options: dict[str, Any] = {"prefix": self.prefix, "lowercase_metric_names": True}
+        options: dict[str, Any] = {"prefix": self.prefix, "lowercase_metric_names": True, "connect_on_create": False}
         if self.system_name is not None:
             options["system_name"] = self.system_name
+        client = GraphiteClient(graphite_server=self.host, graphite_port=self.port, **options)
         try:
-            client = GraphiteClient(graphite_server=self.host, graphite_port=self.port, **options)
+            client.connect()
         except Exception as e:
-            # v4 went on without a client; so does v5, and says it once.
+            # Not fatal: update() tries again.
             logger.error("Cannot write to the Graphite server %s:%s (%s)", self.host, self.port, e)
-            return None
+            self._connection_lost = self._never_connected = True
+            return client
         logger.info("Stats will be exported to the Graphite server %s:%s", self.host, self.port)
         return client
 
     def update(self, plugins: list[GlancesPluginBase]) -> None:
-        # One try per cycle: graphitesend's own `autoreconnect` sleeps between its tries.
+        # At most one try per cycle: graphitesend's own `autoreconnect` sleeps between its tries.
         if self._connection_lost:
+            start = time.monotonic()
+            if start < self._next_try:
+                return
             try:
                 self.client.reconnect()
             except Exception as e:
                 logger.warning("Cannot reconnect to the Graphite server %s:%s (%s)", self.host, self.port, e)
+                if self._never_connected:
+                    # A wrong address can time out at every try, and the other exporters wait for it:
+                    # leave them ten times as long. A refused connection takes 0 s: next cycle.
+                    end = time.monotonic()
+                    self._next_try = end + 10 * int(end - start)
                 return
-            self._connection_lost = False
+            self._connection_lost = self._never_connected = False
             logger.info("Reconnected to the Graphite server %s:%s", self.host, self.port)
         super().update(plugins)
 
     def export(self, name: str, columns: list[str], points: list[Any]) -> None:
-        if self.client is None or self._connection_lost:
+        if self._connection_lost:
             return
         metrics = {
             normalize(f"{name}.{column}"): value
