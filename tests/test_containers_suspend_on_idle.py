@@ -14,6 +14,7 @@ import time
 from types import SimpleNamespace
 from unittest.mock import MagicMock
 
+import pytest
 from fastapi.testclient import TestClient
 
 from glances.config import GlancesConfig
@@ -128,6 +129,8 @@ def test_default_config_does_not_suspend_on_idle():
 
 
 def test_suspend_on_idle_closes_streams_and_reopens_with_rediscovery():
+    pytest.importorskip("docker")
+    pytest.importorskip("dateutil")
     streams_created = []
     c1 = _make_docker_container("aaa111111111", "web", streams_created)
     c2 = _make_docker_container("bbb222222222", "worker", streams_created)
