@@ -622,6 +622,20 @@ def test_mcp_streamable_http_answers_initialize(mcp_path, config_factory, store)
     assert '"serverInfo"' in resp.text
 
 
+@pytest.mark.parametrize("host", ["myserver.example.com", "myserver.example.com:61208", "localhost"])
+def test_mcp_allowed_host_with_or_without_a_port(host, config_factory, store):
+    """A client leaves the default port (80, 443) out of `Host` and `Origin`: a
+    server published there, e.g. by a TLS reverse proxy, must accept both forms."""
+    pytest.importorskip("mcp")
+    app = _mcp_streamable_app(config_factory, store, mcp_allowed_hosts="localhost,myserver.example.com")
+    with TestClient(app) as client:
+        headers = {**_MCP_HEADERS, "host": host, "origin": f"https://{host}"}
+        assert client.post("/mcp", json=_MCP_INIT, headers=headers).status_code == 200
+        for name in ("evil.example.com", "myserver.example.com.evil.example.com"):
+            refused = client.post("/mcp", json=_MCP_INIT, headers={**_MCP_HEADERS, "host": name})
+            assert refused.status_code == 421
+
+
 def test_mcp_streamable_http_keeps_sse_served(config_factory, store):
     """Adding the transport moves nothing: SSE's message endpoint still answers
     (404 = unknown session, i.e. routed to the SSE transport, not to a 405)."""
