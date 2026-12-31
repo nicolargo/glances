@@ -589,11 +589,11 @@ def test_podman_stopped_container_ignores_health():
 @requires_docker_deps
 def test_docker_ports_list_every_host_port_once():
     container = _docker_container("running")
-    # docker run -p 8080:80 -p 127.0.0.1:9080:80, with 443 exposed but not published
+    # 80 published on 8080 (IPv4 and IPv6) and on 9080, 443 exposed but not published
     container.ports = {
         "80/tcp": [
-            {"HostIp": "0.0.0.0", "HostPort": "8080"},
-            {"HostIp": "::", "HostPort": "8080"},
+            {"HostIp": "127.0.0.1", "HostPort": "8080"},
+            {"HostIp": "::1", "HostPort": "8080"},
             {"HostIp": "127.0.0.1", "HostPort": "9080"},
         ],
         "443/tcp": None,
