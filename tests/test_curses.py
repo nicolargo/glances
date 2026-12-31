@@ -4786,6 +4786,22 @@ def test_a_popup_that_does_not_fit_cancels(monkeypatch, fake_store, fake_alerts,
     assert tui._popup_input(MagicMock(), "filter: ", "python") is None
 
 
+def test_the_filter_prompt_fits_in_80_columns(monkeypatch, filtered, fake_store, fake_alerts, fake_config):
+    """The popup was 84 columns wide, so F4 did nothing in an 80x24 terminal."""
+    from glances.outputs import glances_curses as tui_mod
+
+    tui = _make_tui(tui_mod, fake_store, fake_alerts, fake_config)
+    window = _FakeInputWindow([ord("p"), ord("y"), ord("\n")])
+    tui._stop_event.is_set = lambda: window.exhausted
+    monkeypatch.setattr(tui_mod.curses, "newwin", lambda *geometry: window)
+    stdscr = MagicMock()
+    stdscr.getmaxyx.return_value = (24, 80)
+
+    tui._edit_filter(stdscr)
+
+    assert filtered.process_filter == "py"
+
+
 def test_an_arrow_key_in_the_prompt_does_not_throw_the_text_away(monkeypatch, fake_store, fake_alerts, fake_config):
     """The prompt reads through `_read_key` too, so an untranslated arrow --
     which arrives as a bare 27 followed by its tail -- is swallowed rather
