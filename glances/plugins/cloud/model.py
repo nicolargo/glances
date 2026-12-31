@@ -63,7 +63,7 @@ class _Provider(NamedTuple):
     url: str
     metadata: dict[str, str]
     # IMDSv2 session token endpoint (EC2 only).
-    token_url: str | None = None
+    imdsv2_url: str | None = None
 
 
 # Order matters: vanilla OpenStack is probed first, EC2 only if it is silent
@@ -88,7 +88,7 @@ PROVIDERS: tuple[_Provider, ...] = (
             "type": "instance-type",
             "region": "placement/availability-zone",
         },
-        token_url="http://169.254.169.254/latest/api/token",
+        imdsv2_url="http://169.254.169.254/latest/api/token",
     ),
 )
 
@@ -123,11 +123,11 @@ class PluginModel(GlancesPluginBase[dict]):
 
         EC2 instances which require IMDSv2 answer 401 to a request without it.
         """
-        if provider.token_url is None:
+        if provider.imdsv2_url is None:
             return {}
         try:
             response = requests.put(
-                provider.token_url,
+                provider.imdsv2_url,
                 headers={"X-aws-ec2-metadata-token-ttl-seconds": "60"},
                 timeout=_TIMEOUT_SECONDS,
             )
