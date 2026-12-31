@@ -143,6 +143,9 @@ class Export(GlancesExportBase):
         try:
             if self.topic_structure == "per-metric":
                 for column, value in zip(columns, points):
+                    if isinstance(value, tuple):
+                        # The image of a Docker container: paho cannot publish a tuple
+                        value = " ".join(str(v) for v in value)
                     parts = split_column(column, keyed)
                     levels = [self.topic, self.devicename, name] + [whitelisted(part) for part in parts]
                     self.client.publish("/".join(levels), value)

@@ -258,6 +258,16 @@ def test_mqtt_per_metric_keeps_a_dotted_item_key_on_one_topic_level(monkeypatch)
     assert all(topic.count("/") == 4 for topic in published), "the dot in eth0.100 is not a topic level"
 
 
+def test_mqtt_per_metric_publishes_a_tuple_as_text(monkeypatch):
+    # paho raises on a tuple, which dropped the metrics after the image of a Docker container
+    _fake_mqtt(monkeypatch)
+    exporter, _ = _exporter("mqtt", {"devicename": "box"})
+    exporter.export("containers", ["web.image", "web.cpu_percent"], [("nginx:latest",), 1.5])
+    published = {args[0]: args[1] for args, _ in _Recorder.instances[0].sent("publish")}
+    assert published["glances/box/containers/web/image"] == "nginx:latest"
+    assert published["glances/box/containers/web/cpu_percent"] == 1.5
+
+
 def test_mqtt_per_plugin_keeps_a_dotted_item_out_of_its_parent(monkeypatch):
     _fake_mqtt(monkeypatch)
     exporter, config = _exporter("mqtt", {"devicename": "box", "topic": "t", "topic_structure": "per-plugin"})
