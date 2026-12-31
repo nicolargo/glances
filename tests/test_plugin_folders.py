@@ -415,6 +415,60 @@ def test_folder_size_counts_every_subfolder(tmp_path):
     assert folder_size(str(tmp_path)) == (3000, 0)
 
 
+def test_folder_size_counts_names_that_end_with_a_space_or_dots(tmp_path):
+    """Windows drops them from the end of a path, so another folder was looked for."""
+    from glances.globals import folder_size
+
+    # With this prefix Windows takes the names as they are.
+    root = Path("\\\\?\\" + str(tmp_path)) if sys.platform == "win32" else tmp_path
+    for name in ("photos ", "wait..."):
+        (root / name).mkdir()
+        (root / name / "f.bin").write_bytes(b"\x00" * 1000)
+    assert folder_size(str(tmp_path)) == (2000, 0)
+    assert folder_size(str(tmp_path / "wait...")) == (1000, 0)
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="junctions exist only on Windows")
+def test_folder_size_does_not_follow_junctions(tmp_path):
+    """Windows puts some that deny listing into Documents: their errno hid the size of the whole folder."""
+    import _winapi
+    import subprocess  # nosec B404
+
+    from glances.globals import folder_size
+
+    watched, other = tmp_path / "watched", tmp_path / "other"
+    for folder in (watched, other):
+        folder.mkdir()
+        (folder / "f.bin").write_bytes(b"\x00" * 1000)
+        _winapi.CreateJunction(str(folder), str(watched / f"to_{folder.name}"))
+    subprocess.run(["icacls", str(watched / "to_other"), "/deny", "*S-1-1-0:(RD)", "/L"], check=True)  # nosec B603 B607
+    assert folder_size(str(watched)) == (1000, 0)
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="junctions exist only on Windows")
+@pytest.mark.parametrize("target", ["\\\\?\\Volume{0}\\", "\\Device\\ImDisk0\\", None])
+def test_folder_size_counts_a_volume_mounted_in_a_folder(tmp_path, monkeypatch, target):
+    """Only its target tells it from a junction, which plays its part here: mounting needs administrator rights.
+
+    None: something else took the place of the link after it was listed."""
+    import _winapi
+
+    from glances.globals import folder_size
+
+    def readlink(path):
+        if target is None:
+            raise ValueError("not a symbolic link")
+        return target
+
+    watched, volume = tmp_path / "watched", tmp_path / "volume"
+    for folder in (watched, volume):
+        folder.mkdir()
+    (volume / "f.bin").write_bytes(b"\x00" * 1000)
+    _winapi.CreateJunction(str(volume), str(watched / "disk"))
+    monkeypatch.setattr("os.readlink", readlink)
+    assert folder_size(str(watched)) == (1000, 0)
+
+
 @pytest.mark.skipif(sys.platform == "win32", reason="symbolic links need a privilege on Windows")
 def test_folder_size_does_not_follow_links_and_keeps_its_errno_contract(tmp_path):
     from glances.globals import folder_size
