@@ -334,6 +334,7 @@ class TestArmDuplicatedClient:
         assert stats["card0"]["mem_used_bytes"] == 2 * 512 * 1024
 
 
+@pytest.mark.skipif(not LINUX, reason="ARM GPU backend is Linux-only")
 class TestArmAggregation:
     """Aggregation layer tests."""
 
