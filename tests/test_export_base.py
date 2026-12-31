@@ -675,3 +675,12 @@ def test_normalize_for_influxdb_keeps_a_numeric_username_a_string():
 
     assert ret[0]["fields"]["username"] == "1000"
     assert isinstance(ret[0]["fields"]["username"], str)
+
+
+def test_limits_for_falls_back_on_an_empty_history_size():
+    config = make_config({"global": {"history_size": ""}})
+    exporter = FakeExport(config, args=None)
+
+    limits = exporter._limits_for(FakeScalarPlugin(StatsStore(), config))
+
+    assert limits["history_size"] == exporter._DEFAULT_HISTORY_SIZE

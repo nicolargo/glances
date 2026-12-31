@@ -393,9 +393,13 @@ class GlancesExportBase(ABC):
         if cached is not None:
             return cached
 
-        limits: dict[str, Any] = {
-            "history_size": self.config.get_float_value("global", "history_size", self._DEFAULT_HISTORY_SIZE)
-        }
+        try:
+            history_size = self.config.get_float_value("global", "history_size", self._DEFAULT_HISTORY_SIZE)
+        except ValueError:
+            # An empty or non-numeric value must not stop the export
+            history_size = self._DEFAULT_HISTORY_SIZE
+
+        limits: dict[str, Any] = {"history_size": history_size}
 
         for option, _ in self.config.items(plugin.plugin_name):
             # Option names keep their case: test and export them lower-cased,
