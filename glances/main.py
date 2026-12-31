@@ -1990,11 +1990,12 @@ def main(argv: list[str] | None = None) -> int:
     if getattr(args, "fetch", False):
         from glances.outputs import fetch
 
+        apply_plugin_flags(args, config)
         return fetch.run(
             args.config_path,
             args.fetch_template,
             unicode=not args.disable_unicode,
-            disable_config_exec=args.disable_config_exec,
+            config=config,
         )
     ssl = server_ssl_options(config) if args.server else {}
     app, scheduler, host, port, tui = assemble(args, config)

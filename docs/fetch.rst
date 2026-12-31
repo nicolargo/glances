@@ -50,9 +50,10 @@ An undefined name stops the rendering with an error instead of printing a blank.
     helpers are new. Check the plugin fields in the :ref:`Glances Python API<api>`
     documentation and the templates in ``conf/fetch-templates/`` to update yours.
 
-The default summary skips plugins disabled in ``glances.conf``. In a custom
-template, use ``{% if 'network' in gl.plugins() %}`` to check that a plugin
-is enabled before reading it.
+The default summary and the example templates skip plugins disabled in
+``glances.conf`` or with ``--disable-plugin``. In a custom template, use
+``{% if 'network' in gl.plugins() %}`` to check that a plugin is enabled before
+reading it.
 
 With all the plugins enabled, the default template is equivalent to:
 
