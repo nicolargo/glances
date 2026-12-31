@@ -182,6 +182,51 @@ def test_build_export_drops_excluded_fields():
     assert names == ["percent"]
 
 
+@pytest.mark.parametrize(
+    ("pattern", "expected"),
+    [
+        (r"42\.cpu_times.*", {"42.name": "worker", "42.pid": 42, "42.key": "pid"}),
+        (r".*CPU_TIMESUSER", {"42.cpu_timessystem": 3.0, "42.name": "worker", "42.pid": 42, "42.key": "pid"}),
+        (r"user", {"42.cpu_timessystem": 3.0, "42.name": "worker", "42.pid": 42, "42.key": "pid"}),
+    ],
+)
+async def test_export_filters_nested_process_fields(config_with, pattern, expected):
+    from glances.plugins.processlist.model import PluginModel
+
+    config = config_with({"export": {"exclude_fields": pattern}, "processlist": {"export": "worker"}})
+    store = StatsStore()
+    plugin = PluginModel(store, config)
+    await store.set(
+        "processlist",
+        {"data": [{"pid": 42, "name": "worker", "cpu_times": {"user": 12.5, "system": 3.0}}]},
+    )
+    exporter = FakeExport(config, args=None)
+    exporter.update([plugin])
+    name, columns, points = exporter.exported[0]
+    assert name == "processlist"
+    actual = dict(zip(columns, points))
+    # Config limits are also exported; compare only the process fields.
+    actual = {k: v for k, v in actual.items() if k in expected or "cpu_times" in k}
+    assert actual == expected
+    assert plugin.get_export()[0]["cpu_times"] == {"user": 12.5, "system": 3.0}
+
+
+@pytest.mark.parametrize(
+    ("payload", "pattern", "expected"),
+    [
+        ({"outer": {"inner": {"value": 5}}, "keep": 7}, "outerinnervalue", {"keep": 7}),
+        ({"outer": {"value": 5}}, ".*", {}),
+        ({"outer": {}}, ".*", {}),
+        ({"outer": {"value": 5}}, "unmatched", {"outervalue": 5}),
+    ],
+)
+def test_build_export_filters_nested_names(payload, pattern, expected):
+    exporter = FakeExport(make_config({"export": {"exclude_fields": pattern}}), args=None)
+    names, values = exporter.build_export(payload)
+    assert len(names) == len(values)
+    assert dict(zip(names, values)) == expected
+
+
 def test_normalize_for_influxdb_turns_the_key_into_a_tag():
     exporter = FakeExport(make_config({}), args=None)
     exporter.tags = None
