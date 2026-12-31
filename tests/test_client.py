@@ -196,7 +196,7 @@ def test_a_refused_password_is_not_sent_again_at_every_poll(monkeypatch):
     """The server counts each try: 10 a minute and it locks the address out."""
     now = [1000.0]
     monkeypatch.setattr(client.time, "monotonic", lambda: now[0])
-    session = _FakeSession(password="right")
+    session = _FakeSession(password="s3cret")
     conn = _connection(session, "wrong")
 
     def poll() -> int:
