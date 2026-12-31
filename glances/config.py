@@ -75,6 +75,11 @@ T = TypeVar("T")
 # split it.
 _URL_CREDENTIALS_RE = re.compile(r"(?<=://)[^/?#\s]+@")
 
+# An option line, as `ConfigParser.OPTCRE` reads it, except that the ':' of a
+# leading Windows drive (`C:\_percent_careful=40`) belongs to the option name:
+# it is not the delimiter.
+_OPTION_RE = re.compile(r"(?P<option>(?:[A-Za-z]:\\)?.*?)\s*(?:(?P<vi>[=:])\s*(?P<value>.*))$")
+
 
 def _coerce_bool(raw: str) -> bool:
     """Helper to coerce config values to bool, accepting common string representations."""
@@ -92,6 +97,12 @@ def _coerce_list(raw: str) -> list[str]:
 
 class ConfigFileError(Exception):
     """The selected glances.conf exists but cannot be read or parsed."""
+
+
+class _GlancesConfigParser(configparser.ConfigParser):
+    """ConfigParser whose option names may start with a Windows drive."""
+
+    OPTCRE = _OPTION_RE
 
 
 class GlancesConfig:
@@ -263,7 +274,7 @@ class GlancesConfig:
     def _overlay_file(self, path: Path) -> None:
         if not path.is_file():
             return
-        parser = configparser.ConfigParser(interpolation=None)
+        parser = _GlancesConfigParser(interpolation=None)
         # Keep the option names as written: `/srv/Data` and `/srv/data` are
         # two mount points, and their keys must not collide.
         parser.optionxform = str  # type: ignore[method-assign]

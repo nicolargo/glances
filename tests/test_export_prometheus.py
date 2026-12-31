@@ -260,6 +260,19 @@ def test_prometheus_sanitises_characters_forbidden_in_metric_names(prometheus_cl
     assert gauge.last_labels == {"src": "glances", "mnt_point": "/media/data"}
 
 
+def test_prometheus_sanitises_the_backslash_of_a_windows_drive(prometheus_client):
+    # The keys of `C:\` in glances.conf are exported too. prometheus_client < 0.22
+    # refuses a name with a backslash, which ended the export of the plugin.
+    from glances.exports.glances_prometheus.export import Export
+
+    exporter = Export(make_config(PROM_SECTION), args=None)
+    exporter.keys_name = {"fs": "mnt_point"}
+    exporter.export("fs", ["C:\\.fs_c:\\_percent_careful"], [40.0])
+
+    gauge = prometheus_client.created["glances_fs_fs_c___percent_careful"]
+    assert gauge.last_labels == {"src": "glances", "mnt_point": "C:\\"}
+
+
 def test_prometheus_a_key_holding_dots_is_one_label_value(prometheus_client):
     """A VLAN interface (`eth0.100`) or a mount point with a dot keeps the
     metric name of its plugin and carries its full key as the label value,
