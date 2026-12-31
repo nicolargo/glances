@@ -116,7 +116,7 @@ class Export(GlancesExportBase):
                 client.connect(
                     servers=self.servers,
                     reconnect_time_wait=2,
-                    max_reconnect_attempts=60,
+                    max_reconnect_attempts=-1,  # no limit
                     error_cb=self._error_callback,
                     disconnected_cb=self._disconnected_callback,
                     reconnected_cb=self._reconnected_callback,
