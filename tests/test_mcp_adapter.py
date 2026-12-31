@@ -398,6 +398,28 @@ def test_top_processes_prompt_accepts_the_collection_envelope(config):
     assert [p["name"] for p in json.loads(top)] == ["busy", "mid"]
 
 
+class _DeniedProcStub(_ProcStub):
+    """A process whose CPU cannot be read, as macOS system processes."""
+
+    async def _grab_stats(self) -> list:
+        return [{"pid": 4, "name": "denied", "cpu_percent": None}, *await super()._grab_stats()]
+
+
+def test_top_processes_prompt_accepts_a_process_without_cpu_percent(config):
+    """One None in `cpu_percent` failed the whole prompt."""
+    pytest.importorskip("mcp")
+    from glances.outputs.glances_mcp import GlancesMcpServer
+
+    proc = _DeniedProcStub(StatsStore(), config)
+    asyncio.run(proc.update())
+    server = GlancesMcpServer(stats=McpStatsAdapter(plugins=[proc]), args=None, config=config)
+
+    result = asyncio.run(server._mcp.get_prompt("top_processes_report", {"nb": "3"}))
+
+    text = result.messages[0].content.text
+    assert [p["name"] for p in json.loads(text[text.index("[") :])] == ["busy", "mid", "idle"]
+
+
 @pytest.fixture
 def mcp_server(adapter, config):
     pytest.importorskip("mcp")
