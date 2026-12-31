@@ -577,3 +577,15 @@ def test_url_server_uses_its_port_option():
         "https://gamma.example:8443/glances",
         "https://delta.example:9000",
     ]
+
+
+@pytest.mark.parametrize("port", ["99999", "-5"])
+def test_url_server_with_a_port_out_of_range_is_skipped(port):
+    config = _Config(
+        serverlist={
+            "server_1_name": "https://127.0.0.1/g",
+            "server_1_port": port,
+            "server_2_name": "alpha",
+        }
+    )
+    assert [s.name for s in sl.load_static_servers(config)] == ["alpha"]
