@@ -94,7 +94,9 @@ jobs:
     timeout-minutes: 15
     strategy:
       matrix:
-        python-version: ["3.15"]
+        # For the moment should be pinned to Python 3.14
+        # Could not find a version that satisfies the requirement windows-curses
+        python-version: ["3.14"]
 
     permissions:
       contents: read
