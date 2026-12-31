@@ -1443,7 +1443,7 @@ def test_a_signal_stops_glances_after_its_cleanup(sig, mode, sigint, tmp_path):
         port = sock.getsockname()[1]
     options = ["-s", "--disable-autodiscover", "--port", str(port)] if mode == "server" else ["--quiet"]
     csv_file = tmp_path / "glances.csv"
-    process = subprocess.Popen(
+    process = subprocess.Popen(  # nosec B603
         [sys.executable, "-c", _GLANCES_WITH_A_TALKING_EXPORTER, *options]
         + ["--export", "csv", "--export-csv-file", str(csv_file)],
         stdout=subprocess.PIPE,
