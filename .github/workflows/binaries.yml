@@ -1,0 +1,135 @@
+# This pipeline builds the standalone binaries (Python and the libraries included)
+# and attaches them to the GitHub release when it is published.
+
+name: binaries
+
+on:
+  release:
+    types: [published]
+  # Build and test only, the binaries are kept as artifacts of the run
+  workflow_dispatch:
+  pull_request:
+    branches: [develop]
+    paths:
+      - .github/workflows/binaries.yml
+
+permissions: {}
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+
+  build:
+    name: Build ${{ matrix.name }}
+    runs-on: ${{ matrix.os }}
+    # Linux: the glibc is not bundled, so the binary needs at least the glibc
+    # of the system it is built on. AlmaLinux 8 has the 2.28 (2018).
+    container: ${{ matrix.container }}
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: linux-amd64
+            os: ubuntu-24.04
+            container: almalinux:8
+          - name: linux-arm64
+            os: ubuntu-24.04-arm
+            container: almalinux:8
+          - name: windows-amd64
+            os: windows-2025
+          - name: macos-arm64
+            os: macos-15
+    defaults:
+      run:
+        shell: bash
+    env:
+      UV_PYTHON_PREFERENCE: only-managed
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+
+      - name: Set up uv and Python
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          python-version: "3.14"
+          activate-environment: true
+          enable-cache: false
+
+      - name: Install Glances with its locked dependencies
+        run: |
+          uv pip install --require-hashes -r all-requirements.txt
+          uv pip install --no-deps .
+          uv pip install pyinstaller==6.22.3
+
+      # A folder and not a single file: a single file unpacks itself in the
+      # temporary folder at each start (slower, fails when it is mounted noexec).
+      # The plugins and the exporters are imported by name: --collect-submodules.
+      - name: Build the binary
+        run: >-
+          pyinstaller --noconfirm --name glances
+          --collect-submodules glances
+          --collect-data glances
+          --copy-metadata glances
+          run.py
+
+      - name: Test the binary
+        run: |
+          cd dist/glances
+          ./glances --version
+          ./glances --stdout cpu.total,mem.percent --stop-after 2
+          ./glances --export csv --export-csv-file "$RUNNER_TEMP/glances.csv" --quiet --stop-after 5
+          test -s "$RUNNER_TEMP/glances.csv"
+          ./glances -w -B 127.0.0.1 -p 61999 &
+          curl --silent --show-error --fail --retry 20 --retry-delay 1 --retry-connrefused \
+            http://127.0.0.1:61999/api/5/cpu
+          curl --silent --show-error --fail --output /dev/null http://127.0.0.1:61999/static/glances.js
+          kill $!
+
+      - name: Show the Glances log
+        if: failure()
+        run: cat ~/.local/share/glances/glances.log
+
+      - name: Create the archive
+        env:
+          NAME: glances-${{ github.event.release.tag_name || 'dev' }}-${{ matrix.name }}
+        run: |
+          mv dist/glances "dist/$NAME"
+          cd dist
+          if [ "$RUNNER_OS" = "Windows" ]; then
+            7z a -bso0 "$NAME.zip" "$NAME"
+          else
+            tar -czf "$NAME.tar.gz" "$NAME"
+          fi
+
+      - name: Store the archive
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: glances-${{ matrix.name }}
+          path: |
+            dist/*.zip
+            dist/*.tar.gz
+          if-no-files-found: error
+
+  release:
+    name: Attach the binaries to the release
+    if: github.event_name == 'release'
+    needs: [build]
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - name: Download all the archives
+        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        with:
+          path: dist/
+          merge-multiple: true
+      - name: Upload them to the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.event.release.tag_name }}
+        run: gh release upload "$TAG" dist/* --clobber --repo "$GITHUB_REPOSITORY"

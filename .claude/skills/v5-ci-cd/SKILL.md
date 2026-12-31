@@ -130,6 +130,9 @@ make format      # ruff format
   never moves `latest`
 - **`build.yml`** — Trigger: Pushes to `develop` / `master` and tags — Output:
   Wheels and source dist; PyPI on tags, TestPyPI on `develop`
+- **`binaries.yml`** — Trigger: a GitHub release is published (or manual run, not
+  attached to a release) — Output: standalone binaries (PyInstaller) for Linux,
+  Windows and macOS, attached to the release
 - **`webui.yml`** — Trigger: `develop` push — Output: Rebuilds the Vue.js bundle
   and **fails** if the committed `public/glances.js` / `public/browser.js`
   differ (it never pushes, audit S-8)
@@ -171,6 +174,7 @@ This skill is documentation-only. Workflows live in:
 .github/workflows/deps_update.yml        # Weekly dependency refresh PR
 .github/workflows/build_docker.yml       # Docker — empty-matrix guard above
 .github/workflows/build.yml              # Wheels / sdist, PyPI + TestPyPI
+.github/workflows/binaries.yml           # Standalone binaries, on a published release
 .github/workflows/test.yml               # Test matrix (Linux, Windows, macOS, FreeBSD)
 .github/workflows/quality.yml            # Code quality
 .github/workflows/webui.yml              # WebUI bundle
