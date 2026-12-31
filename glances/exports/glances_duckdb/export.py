@@ -157,11 +157,23 @@ class Export(GlancesExportBase):
 
     def _write(self, table: str, columns: list[str], rows: list[list[Any]]) -> None:
         quoted = quote_identifier(table)
+        # `"name" TYPE` -> `"name"`: a type is a single word (see convert_types).
+        names = [column.rsplit(" ", 1)[0] for column in columns]
         if table not in [t[0] for t in self.client.sql("SHOW TABLES").fetchall()]:
             self.client.execute(f"CREATE TABLE {quoted} ({', '.join(columns)});")
             self.client.commit()
+        else:
+            # The fields change with the configuration (each threshold is one) and
+            # the Glances version. DuckDB column names are case-insensitive.
+            existing = {quote_identifier(c[0]).lower() for c in self.client.sql(f"DESCRIBE {quoted}").fetchall()}
+            for name, column in zip(names, columns):
+                if name.lower() not in existing:
+                    self.client.execute(f"ALTER TABLE {quoted} ADD COLUMN {column};")
         placeholders = ", ".join("?" for _ in rows[0])
-        self.client.executemany(f"INSERT INTO {quoted} VALUES ({placeholders});", rows)
+        # By name: the table may have other columns, or the same in another order.
+        # Not an injection: quote_identifier() quotes each name, and the values are bound.
+        insert = f"INSERT INTO {quoted} ({', '.join(names)}) VALUES ({placeholders});"  # nosec B608
+        self.client.executemany(insert, rows)
         self.client.commit()
         logger.debug("Export %s stats to DuckDB", table)
 
