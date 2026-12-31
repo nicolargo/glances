@@ -85,6 +85,22 @@ def test_get_stats_parses_engines(tmp_path):
     assert by_id["rockchip_rkvdec"]["utilization"] == 13.38
 
 
+def test_multi_core_engines_are_all_reported(tmp_path):
+    """RK3588: `-core` node names, and several cores of one engine."""
+    load = """\
+fdb90000.jpegd            load:  14.27% utilization:  13.65%
+fdbd0000.rkvenc-core      load:  20.96% utilization:  19.99%
+fdbe0000.rkvenc-core      load:   4.49% utilization:   4.25%
+"""
+    sessions = " device: fdbe0000.rkvenc-core\n"
+    stats = RockchipMPP(mpp_root_folder=_make_root(tmp_path, load, sessions)).get_stats()
+    assert [(s["engine_id"], s["name"], s["type"], s["load"], s["sessions"]) for s in stats] == [
+        ("rockchip_jpegd", "JPEGD", "jpeg", 14.27, 0),
+        ("rockchip_rkvenc0", "RKVENC0", "enc", 20.96, 0),
+        ("rockchip_rkvenc1", "RKVENC1", "enc", 4.49, 1),
+    ]
+
+
 def test_empty_load_file_yields_no_engines(tmp_path):
     """With load_interval at 0 the kernel writes nothing — the plugin goes silent."""
     root = _make_root(tmp_path, "")

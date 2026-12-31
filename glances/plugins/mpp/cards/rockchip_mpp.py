@@ -30,6 +30,7 @@ reports no engines.
 
 import os
 import re
+from collections import Counter
 
 from glances.logger import logger
 from glances.plugins.mpp.cards.mpp import MPPStats
@@ -98,25 +99,35 @@ class RockchipMPP:
             22140100.rkvdec           load:  28.23% utilization:  13.38%
             22170000.jpegd            load:   0.00% utilization:   0.00%
 
-        Returns a dict keyed by engine device name (e.g. 'rkvenc', 'rkvdec', 'jpegd').
+        An SoC may have several cores of one engine, e.g. on RK3588:
+            fdbd0000.rkvenc-core      load:  20.96% utilization:  19.99%
+            fdbe0000.rkvenc-core      load:   4.49% utilization:   4.25%
+
+        Returns a dict keyed by device node (e.g. 'fdbd0000.rkvenc-core').
         """
         engines: dict[str, MPPStats] = {}
         content = self._read_file(os.path.join(self.proc_path, 'load'))
         if not content:
             return engines
 
-        pattern = r'(\S+)\.(\w+)\s+load:\s*([\d.]+)%\s+utilization:\s*([\d.]+)%'
-        for match in re.finditer(pattern, content):
-            _, dev_name, load_str, util_str = match.groups()
+        pattern = r'(\S+\.([\w-]+))\s+load:\s*([\d.]+)%\s+utilization:\s*([\d.]+)%'
+        matches = [match.groups() for match in re.finditer(pattern, content)]
+        cores = Counter(dev_name.removesuffix('-core') for _, dev_name, _, _ in matches)
+        seen: Counter[str] = Counter()
+        for node, dev_name, load_str, util_str in matches:
+            engine = dev_name.removesuffix('-core')
+            # Number the cores of an engine present more than once: rkvenc0, rkvenc1.
+            suffix = str(seen[engine]) if cores[engine] > 1 else ''
+            seen[engine] += 1
 
             stats = MPPStats()
-            stats.engine_id = f'rockchip_{dev_name}'
-            stats.name = dev_name.upper()
-            stats.type = _ENGINE_TYPES.get(dev_name, dev_name)
+            stats.engine_id = f'rockchip_{engine}{suffix}'
+            stats.name = f'{engine.upper()}{suffix}'
+            stats.type = _ENGINE_TYPES.get(engine, engine)
             stats.load = float(load_str)
             stats.utilization = float(util_str)
 
-            engines[dev_name] = stats
+            engines[node] = stats
 
         return engines
 
@@ -132,8 +143,8 @@ class RockchipMPP:
             return
 
         # Count "device: <addr>.<name>" lines
-        pattern = r'device:\s*\S+\.(\w+)'
+        pattern = r'device:\s*(\S+)'
         for match in re.finditer(pattern, content):
-            dev_name = match.group(1)
-            if dev_name in engines:
-                engines[dev_name].sessions += 1
+            node = match.group(1)
+            if node in engines:
+                engines[node].sessions += 1

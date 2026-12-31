@@ -14,6 +14,9 @@ For the moment, only following MPP engines are supported on modern Linux Kernel:
 
 Tested on Rockchip RV1126B-P platform with Linux Kernel 6.1.141 and MPP 4.0.0.
 
+On a SoC with several cores of one engine (RK3588, for example), each core has
+its own entry, numbered from 0: ``RKVENC0``, ``RKVENC1``.
+
 Prerequisite
 ------------
 
