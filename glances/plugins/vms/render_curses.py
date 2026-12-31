@@ -19,7 +19,7 @@ Columns: Engine (only with >1 distinct engine), VM (``max_name_size``),
 Status, Core, CPU% (``cpu_time`` — the per-second rate the base already
 computed; ``None`` on the first cycle → placeholder), MEM and /MAX (two cells,
 like containers, so the columns line up between the two plugins), LOAD 1/5/15min
-(only when ``load_1min`` is not None on the first VM — v4 parity;
+(only when at least one VM reports ``load_1min``;
 coloured as one glued cell from the ``load_1min`` level), Release.
 
 Sort-column underline follows ``view["sort_key"]`` — the GLOBAL process
@@ -128,7 +128,7 @@ def _build_data_row(
         try:
             load_text = f"{vm['load_1min']:>5.1f}/{vm['load_5min']:>5.1f}/{vm['load_15min']:>5.1f}"
         except (KeyError, TypeError):
-            pass
+            cells.append(Cell(text="-".rjust(_LOAD_HEADER_WIDTH)))
         else:
             load_role, load_prom = _level_role(item_levels.get("load_1min"))
             cells.append(Cell(text=load_text, color=load_role, prominent=load_prom))
@@ -164,7 +164,7 @@ def render(
     engine_w = 0
     if show_engine:
         engine_w = max(_ENGINE_MIN_WIDTH, max((len(str(i.get("engine", ""))) for i in items), default=0))
-    show_load = items[0].get("load_1min") is not None
+    show_load = any(vm.get("load_1min") is not None for vm in items)
 
     total = len(items)
     budget = row_budget(view, "vms", None)
