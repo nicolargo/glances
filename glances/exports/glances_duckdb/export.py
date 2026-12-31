@@ -114,7 +114,9 @@ class Export(GlancesExportBase):
 
     # ------------------------------------------------------------ rows
 
-    def _rows(self, payload: dict | list, rates: frozenset[str] = frozenset()) -> tuple[list[str], list[list[Any]]] | None:
+    def _rows(
+        self, payload: dict | list, rates: frozenset[str] = frozenset()
+    ) -> tuple[list[str], list[list[Any]]] | None:
         """Build (column definitions, rows) in the v4 layout."""
         now = datetime.now(UTC).replace(microsecond=0)
         columns = [f"{quote_identifier('time')} TIMETZ", f"{quote_identifier('hostname_id')} VARCHAR"]
