@@ -66,7 +66,9 @@ class Amp(GlancesAmp):
         # Run command(s)
         # Comma separated commands can be executed
         try:
-            self.set_result(secure_popen(res, allow_operators=self.allow_operators(), timeout=self.timeout()).rstrip())
+            output = secure_popen(res, allow_operators=self.allow_operators(), timeout=self.timeout())
+            # one_line joins the lines: keep them apart, as the systemd and systemv AMPs do
+            self.set_result(output.rstrip(), separator=' ')
         except OSError as e:
             # secure_popen() raises the OSError of a command it cannot start.
             # str(e) would name the file, i.e. a part of the command line, which
