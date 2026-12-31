@@ -38,6 +38,10 @@ given stat and/or item. The most specific key wins:
    ``[cpu]`` section)
 3. ``<level>_action`` (example: ``critical_action``)
 
+``<stat>`` is also accepted under the name used by its thresholds, when it is not
+the same: ``rx_latency_critical_action`` goes with ``rx_latency_critical`` in the
+``[diskio]`` section.
+
 Another example would be to create a log file
 containing used vs total disk space if a space trigger warning is
 reached:
