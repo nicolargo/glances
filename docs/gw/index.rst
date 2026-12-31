@@ -66,6 +66,7 @@ This section describes the available exporters and how to configure them:
    nats
    opentsdb
    prometheus
+   questdb
    rabbitmq
    restful
    riemann

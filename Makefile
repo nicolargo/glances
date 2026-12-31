@@ -134,6 +134,9 @@ test-export-influxdb-v1: ## Run interface tests with InfluxDB version 1 (Legacy)
 test-export-influxdb-v3: ## Run interface tests with InfluxDB version 3 (Core)
 	/bin/bash ./tests/test_export_influxdb_v3.sh
 
+test-export-questdb: ## Run interface tests with QuestDB
+	/bin/bash ./tests/test_export_questdb.sh
+
 test-export-timescaledb: ## Run interface tests with TimescaleDB
 	/bin/bash ./tests/test_export_timescaledb.sh
 
