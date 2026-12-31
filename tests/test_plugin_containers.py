@@ -586,6 +586,22 @@ def test_podman_stopped_container_ignores_health():
     assert stats["status"] == "exited"
 
 
+@requires_docker_deps
+def test_docker_ports_list_every_host_port_once():
+    container = _docker_container("running")
+    # docker run -p 8080:80 -p 127.0.0.1:9080:80, with 443 exposed but not published
+    container.ports = {
+        "80/tcp": [
+            {"HostIp": "0.0.0.0", "HostPort": "8080"},
+            {"HostIp": "::", "HostPort": "8080"},
+            {"HostIp": "127.0.0.1", "HostPort": "9080"},
+        ],
+        "443/tcp": None,
+    }
+    stats = _docker_monitor().generate_stats(container)
+    assert stats["ports"] == "8080->80/tcp,9080->80/tcp,443/tcp"
+
+
 def _podman_fetcher(inspect_data, later=None):
     from glances.plugins.containers.engines.podman import PodmanContainerStatsFetcher
 
