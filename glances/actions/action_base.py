@@ -39,7 +39,7 @@ class GlancesActionBase(ABC):
     """Abstract base class for all Glances v5 alert actions."""
 
     action_name: ClassVar[str] = ""
-    """Suffix used in `glances.conf` keys: `<level>_<action_name>[_repeat]`."""
+    """Suffix used in `glances.conf` keys: `<level>_<action_name>[_repeat|_recovered]`."""
 
     requires: ClassVar[list[str]] = []
     """Optional Python module names this action depends on. Missing modules
@@ -81,7 +81,7 @@ class GlancesActionBase(ABC):
         plugin_name : str
             Name of the plugin that triggered the alert (`mem`, `fs`, …).
         level : str
-            Alert level: `careful`, `warning`, or `critical`.
+            Current alert level (`warning`, `critical`, or `ok` on recovery).
         context : dict
             Mustache rendering context: `plugin.get_export()` output plus
             built-in variables (`_glances_hostname`, `_glances_plugin`,
@@ -92,7 +92,7 @@ class GlancesActionBase(ABC):
         repeat : bool
             True when the config key carries the `_repeat` suffix and the
             alert is still active on this refresh cycle. False on alert
-            entry.
+            entry or recovery.
         """
 
 

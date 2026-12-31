@@ -288,6 +288,7 @@ def test_limits_for_never_exports_action_templates():
                 "careful": "50",
                 "critical_action": "/usr/bin/mail -s alert ops@example.com",
                 "warning_action_repeat": "/usr/bin/logger boom",
+                "critical_action_recovered": "/usr/bin/logger cleared",
             }
         }
     )

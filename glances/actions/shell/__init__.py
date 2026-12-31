@@ -17,8 +17,10 @@ resolved by `GlancesAlerts`:
 
 - ``<level>_action``                              # any watched field, any item
 - ``<level>_action_repeat``                       # idem, fires every cycle
-- ``<field>_<level>_action[_repeat]``             # field-specific
-- ``<key>_<field>_<level>_action[_repeat]``       # per-item (collection plugins)
+- ``<level>_action_recovered``                    # once when the alert clears
+
+Prefix any of these keys with ``<field>_`` for a specific field or
+``<key>_<field>_`` for an item in a collection.
 
 The command line uses Mustache syntax (rendered by `chevron`) and is executed
 by `secure_popen`, the same tokenizer as v4 and the AMPs.
