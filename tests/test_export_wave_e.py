@@ -83,6 +83,45 @@ def test_restful_never_logs_the_credentials_of_its_url(monkeypatch, caplog):
     assert "RESTful endpoint http://********@sink:6789/in" in caplog.text
 
 
+@pytest.mark.parametrize(("user", "password"), [("bob", "hunter2"), ("bob", "p@ss"), ("bob", "p%40ss")])
+def test_restful_redacts_credentials_in_request_errors(monkeypatch, caplog, user, password):
+    """Real requests exceptions quote the full URL (`for url: http://user:pass@...`),
+    so the warning must redact the exception text as well as the endpoint."""
+    import logging
+
+    from glances.exports.glances_restful import export
+
+    caplog.set_level(logging.WARNING)
+    posts = []
+
+    def real_http_500(url, **kw):
+        posts.append(url)
+        response = requests.Response()
+        response.status_code = 500
+        response.reason = "Internal Server Error"
+        response.url = url
+        return response
+
+    host = f"{user}:{password}@sink"
+    config = make_config({"restful": dict(_RESTFUL["restful"], host=host)})
+    monkeypatch.setattr(export.requests, "post", real_http_500)
+    export.Export(config).update(plugins(config))
+
+    assert posts == [f"http://{host}:6789/in"]
+    assert user not in caplog.text and password not in caplog.text
+    assert "500 Server Error: Internal Server Error for url: http://********@sink:6789/in" in caplog.text
+
+    caplog.clear()
+
+    def raise_invalid_url(url, **kw):
+        raise requests.exceptions.InvalidURL(f"Failed to parse: {url}")
+
+    monkeypatch.setattr(export.requests, "post", raise_invalid_url)
+    export.Export(config).update(plugins(config))
+    assert user not in caplog.text and password not in caplog.text
+    assert "Failed to parse: http://********@sink:6789/in" in caplog.text
+
+
 @pytest.mark.parametrize("missing", ["host", "port", "protocol", "path"])
 def test_restful_keys_are_mandatory(missing):
     from glances.exports.glances_restful.export import Export
