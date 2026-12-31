@@ -21,6 +21,7 @@ import pytest
 from glances import amps_list as amps_module
 from glances.amps_list import AmpsList
 from glances.config import GlancesConfig
+from glances.processes import GlancesProcesses
 
 
 @pytest.fixture
@@ -321,7 +322,7 @@ def procs(monkeypatch):
     def _set(processlist):
         monkeypatch.setattr(
             amps_module.glances_processes,
-            "get_list",
+            "get_full_list",
             lambda: list(processlist),
             raising=False,
         )
@@ -342,6 +343,22 @@ async def test_count_reflects_the_matching_processes(cfg, procs):
     await amps.update()
     await _settle(amps)
     assert amps._amps["python"].count() == 1
+
+
+@pytest.mark.parametrize("option", ["process_filter", "process_focus"])
+async def test_process_filter_does_not_hide_the_processes_from_the_amps(cfg, monkeypatch, option):
+    """The filter is about the displayed list: the AMP process is still running."""
+    engine = GlancesProcesses()
+    monkeypatch.setattr(amps_module, "glances_processes", engine)
+    amps = AmpsList(cfg("[amp_python]\nenable=true\nregex=.*python.*\nrefresh=3\ncountmin=1\n"))
+    monkeypatch.setattr(engine, "build_process_list", lambda _: [dict(_PROC_PYTHON), dict(_PROC_NGINX)])
+    setattr(engine, option, ".*nginx.*")
+    engine.update()
+    assert [p["name"] for p in engine.get_list()] == ["nginx"]
+    await amps.update()
+    await _settle(amps)
+    assert amps._amps["python"].count() == 1
+    assert amps._amps["python"].result() != "No running process"
 
 
 async def test_cmdline_is_searched_too(cfg, procs):

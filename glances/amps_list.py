@@ -216,10 +216,13 @@ class AmpsList:
     def _get_processlist(self) -> list[dict[str, Any]]:
         """Read the shared process engine.
 
+        The whole list: the process filter (`F4`, `--process-filter`) and
+        focus are about the displayed one, an AMP still watches its processes.
+
         Read-only — refreshing it is `processcount`'s job, exactly as in v4.
         """
         try:
-            raw = glances_processes.get_list()
+            raw = glances_processes.get_full_list()
         except Exception as e:
             logger.debug("AMPS: cannot read the process list (%s)", e)
             return []
