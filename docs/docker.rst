@@ -269,7 +269,7 @@ Include the `--gpus` flag with the `docker run` command.
 
 .. code-block:: ini
 
-    docker run --rm -v /var/run/docker.sock:/var/run/docker.sock:ro --gpus --pid host --network host -it docker.io/nicolargo/glances:latest-full
+    docker run --rm -v /var/run/docker.sock:/var/run/docker.sock:ro --gpus all --pid host --network host -it docker.io/nicolargo/glances:latest-full
 
 ..
 
