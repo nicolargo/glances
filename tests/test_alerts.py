@@ -27,6 +27,7 @@ from glances.actions.action_base import GlancesActionBase
 from glances.alerts import _TOP_COUNTER_MAX_KEYS, GlancesAlerts, _AlertState
 from glances.config import GlancesConfig
 from glances.plugins.plugin.base import GlancesPluginBase
+from glances.processes import GlancesProcesses
 from glances.stats_store import StatsStore
 
 # ---------------------------------------------------------- fakes
@@ -950,6 +951,76 @@ async def test_action_keys_of_items_differing_only_by_case(tmp_path, monkeypatch
     assert payloads == {"/srv/Data": "data-upper", "/srv/data": "data-lower"}
 
 
+class _FakeThresholdFieldPlugin(_FakeCollectionPlugin):
+    """`cpu_percent` reads its thresholds from `cpu_*`, like `containers`."""
+
+    plugin_name = "fakethreshold"
+    fields_description = {
+        "name": {"description": "n", "unit": "string", "primary_key": True},
+        "cpu_percent": {"description": "c", "unit": "percent", "threshold_field": "cpu"},
+    }
+
+
+async def _run_threshold_field_plugin(plugin, alerts, level):
+    entry = {"cpu_percent": {"level": level, "prominent": False}}
+    await _run_with_levels(plugin, alerts, {"web": dict(entry), "db": dict(entry)})
+    await alerts.drain()
+
+
+async def test_action_key_uses_the_threshold_name(tmp_path, monkeypatch, store):
+    """`cpu_critical_action` runs with `cpu_critical`; the field name still wins."""
+    config = _config_with(
+        tmp_path,
+        monkeypatch,
+        "[alerts]\nmin_duration_seconds=0\n"
+        "[fakethreshold]\n"
+        "web_cpu_critical_action=web_threshold\n"
+        "cpu_critical_action=any_threshold\n"
+        "cpu_critical_action_repeat=any_repeat\n"
+        "cpu_percent_warning_action=any_field\n"
+        "cpu_warning_action=not_used\n",
+    )
+    action = _RecordingAction()
+    alerts = GlancesAlerts(config, actions={"action": action})
+    payload = [{"name": "web", "cpu_percent": 95}, {"name": "db", "cpu_percent": 95}]
+    plugin = _FakeThresholdFieldPlugin(store, config, payload=payload)
+
+    await _run_threshold_field_plugin(plugin, alerts, "critical")
+    calls = [(c["context"]["name"], c["action_value"]) for c in action.calls]
+    assert sorted(calls) == [
+        ("db", "any_repeat"),
+        ("db", "any_threshold"),
+        ("web", "any_repeat"),
+        ("web", "web_threshold"),
+    ]
+
+    action.calls.clear()
+    await _run_threshold_field_plugin(plugin, alerts, "warning")
+    assert {c["action_value"] for c in action.calls} == {"any_field"}
+
+
+async def test_min_duration_key_uses_the_threshold_name(tmp_path, monkeypatch, store):
+    config = _config_with(
+        tmp_path,
+        monkeypatch,
+        "[alerts]\nmin_duration_seconds=0\n"
+        "[fakethreshold]\n"
+        "cpu_min_duration_seconds=10\n"
+        "web_cpu_critical_min_duration_seconds=20\n",
+    )
+    clock = _clock()
+    alerts = GlancesAlerts(config, now=clock)
+    payload = [{"name": "web", "cpu_percent": 95}, {"name": "db", "cpu_percent": 95}]
+    plugin = _FakeThresholdFieldPlugin(store, config, payload=payload)
+
+    fired = []
+    for _ in range(3):
+        await _run_threshold_field_plugin(plugin, alerts, "critical")
+        fired.append([e["key"] for e in alerts.get_history()])
+        clock.tick(10.0)
+    assert fired == [[], ["db"], ["db", "web"]]
+
+
 async def test_action_template_context_includes_builtins(tmp_path, monkeypatch, store):
     config = _config_with(
         tmp_path,
@@ -1396,10 +1467,10 @@ class _FakeTopProcessEngine:
 
     def __init__(self, procs=None):
         self.procs = list(procs or [])
-        self.get_list_calls = 0
+        self.get_full_list_calls = 0
 
-    def get_list(self):
-        self.get_list_calls += 1
+    def get_full_list(self):
+        self.get_full_list_calls += 1
         return list(self.procs)
 
     def set_sort_key(self, key, auto=False):  # pragma: no cover - auto_sort is False
@@ -1661,7 +1732,7 @@ class _FakeMultiTopPlugin(_FakeScalarPlugin):
 
 @pytest.mark.asyncio
 async def test_top_processes_sort_is_memoised_per_ingest_call(tmp_path, monkeypatch, store):
-    """Spec §9 invariant 1 — at most one `get_list()` (hence one `sort_stats()`)
+    """Spec §9 invariant 1 — at most one `get_full_list()` (hence one `sort_stats()`)
     per distinct sort key per `ingest_plugin()` call, even with two annotated
     fields both alerting on the same sort key in the same cycle."""
     cfg = _config_with(tmp_path, monkeypatch, "[alerts]\nmin_duration_seconds=0\n")
@@ -1678,11 +1749,11 @@ async def test_top_processes_sort_is_memoised_per_ingest_call(tmp_path, monkeypa
         },
     )
 
-    assert engine.get_list_calls == 1
+    assert engine.get_full_list_calls == 1
 
 
 @pytest.mark.asyncio
-async def test_top_processes_no_active_alert_costs_zero_get_list_calls(tmp_path, monkeypatch, store):
+async def test_top_processes_no_active_alert_costs_zero_get_full_list_calls(tmp_path, monkeypatch, store):
     """Spec §9 invariant 2 — the quiet path (no active alert on an annotated
     field) must not touch the process engine at all."""
     cfg = _config_with(tmp_path, monkeypatch, "[alerts]\nmin_duration_seconds=0\n")
@@ -1692,7 +1763,7 @@ async def test_top_processes_no_active_alert_costs_zero_get_list_calls(tmp_path,
 
     await _run_with_levels(plugin, alerts, {"percent": {"level": "ok", "prominent": True}})
 
-    assert engine.get_list_calls == 0
+    assert engine.get_full_list_calls == 0
 
 
 @pytest.mark.asyncio
@@ -1723,10 +1794,10 @@ async def test_reopening_an_incident_starts_a_fresh_top(tmp_path, monkeypatch, s
 
 
 class _FakeTopProcessEngineByReference:
-    """Like `_FakeTopProcessEngine`, but `get_list()` returns the internal
-    list BY REFERENCE — as the real `GlancesProcesses.get_list()` does.
+    """Like `_FakeTopProcessEngine`, but `get_full_list()` returns the internal
+    list BY REFERENCE — as the real `GlancesProcesses.get_full_list()` does.
 
-    `_FakeTopProcessEngine.get_list()` already returns `list(self.procs)`
+    `_FakeTopProcessEngine.get_full_list()` already returns `list(self.procs)`
     (a copy), which hides a missing `list(...)` copy in `_sample_processes`:
     with that double, every existing test above passes whether or not
     `_sample_processes` copies before calling `sort_stats`. This double
@@ -1739,11 +1810,31 @@ class _FakeTopProcessEngineByReference:
     def __init__(self, procs):
         self.procs = procs
 
-    def get_list(self):
+    def get_full_list(self):
         return self.procs
 
     def set_sort_key(self, key, auto=False):  # pragma: no cover - auto_sort is False
         pass
+
+
+async def test_top_processes_ignore_the_process_filter(tmp_path, monkeypatch, store):
+    """The process behind the alert is named, even when the list hides it."""
+    engine = GlancesProcesses()
+    monkeypatch.setattr(
+        engine,
+        "build_process_list",
+        lambda _: [
+            {"pid": 1, "name": "burner", "cpu_percent": 90.0, "memory_percent": 1.0, "num_threads": 1, "cmdline": []},
+            {"pid": 2, "name": "shown", "cpu_percent": 1.0, "memory_percent": 1.0, "num_threads": 1, "cmdline": []},
+        ],
+    )
+    engine.process_filter = "shown"
+    engine.update()
+    config = _config_with(tmp_path, monkeypatch, "[alerts]\nmin_duration_seconds=0\n")
+    alerts = GlancesAlerts(config, process_engine=engine)
+    plugin = _FakeTopPlugin(store, config)
+    await _run_with_levels(plugin, alerts, {"percent": {"level": "critical", "prominent": True}})
+    assert alerts.get_history()[0]["top"] == ["burner", "shown"]
 
 
 @pytest.mark.asyncio
@@ -1753,13 +1844,13 @@ async def test_sample_processes_copies_before_sort_stats_in_place_fallback(tmp_p
     `sort_stats`'s standard-sort branch falls back to an IN-PLACE
     `list.sort()` (by name) when the primary comparison raises `TypeError`
     — here, an incomparable `cpu_percent` across two processes (a `str` vs
-    a `float`). `GlancesProcesses.get_list()` returns its internal
+    a `float`). `GlancesProcesses.get_full_list()` returns its internal
     `processlist` BY REFERENCE, so without `_sample_processes`'s
     `list(procs)` copy, that in-place fallback sort would reorder the
     engine's own live process list as a side effect of alert ingestion.
 
     `_FakeTopProcessEngine` (used by every other test in this file) already
-    returns a copy from `get_list()`, which would hide a missing `list(...)`
+    returns a copy from `get_full_list()`, which would hide a missing `list(...)`
     in `_sample_processes` — hence `_FakeTopProcessEngineByReference` here.
     """
     cfg = _config_with(tmp_path, monkeypatch, "[alerts]\nmin_duration_seconds=0\n")

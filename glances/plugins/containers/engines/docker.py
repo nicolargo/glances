@@ -14,6 +14,7 @@ from typing import Any
 
 from glances.globals import nativestr, pretty_date, replace_special_chars
 from glances.logger import logger
+from glances.plugins.containers.engines import count_cpuset
 from glances.secure import secure_option
 from glances.stats_streamer import ThreadedIterableStreamer
 
@@ -152,7 +153,8 @@ class DockerStatsFetcher:
             if cpu_quota > 0 and cpu_period > 0:
                 stats['limit'] = cpu_quota / cpu_period
             else:
-                stats['limit'] = float(cpu.get('nb_core', 0))
+                # The pinned CPUs (--cpuset-cpus), else all the CPUs of the host
+                stats['limit'] = float(count_cpuset(host_config.get('CpusetCpus')) or cpu.get('nb_core', 0))
 
         # Return the stats
         return stats
@@ -475,10 +477,10 @@ class DockerEngineMonitor:
         # Manage ports (see issue#2054)
         if hasattr(container, 'ports'):
             stats['ports'] = ','.join(
-                [
-                    f'{container.ports[cp][0]["HostPort"]}->{cp}' if container.ports[cp] else f'{cp}'
-                    for cp in container.ports
-                ]
+                f'{host_port}->{cp}' if host_port else f'{cp}'
+                for cp, bindings in container.ports.items()
+                # One binding per host address: the same host port is often there for IPv4 and IPv6
+                for host_port in dict.fromkeys(b['HostPort'] for b in bindings or [{'HostPort': None}])
             )
 
         return stats

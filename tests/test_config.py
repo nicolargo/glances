@@ -13,7 +13,7 @@ Test stack: pytest + pytest-asyncio (auto mode). See architecture decisions §9.
 
 Tests cover the **single-file** loading model (v4-aligned):
 - DEFAULTS layer always applied (codebase baseline).
-- ``-C`` selects exactly one file (no search). Missing path → DEFAULTS only.
+- ``-C`` selects exactly one file (no search). Missing path → ConfigFileError.
 - Without ``-C``, v4 search order: user (XDG) → system. First existing wins.
 - No cross-file merging — keys present in /etc but absent from XDG are
   **not** inherited when XDG is the chosen file.

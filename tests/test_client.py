@@ -865,6 +865,48 @@ def test_client_mode_filters_the_received_list_locally(monkeypatch):
     assert len(snapshot["processlist"]["data"]) == 1
 
 
+def test_client_mode_starts_with_the_filter_of_the_command_line(tmp_path, monkeypatch):
+    """`-c host -f PATTERN` ignored the pattern and showed every process."""
+    from glances import main
+    from glances.config import GlancesConfig
+    from glances.filter import GlancesFilter
+    from glances.outputs import glances_curses as tui_mod
+
+    async def poll_forever(self, refresh):
+        await asyncio.Event().wait()
+
+    started = []
+    monkeypatch.setattr(GlancesConfig, "SYSTEM_CONFIG_PATH", tmp_path / "none.conf")
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path))
+    monkeypatch.setattr(tui_mod.glances_processes, "_filter", GlancesFilter())
+    monkeypatch.setattr(tui_mod.Tui, "start", lambda self: started.append(self))
+    monkeypatch.setattr(tui_mod.Tui, "join", lambda self, timeout=None: None)
+    monkeypatch.setattr(RemoteSource, "connect", lambda self: setattr(self, "connected", True))
+    monkeypatch.setattr(RemoteSource, "run_forever", poll_forever)
+    monkeypatch.setattr(RemoteSource, "unpin_on_exit", lambda self: None)
+
+    def shown(*argv):
+        args = main.build_parser().parse_args(["-c", "srv", *argv])
+        assert main.run_client(args, GlancesConfig()) == 0
+        snapshot = {
+            "processlist": {
+                "data": [
+                    {"pid": 1, "name": "nginx", "cmdline": ["nginx"]},
+                    {"pid": 2, "name": "python3", "cmdline": ["python3"]},
+                ]
+            },
+        }
+        started[-1]._apply_client_filter(snapshot)
+        return [p["pid"] for p in snapshot["processlist"]["data"]]
+
+    assert shown("-f", ".*python.*") == [2]
+    assert tui_mod.glances_processes.process_filter == ".*python.*", "the prompt and the summary read it here"
+    # The browser opens the next server in the same process: no filter left behind.
+    started[-1]._set_filter("nginx")
+    assert shown() == [1, 2]
+    assert tui_mod.glances_processes.process_filter is None
+
+
 # ------------------------------------------- shared sort (2026-09-30)
 
 

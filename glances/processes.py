@@ -79,6 +79,8 @@ class GlancesProcesses:
         # Can be overwrite from the configuration file (issue#1536) => See glances_processlist.py init
         self.set_sort_key('auto', auto=True)
         self.processlist = []
+        # Same, before the process filter and focus are applied
+        self.processlist_full = []
         # The value of `process_filter_id` just before the filter was applied to `processlist`
         self.processlist_filter_id = None
         self.reset_processcount()
@@ -854,6 +856,7 @@ class GlancesProcesses:
         self.processlist_export = self.update_export_list(processlist)
 
         # Filter and transform process list
+        self.processlist_full = processlist
         filter_id = self.process_filter_id  # Before: the user can change the filter meanwhile
         processlist = self.update_list(processlist)
 
@@ -919,6 +922,13 @@ class GlancesProcesses:
         if as_programs:
             return self._get_programs()
         return self.processlist
+
+    def get_full_list(self):
+        """Get all the processes, whatever the process filter and focus.
+
+        For the consumers which watch the system (AMPs, alerts), not the displayed list.
+        """
+        return self.processlist_full
 
     def _get_programs(self):
         """Return the programs list, cached until the process list object is replaced.

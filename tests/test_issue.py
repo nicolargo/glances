@@ -20,7 +20,16 @@ import pytest
 from glances import __version__
 from glances.config import GlancesConfig
 from glances.outputs import issue
-from glances.outputs.issue import REDACTED, Environment, PluginResult, excerpt, redact, render
+from glances.outputs.issue import (
+    REDACTED,
+    Environment,
+    PluginResult,
+    collect_environment,
+    excerpt,
+    redact,
+    redact_home,
+    render,
+)
 from glances.plugins.plugin.base import GlancesPluginBase
 from glances.stats_store import StatsStore
 
@@ -237,3 +246,41 @@ def test_warnings_quoting_an_url_lose_its_credentials():
     assert "S3CRET" not in text and "hunter2" not in text
     assert "https://api.example.com/json?***" in text
     assert "https://********@db.example.com:8086/write" in text
+
+
+# -------------------------------------------------------------- home folder
+
+
+@pytest.mark.parametrize(
+    ("home", "text", "expected"),
+    [
+        ("/home/ann", "/home/ann/.config/glances/glances.conf", "~/.config/glances/glances.conf"),
+        ("/home/ann/", "[Errno 13] Permission denied: '/home/ann'", "[Errno 13] Permission denied: '~'"),
+        ("/home/ann", "/home/anna/glances.conf", "/home/***/glances.conf"),
+        ("/home/ann", "/mnt/home/ann/glances.conf", "/mnt/home/***/glances.conf"),
+        ("/home/ann", "/etc/glances/glances.conf", "/etc/glances/glances.conf"),
+        # sudo glances --issue -C /home/ann/glances.conf
+        ("/root", "/home/ann/glances.conf", "/home/***/glances.conf"),
+        ("/", "/etc/glances/glances.conf", "/etc/glances/glances.conf"),
+        ("", "/etc/glances/glances.conf", "/etc/glances/glances.conf"),
+        ("C:\\Users\\Ann Lee", "C:\\Users\\Ann Lee\\glances.conf", "~\\glances.conf"),
+        ("C:\\Users\\Ann Lee", "c:/users/ann lee/glances.conf", "~/glances.conf"),
+        ("C:\\Users\\Ann Lee", "Access is denied: 'C:\\\\Users\\\\Ann Lee\\\\x'", "Access is denied: '~\\\\x'"),
+        ("C:\\Users\\Ann Lee", "C:\\Users\\bob\\glances.conf", "C:\\Users\\***\\glances.conf"),
+    ],
+)
+def test_a_home_folder_does_not_name_its_account(home, text, expected, monkeypatch):
+    monkeypatch.setattr(issue.os.path, "expanduser", lambda path: home)
+    assert redact_home(text) == expected
+
+
+def test_the_config_file_the_errors_and_the_warnings_do_not_name_the_account(monkeypatch):
+    monkeypatch.setattr(issue.os.path, "expanduser", lambda path: "/home/ann")
+    text = render(
+        collect_environment("5.0.0a1", ["/home/ann/.config/glances/glances.conf"]),
+        [PluginResult("folders", "error", 0.001, error="PermissionError: '/home/ann/data' (x.py:3)")],
+        ["glances.fake: can not read /home/ann/data"],
+    )
+    assert "| Config | ~/.config/glances/glances.conf |" in text
+    assert "ERROR: PermissionError: '~/data' (x.py:3)" in text
+    assert "- glances.fake: can not read ~/data" in text

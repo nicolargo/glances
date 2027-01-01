@@ -236,9 +236,11 @@ class GlancesExportBase(ABC):
                     value = " ".join([str(v) for v in value])
                 if isinstance(value, dict):
                     item_names, item_values = self.build_export(value)
-                    item_names = [pre_key + key + str(i) for i in item_names]
-                    export_names += item_names
-                    export_values += item_values
+                    for item_name, item_value in zip(item_names, item_values):
+                        full_name = pre_key + key + str(item_name)
+                        if not self.is_excluded(full_name):
+                            export_names.append(full_name)
+                            export_values.append(item_value)
                 else:
                     if self.is_excluded(pre_key + key):
                         continue

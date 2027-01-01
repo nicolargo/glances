@@ -47,12 +47,25 @@ export async function fetchSeries({ plugin, field, item }) {
  * The `{careful, warning, critical}` limits of one historised field, or null
  * when it has none (the curve then keeps its single colour). Read from the
  * existing `/limits` route; a per-item override wins over the plugin-level one.
+ *
+ * The limits of a `normalize_by` field are ratios (`load` per core, `network`
+ * per link speed) but the curve holds raw values: they are scaled by the
+ * current value of that other field. When it is unknown or 0 there is nothing
+ * to grade against, as for the server's `_levels`.
  */
 export async function fetchThresholds({ plugin, field, item }) {
 	try {
-		const limits = await getJson(`api/5/${encodeURIComponent(plugin)}/limits`);
+		const base = `api/5/${encodeURIComponent(plugin)}`;
+		const [limits, schema] = await Promise.all([getJson(`${base}/limits`), getJson(`${base}/info`)]);
 		const override = item !== undefined && item !== null ? limits?._per_item?.[item]?.[field] : null;
-		return { ...limits?.[field], ...override };
+		const thresholds = { ...limits?.[field], ...override };
+		const divisorField = schema?.[field]?.normalize_by;
+		if (!divisorField) return thresholds;
+		const payload = await getJson(base);
+		const row = Array.isArray(payload?.data) ? payload.data.find((r) => String(r[payload._key]) === String(item)) : payload;
+		const divisor = row?.[divisorField];
+		if (!(divisor > 0)) return null;
+		return Object.fromEntries(Object.entries(thresholds).map(([tier, limit]) => [tier, limit * divisor]));
 	} catch {
 		return null;
 	}
