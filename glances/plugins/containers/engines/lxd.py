@@ -359,8 +359,9 @@ class LxdExtension:
         try:
             last_used = instance.last_used_at
             if last_used and last_used != '1970-01-01T00:00:00Z':
-                started = datetime.fromisoformat(last_used.replace('Z', '+00:00')).replace(tzinfo=None)
-                stats['uptime'] = pretty_date(started)
+                started = datetime.fromisoformat(last_used.replace('Z', '+00:00'))
+                # pretty_date compares it with the local time
+                stats['uptime'] = pretty_date(started.astimezone().replace(tzinfo=None))
         except (ValueError, AttributeError) as e:
             logger.debug(f"{self.ext_name} plugin - Can't compute uptime for {instance.name} ({e})")
 

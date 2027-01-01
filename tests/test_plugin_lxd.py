@@ -10,6 +10,7 @@
 """Tests for the LXD container engine."""
 
 import time
+from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 
@@ -277,6 +278,27 @@ class TestLxdExtensionGenerateStats:
         instance = make_mock_instance(config={"image.description": "Alpine 3.19"})
         stats = ext.generate_stats(instance)
         assert stats['image'] == 'Alpine 3.19'
+
+    @pytest.mark.skipif(not hasattr(time, 'tzset'), reason='time.tzset is Unix-only')
+    @pytest.mark.parametrize('tz', ['UTC0', 'JST-9', 'EST5EDT'])
+    def test_uptime_does_not_depend_on_the_timezone(self, monkeypatch, tz):
+        ext = self._make_extension()
+        # LXD gives last_used_at in UTC
+        started = datetime.now(timezone.utc) - timedelta(minutes=5, seconds=30)
+        instance = make_mock_instance(last_used_at=started.strftime('%Y-%m-%dT%H:%M:%SZ'))
+
+        fetcher = MagicMock()
+        fetcher.activity_stats = {"cpu": {}, "memory": {}, "io": {}, "network": {}}
+        ext.stats_fetchers["test-container"] = fetcher
+
+        monkeypatch.setenv('TZ', tz)
+        time.tzset()
+        try:
+            stats = ext.generate_stats(instance)
+        finally:
+            monkeypatch.undo()
+            time.tzset()
+        assert stats['uptime'] == '5 mins'
 
 
 class TestLxdExtensionUpdate:
