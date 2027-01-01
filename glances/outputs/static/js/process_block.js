@@ -19,6 +19,7 @@
 
 import { cellClassFor } from "./columns.js";
 import { dashIfBlank, formatCpuTime, formatPercent, formatProcessBytes, formatUsername } from "./format.js";
+import { filteredRows } from "./process_filter_state.js";
 import { commandText, ioRate } from "./process_shared.js";
 import { COL_SEPARATOR, MIN_COMMAND_WIDTH } from "./process_widths.js";
 
@@ -55,10 +56,11 @@ export function processBlockMixin({ budgetKey, columnWidth, wideIrixLabel }) {
 				if (this.irixCores === null) return "CPU%";
 				return this.irixCores < 10 ? `CPU%/${this.irixCores}` : wideIrixLabel;
 			},
-			// The full payload, in ENGINE order -- the sort is server-side
-			// (glances_processes.sort_key), and this component must not re-sort.
+			// The payload's rows the filter keeps, in ENGINE order -- the sort is
+			// server-side (glances_processes.sort_key), and this component must not
+			// re-sort.
 			allRows() {
-				return this.payload?.data || [];
+				return filteredRows(this.payload);
 			},
 			// Two ceilings, composed. `min()` because `[outputs]
 			// max_processes_display` is a hard cap that available height may never

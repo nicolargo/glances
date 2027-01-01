@@ -110,6 +110,14 @@ export const HELP_KEY = "h";
 // plugin is on: a no-op while it is off.
 export const LLM_REPORT = { key: "H", desc: "Request an AI health report" };
 
+// The process filter's keys, the TUI's (its `edit_filter` and `erase_filter`
+// actions, same descriptions). The filter itself is this page's own
+// (process_filter_state.js).
+export const FILTER_KEYS = {
+	F4: { desc: "Set the process filter (a regular expression)" },
+	E: { desc: "Erase the process filter" }
+};
+
 // The help overlay's documentation link, the TUI's `_HELP_DOC_URL`
 // (tests/test_webui_hotkeys_drift.py).
 export const HELP_DOC_URL = "https://glances.readthedocs.io/en/latest/cmds.html#interactive-commands";

@@ -7,6 +7,9 @@
 		:style="fixedColsStyle"
 		:hidden="quotaHidden"
 	>
+		<template #prepend>
+			<ProcessFilter />
+		</template>
 		<template #cols>
 			<colgroup>
 				<!-- Command: no <col> at all, deliberately -- not a `<col />` with
@@ -35,7 +38,7 @@
 				<th v-if="shows('VIRT')" class="gl-header gl-num" v-bind="sortAttrs('VIRT')">VIRT</th>
 				<th class="gl-header gl-num" v-bind="sortAttrs('RES')">RES</th>
 				<th class="gl-header gl-num" v-bind="sortAttrs('NPROCS')">NPROCS</th>
-				<th class="gl-header" v-bind="sortAttrs('USER')">USER</th>
+				<th class="gl-header" v-bind="sortAttrs('USER')">USER<FilterButton label="Filter by user" prefix="username:" /></th>
 				<th class="gl-header gl-num" v-bind="sortAttrs('THR')">THR</th>
 				<th class="gl-header gl-num" v-bind="sortAttrs('NI')">NI</th>
 				<th class="gl-header gl-num" v-bind="sortAttrs('S')">S</th>
@@ -47,7 +50,7 @@
 				left-aligned in the browser even though the terminal right-aligns
 				it like every other numeric column -- do not "fix" this back. -->
 				<th class="gl-header gl-num gl-num-left" v-bind="sortAttrs('W/s')">W/s</th>
-				<th class="gl-header" v-bind="sortAttrs('Command')">Command</th>
+				<th class="gl-header" v-bind="sortAttrs('Command')">Command<FilterButton label="Filter by name or command line" /></th>
 			</tr>
 		</template>
 		<template #body>
@@ -88,6 +91,8 @@
 
 <script>
 import CollectionBlock from "./CollectionBlock.vue";
+import FilterButton from "./FilterButton.vue";
+import ProcessFilter from "./ProcessFilter.vue";
 import { PLUGIN_PROPS } from "./plugin_props.js";
 import { processBlockMixin } from "./process_block.js";
 import { HEADER_SORT_KEY } from "./process_shared.js";
@@ -108,7 +113,7 @@ function columnWidth(key) {
 
 export default {
 	name: "PluginProgramlist",
-	components: { CollectionBlock },
+	components: { CollectionBlock, FilterButton, ProcessFilter },
 	// No fitBlockMixin, unlike processlist: programlist's own renderer never
 	// imports processlist's `_DROP_ORDER`, so this block has no width cascade
 	// and every column is unconditional.

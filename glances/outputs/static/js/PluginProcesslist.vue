@@ -25,6 +25,7 @@
 					<span v-for="(seg, j) in line" :key="j" :class="{ 'gl-level-ok': seg.value, 'gl-pinned-sep': seg.sep }">{{ seg.text }}</span>
 				</div>
 			</div>
+			<ProcessFilter />
 		</template>
 		<template #cols>
 			<colgroup>
@@ -50,7 +51,7 @@
 				<th v-if="shows('VIRT')" class="gl-header gl-num" v-bind="sortAttrs('VIRT')">VIRT</th>
 				<th v-if="shows('RES')" class="gl-header gl-num" v-bind="sortAttrs('RES')">RES</th>
 				<th v-if="shows('PID')" class="gl-header gl-num" v-bind="sortAttrs('PID')">PID</th>
-				<th v-if="shows('USER')" class="gl-header" v-bind="sortAttrs('USER')">USER</th>
+				<th v-if="shows('USER')" class="gl-header" v-bind="sortAttrs('USER')">USER<FilterButton label="Filter by user" prefix="username:" /></th>
 				<th v-if="shows('THR')" class="gl-header gl-num" v-bind="sortAttrs('THR')">THR</th>
 				<th v-if="shows('NI')" class="gl-header gl-num" v-bind="sortAttrs('NI')">NI</th>
 				<th v-if="shows('S')" class="gl-header gl-num" v-bind="sortAttrs('S')">S</th>
@@ -77,7 +78,7 @@
 				<th
 					class="gl-header"
 					v-bind="sortAttrs('Command', 'Click a process to pin its extended stats.')"
-				>Command</th>
+				>Command<FilterButton label="Filter by name or command line" /></th>
 			</tr>
 		</template>
 		<template #body>
@@ -127,6 +128,8 @@
 
 <script>
 import CollectionBlock from "./CollectionBlock.vue";
+import FilterButton from "./FilterButton.vue";
+import ProcessFilter from "./ProcessFilter.vue";
 import { PLUGIN_PROPS } from "./plugin_props.js";
 import { PROCESSLIST_DROP_ORDER, hiddenColumns as resolveHiddenColumns } from "./processlist_columns.js";
 import { dropCascade } from "./drop_order.js";
@@ -150,7 +153,7 @@ const TITLE = "PROCESSES";
 
 export default {
 	name: "PluginProcesslist",
-	components: { CollectionBlock },
+	components: { CollectionBlock, FilterButton, ProcessFilter },
 	// fitBlockMixin owns the WIDTH cascade (`dropFlags`, the columns this block
 	// drops as it narrows); processBlockMixin owns everything this block shares
 	// with `programlist` (row ceilings, <colgroup> arithmetic, cell formatters).

@@ -245,6 +245,28 @@ def test_the_ai_report_key_is_the_tuis():
     assert json.loads(result.stdout) == {"key": key, "desc": Tui._HOTKEYS[key]["desc"]}
 
 
+def test_the_filter_keys_are_the_tuis():
+    """`F4` and `E`: the same keys, described the same way in both help screens."""
+    py = {
+        spec.get("label", key): {"desc": spec["desc"]}
+        for key, spec in {**Tui._HOTKEYS, **Tui._SPECIAL_HOTKEYS}.items()
+        if spec.get("action") in ("edit_filter", "erase_filter")
+    }
+    script = f"""
+    import('{_MODULE.as_uri()}').then((m) => process.stdout.write(JSON.stringify(m.FILTER_KEYS)));
+    """
+    result = subprocess.run(
+        ["node", "--no-warnings", "--input-type=module", "-e", script],
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        timeout=30,
+    )
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert len(py) == 2
+    assert json.loads(result.stdout) == py
+
+
 def test_the_help_overlay_links_the_same_documentation():
     script = f"""
     import('{_MODULE.as_uri()}').then((m) => process.stdout.write(m.HELP_DOC_URL));

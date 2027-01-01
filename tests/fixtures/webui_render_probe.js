@@ -202,6 +202,8 @@ class FakeElement extends FakeNode {
 
 	addEventListener() {}
 	removeEventListener() {}
+	focus() {}
+	blur() {}
 
 	// AppShell.vue's measureZone() calls `this.$el.querySelector('[data-slot="..."]')`,
 	// fit_block.js's measureBlock() calls `block.querySelector("table")`, and
@@ -1101,9 +1103,14 @@ setImmediate(async () => {
 		} else if (key === "click:llm") {
 			// The alert line's `AI report` button.
 			if (sandbox.__glancesRequestLlmReport) await sandbox.__glancesRequestLlmReport();
+		} else if (key.startsWith("filter:")) {
+			// A pattern typed in the process filter line, then Enter.
+			if (sandbox.__glancesFilter) await sandbox.__glancesFilter(key.slice("filter:".length));
 		} else if (sandbox.__glancesHotkey) {
 			await sandbox.__glancesHotkey(key);
 		}
 	}
+	// The filter line changes the row budget, which renders once more.
+	await flush();
 	process.stdout.write(JSON.stringify(collect()));
 });
