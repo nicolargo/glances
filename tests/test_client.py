@@ -777,6 +777,75 @@ def test_client_quiet_exports_without_a_tui_and_stops_after(tmp_path, monkeypatc
     assert len(ticks) == 2, "--stop-after counts the export cycles"
 
 
+# --------------------------------- --disable-plugin and --enable-plugin
+
+
+@pytest.fixture
+def open_flagged_client(tmp_path, monkeypatch):
+    """`-c srv FLAGS` up to its first poll: the error and the source. `zextra` only exists on the server."""
+    import glances.main as main
+    from glances.config import GlancesConfig
+
+    session, opened = _FakeSession(), []
+    plugins = ("system", "cpu", "processcount", "processlist", "zextra")
+    session.routes["/api/5/all/info"] = {name: {"value": {}} for name in plugins}
+    session.routes["/api/5/all"] = {name: {"value": 1} for name in plugins}
+
+    async def serve(source, tui, refresh, exports):
+        await source.poll_once()
+        opened.append(source)
+
+    monkeypatch.setattr(GlancesConfig, "SYSTEM_CONFIG_PATH", tmp_path / "none.conf")
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path))
+    monkeypatch.setattr(client.requests, "Session", lambda: session)
+    monkeypatch.setattr(main, "_serve_client", serve)
+
+    def run(*flags):
+        args = main.build_parser().parse_args(["-c", "srv", *flags])
+        error = main.open_client(args, GlancesConfig(), "srv", "glances", None)
+        return error, opened[0] if opened else None
+
+    return run
+
+
+@pytest.mark.parametrize(
+    ("flags", "kept"),
+    [
+        ([], {"system", "cpu", "processcount", "processlist", "zextra"}),
+        (["--disable-plugin", "cpu"], {"system", "processcount", "processlist", "zextra"}),
+        (["--disable-plugin", "system,zextra"], {"cpu", "processcount", "processlist"}),
+        (["--disable-plugin", "processcount"], {"system", "cpu", "zextra"}),
+        (["--disable-plugin", "all", "--enable-plugin", "cpu"], {"cpu"}),
+        (["--disable-plugin", "all", "--enable-plugin", "processlist"], {"processcount", "processlist"}),
+    ],
+)
+def test_client_mode_applies_the_plugin_flags(open_flagged_client, flags, kept):
+    """`-c host --disable-plugin cpu` still showed and exported the server's CPU stats."""
+    error, source = open_flagged_client(*flags)
+    assert error is None
+    assert set(source.schema) == kept, "what the exporters get"
+    assert set(source.store.keys()) == kept
+    assert {name for name, _ in source.registry} == kept | {"system"}, "its header is the connection status"
+
+
+@pytest.mark.parametrize(
+    ("flags", "message"),
+    [
+        (["--disable-plugin", "netwrok"], "Unknown plugin 'netwrok'"),
+        (["--disable-plugin", "all,cpu"], "needs to be used with --enable-plugin"),
+    ],
+)
+def test_client_mode_refuses_wrong_plugin_flags(open_flagged_client, tmp_path, flags, message):
+    exported = tmp_path / "stats.csv"
+    exported.write_text("old")
+    error, source = open_flagged_client(
+        *flags, "--export", "csv", "--export-csv-file", str(exported), "--export-csv-overwrite"
+    )
+    assert source is None
+    assert message in (error or "")
+    assert exported.read_text() == "old", "a refused start leaves the file as it was"
+
+
 # ------------------------------------------------ process keys (P3-2)
 
 
