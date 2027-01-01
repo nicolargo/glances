@@ -60,6 +60,7 @@ class Export(GlancesExportBase):
     """Write one CSV row per export cycle."""
 
     export_name = "csv"
+    WAIT_FOR_FIRST_UPDATE = True
 
     def __init__(self, config: GlancesConfig, args: argparse.Namespace) -> None:
         super().__init__(config, args)
@@ -117,6 +118,9 @@ class Export(GlancesExportBase):
         # header off any of those would bake a warm-up artefact into the
         # file. `None` until the first cycle runs. See `_write_cycle()`.
         self._previous_contributing: set[str] | None = None
+        # Latest row held back by the warm-up deferral, written by `exit()`
+        # when the run ends before the column set repeats.
+        self._held_row: tuple[list[str], list[Any]] | None = None
 
     def update(self, plugins: list[GlancesPluginBase]) -> None:
         """Write the header (first cycle only) then one row of values.
@@ -180,7 +184,15 @@ class Export(GlancesExportBase):
                         sorted(contributing),
                     )
                     self._previous_contributing = contributing
+                    self._held_row = (csv_header, csv_data)
                     return
+
+        self._write_row(csv_header, csv_data)
+
+    def _write_row(self, csv_header: list[str], csv_data: list[Any]) -> None:
+        """Commit the header if needed, then write the row under it."""
+        self._held_row = None
+        if self.first_line:
             if self.old_header is None:
                 self.writer.writerow(_safe_row(csv_header))
                 self.committed_header = list(csv_header)
@@ -328,4 +340,8 @@ class Export(GlancesExportBase):
         # safe to close the file — the scheduler has already cancelled the
         # export task, so no new update() can start after the barrier.
         super().exit()
+        if self._held_row is not None:
+            # --stop-after 1 or 2 ends during warm-up: a file with what was
+            # collected is better than an empty one.
+            self._write_row(*self._held_row)
         self.csv_file.close()
