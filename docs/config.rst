@@ -252,7 +252,10 @@ on any internet-facing deployment. The MCP endpoint has its own list,
       }
 
 In both cases, set ``webui_allowed_hosts`` to the ``Host`` the proxy
-forwards, and ``forwarded_allow_ips`` to the proxy's address. A
+forwards, and ``forwarded_allow_ips`` to the proxy's address. When the proxy is
+reached over plain HTTP, it should also forward the original ``Host`` (with
+nginx, ``proxy_set_header Host $http_host;``): without it, the requests of the
+WebUI which sort or pin the processes are refused with a 403. A
 ``glances -c`` client reaches a prefixed server with its full URL, port
 included (a URL without a port means 61208), for example
 ``glances -c https://example.com:443/glances/``.
