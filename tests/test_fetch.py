@@ -12,8 +12,7 @@ from __future__ import annotations
 
 import io
 import os
-import subprocess
-import sys
+from functools import partial
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -22,6 +21,7 @@ import pytest
 from glances import api
 from glances.config import GlancesConfig
 from glances.globals import auto_unit
+from glances.main import main
 from glances.outputs import fetch
 from glances.outputs.fetch import DEFAULT_TEMPLATE, FetchUI, render, visible_len
 
@@ -181,12 +181,11 @@ def test_the_summaries_skip_disabled_plugins(template, tmp_path):
         (["--disable-plugin", "all", "--enable-plugin", "mem"], ["🧠 MEM"], ["💡 LOAD", "TOP PROCESS"]),
     ],
 )
-def test_the_plugin_flags_apply_to_the_summary(flags, shown, hidden):
-    done = subprocess.run(
-        [sys.executable, "-m", "glances.main", "--fetch", *flags], capture_output=True, timeout=60, check=False
-    )
-    assert done.returncode == 0
-    text = done.stdout.decode("utf-8")
+def test_the_plugin_flags_apply_to_the_summary(flags, shown, hidden, monkeypatch):
+    out = io.StringIO()
+    monkeypatch.setattr(fetch, "run", partial(fetch.run, out=out, wait=0))
+    assert main(["--fetch", *flags]) == 0
+    text = out.getvalue()
     assert all(title in text for title in shown)
     assert not any(title in text for title in hidden)
 
