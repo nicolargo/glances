@@ -412,6 +412,8 @@ Collection plugins (`key` = primary-key value, e.g. `wlan0`):
 5. `min_duration_seconds`                     (plugin section)
 6. `[alerts] min_duration_seconds`            (global default)
 
+`<field>` is the field name, then its threshold name (`threshold_field` when declared). Same for the action keys.
+
 ```ini
 [cpu]
 # CRITICAL on ctx_switches fires only after 300 s sustained above the threshold.

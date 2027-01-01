@@ -22,6 +22,7 @@ import asyncio
 import logging
 import os
 import re
+import threading
 from typing import Any, ClassVar
 
 from glances.plugins.containers.engines import ContainerEngineMonitor
@@ -156,6 +157,13 @@ class PluginModel(GlancesPluginBase[list]):
         except (TypeError, ValueError):
             self._max_display = 0
 
+        # Opt-in stream suspension when the web server scheduler enters idle mode (issue #4062).
+        raw_suspend = self.config.get(self.plugin_name, "suspend_on_idle", False)
+        self._suspend_on_idle: bool = str(raw_suspend).lower() == "true"
+        self._suspended: bool = False
+        self._state_lock = threading.Lock()
+        self._monitor_lock = threading.Lock()
+
     def _try_add_monitor(self, factory) -> None:
         try:
             self.monitors.append(factory())
@@ -199,26 +207,30 @@ class PluginModel(GlancesPluginBase[list]):
         show/hide filtering is left to the base ``_filter_collection`` on the
         ``name`` primary key — not re-implemented here.
         """
-        all_tag = self._all_tag()
-        no_stats = self._compile_filter("no_stats", flags=re.IGNORECASE)
-        items: list[dict[str, Any]] = []
-        for monitor in self.monitors:
-            try:
-                if no_stats and isinstance(monitor, DockerEngineMonitor):
-                    _version, containers = monitor.update(all_tag=all_tag, no_stats=no_stats)
-                else:
-                    _version, containers = monitor.update(all_tag=all_tag)
-            except Exception as e:
-                logger.warning("containers: monitor update failed: %s", e)
-                continue
-            for c in containers:
-                if "engine" not in c:
-                    c["engine"] = getattr(monitor, "ENGINE", getattr(monitor, "engine", "unknown"))
-                if "engine_url" not in c and hasattr(monitor, "engine_url"):
-                    c["engine_url"] = monitor.engine_url
-                self._reconcile_memory(c)
-                items.append(c)
-        return self._sort(items)
+        with self._monitor_lock:
+            with self._state_lock:
+                if self._suspended:
+                    return list(self._stats)
+            all_tag = self._all_tag()
+            no_stats = self._compile_filter("no_stats", flags=re.IGNORECASE)
+            items: list[dict[str, Any]] = []
+            for monitor in self.monitors:
+                try:
+                    if no_stats and isinstance(monitor, DockerEngineMonitor):
+                        _version, containers = monitor.update(all_tag=all_tag, no_stats=no_stats)
+                    else:
+                        _version, containers = monitor.update(all_tag=all_tag)
+                except Exception as e:
+                    logger.warning("containers: monitor update failed: %s", e)
+                    continue
+                for c in containers:
+                    if "engine" not in c:
+                        c["engine"] = getattr(monitor, "ENGINE", getattr(monitor, "engine", "unknown"))
+                    if "engine_url" not in c and hasattr(monitor, "engine_url"):
+                        c["engine_url"] = monitor.engine_url
+                    self._reconcile_memory(c)
+                    items.append(c)
+            return self._sort(items)
 
     @staticmethod
     def _reconcile_memory(container: dict[str, Any]) -> None:
@@ -287,9 +299,34 @@ class PluginModel(GlancesPluginBase[list]):
         # Display cap only (0 = all): the stats themselves are never truncated.
         self._metadata["max_display"] = self._max_display
 
-    def stop(self) -> None:
+    def _stop_monitors(self) -> None:
         for monitor in self.monitors:
             try:
                 monitor.stop()
             except Exception as e:
                 logger.warning("containers: stop failed: %s", e)
+
+    def on_idle(self) -> None:
+        """Suspend container stats streams while the web server is idle (opt-in)."""
+        if not self._suspend_on_idle:
+            return
+        with self._state_lock:
+            if self._suspended:
+                return
+            self._suspended = True
+        with self._monitor_lock:
+            with self._state_lock:
+                if not self._suspended:
+                    return
+            self._stop_monitors()
+
+    def on_resume(self) -> None:
+        """Allow the next scheduled update to rediscover containers and reopen streams."""
+        if not self._suspend_on_idle:
+            return
+        with self._state_lock:
+            self._suspended = False
+
+    def stop(self) -> None:
+        with self._monitor_lock:
+            self._stop_monitors()

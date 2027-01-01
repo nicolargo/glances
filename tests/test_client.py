@@ -192,6 +192,36 @@ def test_a_wrong_password_is_an_auth_error():
         _connection(_FakeSession(password="right"), "wrong").get_json("/status")
 
 
+def test_a_refused_password_is_not_sent_again_at_every_poll(monkeypatch):
+    """The server counts each try: 10 a minute and it locks the address out."""
+    now = [1000.0]
+    monkeypatch.setattr(client.time, "monotonic", lambda: now[0])
+    session = _FakeSession(password="s3cret")
+    conn = _connection(session, "wrong")
+
+    def poll() -> int:
+        with pytest.raises(AuthError, match="refused"):
+            conn.get_json("/api/5/all")
+        return len([r for r in session.requests if r[0] == "POST"])
+
+    assert [poll() for _ in range(5)] == [1] * 5
+    now[0] += client._REFUSED_RETRY
+    assert poll() == 2
+
+
+def test_a_token_is_dropped_when_the_password_has_changed_on_the_server():
+    session = _FakeSession(password="s3cret")
+    conn = _connection(session, "s3cret")
+    conn.get_json("/status")
+    session.password, session.expired = "changed", True
+    with pytest.raises(AuthError):
+        conn.get_json("/status")
+    session.requests.clear()
+    with pytest.raises(AuthError):
+        conn.get_json("/status")
+    assert [(method, headers) for method, _url, headers in session.requests] == [("GET", {})]
+
+
 def test_a_missing_password_is_an_auth_error_that_says_how_to_fix_it():
     with pytest.raises(AuthError, match="--password"):
         _connection(_FakeSession(password="right")).get_json("/status")
@@ -863,6 +893,48 @@ def test_client_mode_filters_the_received_list_locally(monkeypatch):
     snapshot = {"processlist": {"data": [{"pid": 1, "name": "nginx"}]}}
     tui._apply_client_filter(snapshot)
     assert len(snapshot["processlist"]["data"]) == 1
+
+
+def test_client_mode_starts_with_the_filter_of_the_command_line(tmp_path, monkeypatch):
+    """`-c host -f PATTERN` ignored the pattern and showed every process."""
+    from glances import main
+    from glances.config import GlancesConfig
+    from glances.filter import GlancesFilter
+    from glances.outputs import glances_curses as tui_mod
+
+    async def poll_forever(self, refresh):
+        await asyncio.Event().wait()
+
+    started = []
+    monkeypatch.setattr(GlancesConfig, "SYSTEM_CONFIG_PATH", tmp_path / "none.conf")
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path))
+    monkeypatch.setattr(tui_mod.glances_processes, "_filter", GlancesFilter())
+    monkeypatch.setattr(tui_mod.Tui, "start", lambda self: started.append(self))
+    monkeypatch.setattr(tui_mod.Tui, "join", lambda self, timeout=None: None)
+    monkeypatch.setattr(RemoteSource, "connect", lambda self: setattr(self, "connected", True))
+    monkeypatch.setattr(RemoteSource, "run_forever", poll_forever)
+    monkeypatch.setattr(RemoteSource, "unpin_on_exit", lambda self: None)
+
+    def shown(*argv):
+        args = main.build_parser().parse_args(["-c", "srv", *argv])
+        assert main.run_client(args, GlancesConfig()) == 0
+        snapshot = {
+            "processlist": {
+                "data": [
+                    {"pid": 1, "name": "nginx", "cmdline": ["nginx"]},
+                    {"pid": 2, "name": "python3", "cmdline": ["python3"]},
+                ]
+            },
+        }
+        started[-1]._apply_client_filter(snapshot)
+        return [p["pid"] for p in snapshot["processlist"]["data"]]
+
+    assert shown("-f", ".*python.*") == [2]
+    assert tui_mod.glances_processes.process_filter == ".*python.*", "the prompt and the summary read it here"
+    # The browser opens the next server in the same process: no filter left behind.
+    started[-1]._set_filter("nginx")
+    assert shown() == [1, 2]
+    assert tui_mod.glances_processes.process_filter is None
 
 
 # ------------------------------------------- shared sort (2026-09-30)

@@ -90,9 +90,11 @@ When omitted, all containers continue to be collected, regardless of the
     ``cpu_careful/cpu_warning/cpu_critical``,
     ``mem_careful/mem_warning/mem_critical``, and the per-container overrides
     ``<name>_cpu_*`` / ``<name>_mem_*``. MEM thresholds are evaluated as a
-    percentage of each container's memory **limit**. Action keys use the
-    stat names instead: ``<name>_cpu_percent_<level>_action`` and
-    ``<name>_memory_percent_<level>_action``.
+    percentage of each container's memory **limit**. Action keys accept
+    the threshold names (``<name>_cpu_<level>_action``,
+    ``<name>_mem_<level>_action``) and the stat names
+    (``<name>_cpu_percent_<level>_action``,
+    ``<name>_memory_percent_<level>_action``, used first).
     ``disable_stats`` accepts any of the following (case-insensitive):
     ``name,status,uptime,cpu,mem,diskio,networkio,ports,command``.
 

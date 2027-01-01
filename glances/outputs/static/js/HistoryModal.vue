@@ -101,11 +101,12 @@ export default {
 			if (!v.length) return {};
 			return { last: v[v.length - 1], min: Math.min(...v), max: Math.max(...v), avg: v.reduce((a, b) => a + b, 0) / v.length };
 		},
-		// Percent curves keep a 0-100 axis (their real range, comparable from
-		// one popup to the next); anything else fits its own data, from 0.
+		// Percent curves keep a 0-100 axis (comparable from one popup to the
+		// next) unless a value is above it, like a container on several cores;
+		// anything else fits its own data, from 0.
 		range() {
 			const { min, max } = this.stats;
-			if (this.unit === "percent") return [0, 100];
+			if (this.unit === "percent") return [0, Math.max(100, ...this.values)];
 			return [Math.min(0, min), max > Math.min(0, min) ? max : Math.min(0, min) + 1];
 		},
 		coords() {
