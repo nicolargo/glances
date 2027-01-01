@@ -63,7 +63,13 @@ class Amp(GlancesAmp):
             )
         except Exception as e:
             logger.debug(f'{self.NAME}: Error while executing service ({e})')
+            # The result is public: do not add the error to it, it may hold the command
+            self.set_result('SystemV status unavailable')
         else:
+            if res.startswith('Glances error:'):
+                logger.debug(f'{self.NAME}: Error while executing service ({res})')
+                self.set_result('SystemV status unavailable')
+                return self.result()
             status = {'running': 0, 'stopped': 0, 'upstart': 0}
             # For each line
             for r in res.split('\n'):
