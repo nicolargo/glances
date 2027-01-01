@@ -10,6 +10,7 @@
 """Tests for glances.globals helper functions."""
 
 import errno
+import ipaddress
 import socket
 from collections import OrderedDict
 from types import SimpleNamespace
@@ -215,8 +216,8 @@ class TestGetIpAddress:
     @pytest.mark.parametrize(
         'ipv6,loopback_addr,unspecified_addr',
         [
-            (False, '127.0.0.1', '0.0.0.0'),
-            (True, '::1', '::'),
+            (False, '127.0.0.1', str(ipaddress.IPv4Address(0))),
+            (True, '::1', str(ipaddress.IPv6Address(0))),
         ],
     )
     def test_skips_unspecified_and_returns_none_when_only_loopback_is_up(self, ipv6, loopback_addr, unspecified_addr):
