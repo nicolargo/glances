@@ -17,6 +17,7 @@ import pytest
 from glances.filter import GlancesFilter, GlancesFilterList
 from glances.globals import (
     auto_unit,
+    is_true,
     pretty_date,
     split_esc,
     string_value_to_float,
@@ -24,6 +25,17 @@ from glances.globals import (
     time_series_subsample,
 )
 from glances.outputs.glances_bars import Bar
+
+
+@pytest.mark.parametrize(
+    'value, expected',
+    [
+        *((value, True) for value in ('true', 'True', '1', 'yes', 'on', ' on ', 1, 1.0, True)),
+        *((value, False) for value in ('false', '0', 'no', 'off', '', 'once', '10', 0.0, 10.0, False, None)),
+    ],
+)
+def test_is_true_accepts_every_documented_boolean(value, expected):
+    assert is_true(value) is expected
 
 
 @pytest.mark.parametrize('length, sampling', [(3, 4), (4, 4), (7, 4), (8, 4), (799, 4), (7999, 800)])

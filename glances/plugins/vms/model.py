@@ -34,6 +34,7 @@ import asyncio
 import logging
 from typing import Any, ClassVar
 
+from glances.globals import is_true
 from glances.plugins.plugin.base import GlancesPluginBase
 from glances.plugins.vms.engines import VmsExtension
 from glances.plugins.vms.engines.multipass import VmExtension as MultipassVmExtension
@@ -140,8 +141,7 @@ class PluginModel(GlancesPluginBase[list]):
             self._max_display = 0
 
     def _all_tag(self) -> bool:
-        raw = self.config.get("vms", "all", "False")
-        return str(raw).strip().lower() in ("true", "1", "yes")
+        return is_true(self.config.get("vms", "all", "False"))
 
     @staticmethod
     def _compute_memory_percent(vm: dict[str, Any]) -> None:
