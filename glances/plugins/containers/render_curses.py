@@ -17,11 +17,11 @@ Pod only when a pod is present), and by the painted width (see
 
 from __future__ import annotations
 
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from typing import Any
 
 from glances.globals import auto_unit, pretty_date
-from glances.outputs.curses_renderer import _LEVEL_TO_ROLE, Cell, ColorRole, Row, row_budget
+from glances.outputs.curses_renderer import _LEVEL_TO_ROLE, Cell, ColorRole, Row, max_display_cap, row_budget
 
 # Header → the GLOBAL process sort key (view["sort_key"], dynamic/auto-resolved),
 # processlist-aligned. MEM maps to memory_percent because the process sort-key
@@ -172,7 +172,7 @@ def _uptime_text(started_at: Any) -> str:
     """v4's uptime string (``pretty_date``), from the ``started_at`` timestamp."""
     if not isinstance(started_at, (int, float)):
         return ""
-    return pretty_date(datetime.fromtimestamp(started_at, timezone.utc), now=datetime.now(timezone.utc))
+    return pretty_date(datetime.fromtimestamp(started_at, UTC), now=datetime.now(UTC))
 
 
 def _name_status_uptime_cells(c: dict[str, Any], disable: set[str], name_w: int) -> list[Cell]:
@@ -274,11 +274,13 @@ def render(
 
     total = len(items)
     budget = row_budget(view, "containers", None)
-    if isinstance(budget, int):
-        if budget <= 0:
-            # Step g of the vertical cascade: the block is dropped entirely.
-            return []
-        items = items[:budget]
+    cap = max_display_cap(payload)
+    if isinstance(budget, int) and budget <= 0:
+        # Step n of the vertical cascade (or a zero budget): the block is dropped entirely.
+        return []
+    limits = [x for x in (budget, cap) if isinstance(x, int)]
+    if limits:
+        items = items[: min(limits)]
     truncated = len(items) < total
     # The counter replaces the bare label when the list is cut. `name_w` stays
     # computed on the FULL list so the column does not jump width from one

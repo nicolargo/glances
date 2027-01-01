@@ -17,7 +17,6 @@ top-of-screen block.
 v5 differences vs v4 (see the G2 plan, scope decisions):
 - **No GPU** section (deferred to G4A with the gpu plugin).
 - **No sparkline** (no v5 history store yet) — bars only.
-- **No ZFS** arc adjustment on `mem` — plain (total-available)/total.
 
 Collection uses the v5-native shared sampler (`glances/cpu_sampler.py`)
 for CPU aggregate + per-core, exactly like the `cpu`/`percpu` plugins —
@@ -37,8 +36,9 @@ from typing import Any, ClassVar
 
 import psutil
 
-from glances.cpu_sampler import sampler
+from glances.cpu_sampler import busy_percent, sampler
 from glances.logger import logger
+from glances.plugins.fs.zfs import reclaimable_arc, zfs_enable, zfs_stats
 from glances.plugins.plugin.base import GlancesPluginBase
 from glances.plugins.plugin.thresholds import compute_level
 
@@ -74,7 +74,11 @@ def _collect_sync() -> dict[str, Any]:
     try:
         vm = psutil.virtual_memory()
         if vm.total:
-            out["mem"] = round((vm.total - vm.available) / vm.total * 100.0, 1)
+            available = vm.available
+            if zfs_enable():
+                available += reclaimable_arc(zfs_stats())
+            used = max(0, vm.total - available)
+            out["mem"] = round(used / vm.total * 100.0, 1)
     except (OSError, RuntimeError, AttributeError):
         pass
 
@@ -89,7 +93,9 @@ def _collect_sync() -> dict[str, Any]:
         out["cpu_log_core"] = log_core
         load15 = psutil.getloadavg()[2]
         out["load"] = round(load15 / log_core * 100.0, 1)
-    except (AttributeError, OSError, IndexError):
+    except (AttributeError, OSError, RuntimeError, IndexError):
+        # Windows raises RuntimeError when its performance counters are
+        # disabled (#2045).
         pass
 
     try:
@@ -104,7 +110,9 @@ def _collect_sync() -> dict[str, Any]:
                 out["cpu_hz_current"] = int(freq.current * 1_000_000)
             if freq.max:
                 out["cpu_hz"] = int(freq.max * 1_000_000)
-    except (OSError, RuntimeError, AttributeError, NotImplementedError):
+    except (OSError, RuntimeError, SystemError, AttributeError, NotImplementedError):
+        # psutil 7.2.2 raises SystemError on Apple M5, where it finds no
+        # frequency data (giampaolo/psutil#2841, fixed after 7.2.2).
         pass
 
     out["cpu_name"] = _cpu_name()
@@ -303,13 +311,13 @@ class PluginModel(GlancesPluginBase[dict]):
 
         try:
             agg = await sampler.get_aggregate()
-            out["cpu"] = round(100.0 - float(agg.idle), 1)
+            out["cpu"] = busy_percent(agg)
         except (OSError, RuntimeError, AttributeError):
             pass
 
         try:
             cores = await sampler.get_per_core()
-            out["percpu"] = [{"cpu_number": i, "total": round(100.0 - float(c.idle), 1)} for i, c in enumerate(cores)]
+            out["percpu"] = [{"cpu_number": i, "total": busy_percent(c)} for i, c in enumerate(cores)]
         except (OSError, RuntimeError, AttributeError):
             pass
 

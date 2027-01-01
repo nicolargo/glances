@@ -94,6 +94,10 @@ times (10 by default) gets ``429 Too Many Requests``, with ``Retry-After``,
 until a try comes back. ``[outputs] rate_limit_per_minute`` and
 ``rate_limit_burst`` limit every request the same way; they are off by
 default. ``/status`` and ``/healthz`` are never limited.
+
+When too many passwords are being checked at once, whatever the addresses, a
+login gets ``503 Service Unavailable``, with ``Retry-After``. Clients already
+logged in are still served.
 """
 
 
@@ -214,6 +218,17 @@ def render(client: Any, schema: dict[str, Any]) -> str:
         f"    # curl -X POST {API_URL}/processes/sort/auto",
         "",
         "Keys: ``auto``, " + ", ".join(f"``{k}``" for k in sort_processes_stats_list) + ".",
+        "",
+    ]
+    lines += _title("Request an LLM report")
+    lines += [
+        "Ask the ``llm_reporter`` plugin, when it is enabled, for a new health report. The answer",
+        "is the plugin's state: the report itself arrives in ``/api/5/llm_reporter`` once the LLM",
+        "has written it. One call at a time, at most one every ``min_interval`` seconds:",
+        "",
+        ".. code-block:: bash",
+        "",
+        f"    # curl -X POST {API_URL}/llm_reporter/request",
         "",
     ]
     for name in plugins:

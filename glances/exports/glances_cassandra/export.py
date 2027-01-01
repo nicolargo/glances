@@ -36,7 +36,7 @@ from __future__ import annotations
 
 import re
 import sys
-from datetime import datetime
+from datetime import UTC, datetime
 from numbers import Number
 from typing import TYPE_CHECKING, Any
 
@@ -146,7 +146,8 @@ class Export(GlancesExportBase):
         data = {k: float(v) for k, v in zip(columns, points) if isinstance(v, Number)}
         try:
             query = self.session.prepare(f"INSERT INTO {self.table} (plugin, time, stat) VALUES (?, ?, ?)")
-            self.session.execute(query, (name, self._uuid_from_time(datetime.now()), data))
+            # Aware: uuid_from_time() reads a naive datetime as UTC
+            self.session.execute(query, (name, self._uuid_from_time(datetime.now(UTC)), data))
         except Exception as e:
             logger.warning("Cannot export %s stats to Cassandra (%s)", name, e)
         else:

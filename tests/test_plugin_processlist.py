@@ -207,6 +207,38 @@ async def test_user_can_override_cpu_percent_threshold(tmp_path, monkeypatch, st
 # ---------------------------------------------------------- categorical thresholds
 
 
+async def test_username_levels_match_full_names_before_display_truncation(tmp_path, monkeypatch, store):
+    config = _config_with(
+        tmp_path,
+        monkeypatch,
+        "[processlist]\nusername_warning=backup,administrator\nusername_critical=root\n",
+    )
+    plugin = PluginModel(store, config)
+    procs = [
+        _proc(pid=1, username="administrator"),
+        _proc(pid=2, username="administrative"),  # Same displayed prefix as administrator.
+        _proc(pid=3, username="root"),
+        _proc(pid=4, username="Root"),
+        _proc(pid=5, username=None),
+    ]
+    with patch("glances.plugins.processlist.model.glances_processes.get_list", return_value=procs):
+        await plugin.update()
+    levels = store.get("processlist")["_levels"]
+    assert {pid: row["username"] for pid, row in levels.items() if "username" in row} == {
+        1: {"level": "warning", "prominent": False},
+        3: {"level": "critical", "prominent": False},
+    }
+
+
+async def test_username_has_no_default_level(store, config):
+    plugin = PluginModel(store, config)
+    with patch(
+        "glances.plugins.processlist.model.glances_processes.get_list", return_value=[_proc(pid=1, username="root")]
+    ):
+        await plugin.update()
+    assert "username" not in store.get("processlist")["_levels"][1]
+
+
 async def test_status_categorical_threshold_from_config(tmp_path, monkeypatch, store):
     """`status_critical=Z,D` should mark zombies as critical.
 
@@ -522,3 +554,26 @@ async def test_the_core_count_is_published_for_irix_mode(store, config):
     payload = store.get("processlist")
     assert payload["cpucore"] == (psutil.cpu_count(logical=True) or 1)
     assert "cpucore" not in payload["data"][0]
+
+
+# ------------------------------------ `[processlist] disable_virtual_memory`
+
+
+async def _api_payload(plugin, store):
+    with patch("glances.plugins.processlist.model.glances_processes.get_list", return_value=[_proc(**{})]):
+        await plugin.update()
+    return plugin.get_api_payload()
+
+
+async def test_disable_virtual_memory_defaults_to_false(store, config):
+    # `config` isolates ~/.config/glances: a developer's own conf cannot leak in.
+    payload = await _api_payload(PluginModel(store, config), store)
+    assert payload["disable_virtual_memory"] is False
+
+
+async def test_disable_virtual_memory_reaches_the_api_payload(tmp_path, monkeypatch, store):
+    config = _config_with(tmp_path, monkeypatch, "[processlist]\ndisable_virtual_memory=True\n")
+    payload = await _api_payload(PluginModel(store, config), store)
+    assert payload["disable_virtual_memory"] is True
+    # Display only: the collected data still carries the virtual size.
+    assert payload["data"][0]["memory_info"]

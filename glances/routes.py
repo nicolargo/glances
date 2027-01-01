@@ -21,12 +21,14 @@ Route inventory:
 | ``/api/5/token``              | POST   | Basic → ``JWTHandler``       |
 | ``/api/5/pluginslist``        | GET    | ``app.state.plugins`` keys   |
 | ``/api/5/all``                | GET    | per-plugin ``get_api_payload()`` |
+| ``/api/5/all/msgpack``        | GET    | per-plugin ``get_api_payload()``, MessagePack-encoded |
 | ``/api/5/all/limits``         | GET    | per-plugin ``get_limits()``  |
 | ``/api/5/all/info``           | GET    | per-plugin ``fields_description`` |
 | ``/api/5/alert``              | GET    | ``alerts.get_history()``     |
-| ``/api/5/alert/incidents``    | GET    | ``{is_initializing, incidents}`` envelope (``derive_incidents()``) |
+| ``/api/5/alert/incidents``    | GET    | ``{is_initializing, incidents}`` envelope (``incidents_payload()``) |
 | ``/api/5/config``             | GET    | ``as_dict_secure()`` with a password, else ``as_dict_public()`` |
-| ``/api/5/args``               | GET    | ``app.state.args``, redacted |
+| ``/api/5/args``               | GET    | ``PUBLIC_ARGS`` without a password, else ``app.state.args``, redacted |
+| ``/api/5/theme``              | GET    | ``{name, css}``: the WebUI theme of ``[outputs] theme`` (``glances.theme``) |
 | ``/api/5/<plugin>``           | GET    | ``plugin.get_api_payload()`` (``_levels`` included) |
 | ``/api/5/<plugin>/info``      | GET    | ``plugin.fields_description``|
 | ``/api/5/<plugin>/limits``    | GET    | ``plugin.get_limits()``      |
@@ -36,6 +38,7 @@ Route inventory:
 | ``/api/5/<plugin>/<field>/<pk_value>`` | GET | ``{field: value}`` of one collection item |
 | ``/api/5/<plugin>/<field>/value/<value>`` | GET | ``{value: [items whose field == value]}`` |
 | ``/api/5/processes/sort/<key>`` | POST | ``glances_processes.set_sort_key()`` |
+| ``/api/5/llm_reporter/request`` | POST | ``llm_reporter`` plugin's ``request_report()`` |
 
 A plugin that has registered but has not yet produced stats (scheduler
 cycle 0) returns ``200 null`` — not an error, just a transient. Clients
@@ -49,31 +52,72 @@ Architecture references:
 
 from __future__ import annotations
 
-import hmac
 import logging
 from typing import TYPE_CHECKING, Any
 
-from fastapi import APIRouter, Depends, HTTPException, Path, Query, Request, status
-from fastapi.responses import JSONResponse
-from fastapi.security import HTTPBasic, HTTPBasicCredentials
-from starlette.concurrency import run_in_threadpool
+from fastapi import APIRouter, HTTPException, Path, Query, Request, status
+from fastapi.responses import JSONResponse, Response
+from pydantic import TypeAdapter
+from pydantic_core import PydanticSerializationError, to_json
 
 from glances import __apiversion__
-from glances.alerts_incidents import derive_incidents, incident_duration
+from glances.alerts_incidents import incidents_payload
 from glances.config import GlancesConfig
+from glances.plugins.plugin import query as plugin_query
+from glances.plugins.plugin.query import PluginQueryError
 from glances.processes import glances_processes, sort_processes_stats_list
-from glances.security import verify_password
+from glances.security import PasswordCheckBusy, check_login, decode_basic
+from glances.theme import DEFAULT_THEME, webui_theme
+
+try:
+    import msgpack
+except ImportError:
+    msgpack = None
 
 if TYPE_CHECKING:
     import argparse
+    from collections.abc import Callable
 
 logger = logging.getLogger(__name__)
+
+# Converts /all/msgpack's payload the way FastAPI converts /all's.
+_ALL_STATS = TypeAdapter(dict[str, Any])
+
+
+def _replace_invalid(value: Any) -> Any:
+    """`value` with a `?` for each byte that is not UTF-8, in the keys too (`_levels`)."""
+    if isinstance(value, str):
+        return value.encode("utf-8", errors="replace").decode("utf-8")
+    if isinstance(value, dict):
+        return {_replace_invalid(key): _replace_invalid(item) for key, item in value.items()}
+    if isinstance(value, (list, tuple)):
+        return [_replace_invalid(item) for item in value]
+    return value
+
+
+def _encode(encoder: Callable[[Any], bytes], content: Any) -> bytes:
+    """Encode the stats, whatever the names read from the system hold.
+
+    A command line or a mount point is bytes, often but not always UTF-8:
+    Python keeps the other bytes as lone surrogates, which no encoder accepts.
+    The stats are only walked when that happens.
+    """
+    try:
+        return encoder(content)
+    except (UnicodeEncodeError, PydanticSerializationError):
+        return encoder(_replace_invalid(content))
+
+
+class _StatsJSONResponse(JSONResponse):
+    def render(self, content: Any) -> bytes:
+        return _encode(lambda value: to_json(value, inf_nan_mode="null"), content)
+
 
 # Static path segments that the dynamic ``/{plugin_name}`` handler must not
 # capture. FastAPI matches routes in declaration order, so listing static
 # routes first is enough, but this set documents the reservation explicitly
 # and guards against rename mistakes in test fixtures.
-_RESERVED_NAMES: frozenset[str] = frozenset({"token", "pluginslist", "all", "alert", "config", "args"})
+_RESERVED_NAMES: frozenset[str] = frozenset({"token", "pluginslist", "all", "alert", "config", "args", "theme"})
 
 # Argument names that are sensitive beyond what GlancesConfig._secure_value()
 # catches. `config_path` is a filesystem path: it discloses the local username
@@ -81,10 +125,37 @@ _RESERVED_NAMES: frozenset[str] = frozenset({"token", "pluginslist", "all", "ale
 # do not. v4 redacts its equivalent (`conf_file`) the same way.
 _SENSITIVE_ARGS: frozenset[str] = frozenset({"config_path"})
 
-# ``HTTPBasic(auto_error=False)`` lets us emit our own 401 with the correct
-# ``WWW-Authenticate`` header. ``auto_error=True`` short-circuits before the
-# username comparison and produces a generic 403 — we want consistent 401s.
-_basic_security = HTTPBasic(auto_error=False)
+# The arguments the WebUI reads (`serverArgs` in glances/outputs/static/js:
+# the hotkey flags, the startup SHOW/HIDE flags, the display switches). Without
+# a password `/api/5/args` serves these and nothing else: the namespace also
+# carries absolute paths (`export_csv_file`, `export_graph_path`) and the
+# process filter the operator typed (security audit 2026-10-17, B-12). Same
+# spirit as `GlancesConfig.PUBLIC_OPTIONS`.
+PUBLIC_ARGS: frozenset[str] = frozenset(
+    {
+        "auto_sort",
+        "byte",
+        "disable_left_sidebar",
+        "disable_process",
+        "disable_quicklook",
+        "disable_top",
+        "diskio_iops",
+        "diskio_latency",
+        "enable_light",
+        "fahrenheit",
+        "fs_free_space",
+        "full_quicklook",
+        "hide_public_info",
+        "load_irix",
+        "meangpu",
+        "network_cumul",
+        "network_sum",
+        "percpu",
+        "process_short_name",
+        "programs",
+        "sort_processes_key",
+    }
+)
 
 
 def _register_history_route(router: APIRouter) -> None:
@@ -93,17 +164,17 @@ def _register_history_route(router: APIRouter) -> None:
     Filters are query parameters, not path segments: an item can be `/home`.
     """
 
-    @router.get("/{plugin_name}/history")
+    @router.get("/{plugin_name}/history", response_model=dict[str, Any])
     async def plugin_history(
         plugin_name: str,
         request: Request,
         nb: int = Query(0, ge=0, description="Last nb points (0 = all)."),
         field: str | None = Query(None, description="One historised field."),
         item: str | None = Query(None, description="One item of a collection plugin (raw primary-key value)."),
-    ) -> dict[str, Any]:
+    ) -> Response:
         plugin = _resolve_plugin(request, plugin_name)
         try:
-            return plugin.get_history(nb=nb, field=field, item=item)
+            return _StatsJSONResponse(plugin.get_history(nb=nb, field=field, item=item))
         except KeyError as exc:
             raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc.args[0])) from exc
 
@@ -207,6 +278,31 @@ def _register_sort_route(router: APIRouter) -> None:
         return True
 
 
+def _register_llm_reporter_route(router: APIRouter) -> None:
+    """`POST /api/5/llm_reporter/request`: ask the llm_reporter plugin for a report.
+
+    The `H` key (WebUI and client TUI) and the WebUI's "AI report" button. Answers the
+    plugin's state after the request (`request_report()`): a report starts
+    unless one is under way or the last call started less than `min_interval`
+    seconds ago. 404 while the plugin is disabled.
+
+    Security posture: unlike the routes above, this one can COST something,
+    as each report is an LLM call the provider may bill. An unauthenticated
+    caller (Glances is unauthenticated by default) gains a report of stats it
+    can already read, and the plugin calls the LLM at most once per
+    `min_interval`, however often it is asked. Under `[outputs] password` this
+    route sits behind the same auth middleware as every other.
+    """
+
+    @router.post("/llm_reporter/request")
+    async def request_llm_report(request: Request) -> dict[str, Any]:
+        """Ask for a new LLM report; return the report state that follows."""
+        plugin = _plugins(request).get("llm_reporter")
+        if plugin is None:
+            raise HTTPException(status_code=404, detail="The llm_reporter plugin is disabled")
+        return plugin.request_report()
+
+
 def build_router() -> APIRouter:
     """Return an ``APIRouter`` carrying the v5 REST routes.
 
@@ -214,13 +310,10 @@ def build_router() -> APIRouter:
     router into its own factory keeps the routes testable in isolation and
     keeps ``webserver.py`` focused on middlewares.
     """
-    router = APIRouter(prefix=f"/api/{__apiversion__}", tags=["v5"])
+    router = APIRouter(prefix=f"/api/{__apiversion__}", tags=["v5"], default_response_class=_StatsJSONResponse)
 
     @router.post("/token", tags=["auth"])
-    async def issue_token(
-        request: Request,
-        credentials: HTTPBasicCredentials | None = Depends(_basic_security),
-    ):
+    async def issue_token(request: Request):
         config = request.app.state.config
         jwt_handler = request.app.state.jwt_handler
         password_hash = config.get("outputs", "password", "")
@@ -231,26 +324,25 @@ def build_router() -> APIRouter:
         if not password_hash or jwt_handler is None:
             raise HTTPException(status_code=404, detail="JWT auth not configured")
 
-        if credentials is None:
+        # The same decoder and check as the auth middleware: UTF-8, and no
+        # short-circuit between the user name and the password.
+        authorization = request.headers.get("Authorization", "")
+        if decode_basic(authorization) is None:
             raise HTTPException(
                 status_code=401,
                 detail="Authentication required",
                 headers={"WWW-Authenticate": 'Basic realm="Glances"'},
             )
 
-        expected_user = config.get("outputs", "username", "glances")
-        # PBKDF2 off the event loop — see the auth middleware in webserver.
-        # Bytes: compare_digest raises TypeError on a non-ASCII str (-> 500).
-        if not hmac.compare_digest(
-            credentials.username.encode(), expected_user.encode()
-        ) or not await run_in_threadpool(verify_password, credentials.password, password_hash):
+        user = config.get("outputs", "username", "glances")
+        if not await _check_login(request, authorization, user, password_hash):
             raise HTTPException(
                 status_code=401,
                 detail="Invalid credentials",
                 headers={"WWW-Authenticate": 'Basic realm="Glances"'},
             )
 
-        token = jwt_handler.create_access_token(credentials.username)
+        token = jwt_handler.create_access_token(user)
         return {
             "access_token": token,
             "token_type": "bearer",
@@ -262,19 +354,22 @@ def build_router() -> APIRouter:
         plugins = _plugins(request)
         return sorted(plugins.keys())
 
-    @router.get("/all")
-    async def all_stats(request: Request) -> dict[str, Any]:
-        # Registry read, not a store read: `/all` must apply each plugin's
-        # export filter (issue #3211), which only the plugin can do.
-        # Empty payloads are SKIPPED, preserving the existing contract that a
-        # registered-but-never-updated plugin is absent from `/all` rather
-        # than present with an empty body.
-        out: dict[str, Any] = {}
-        for name, plugin in _plugins(request).items():
-            payload = plugin.get_api_payload()
-            if payload:
-                out[name] = payload
-        return out
+    # A response, not a dict: FastAPI would convert the stats before encoding them.
+    @router.get("/all", response_model=dict[str, Any])
+    async def all_stats(request: Request) -> Response:
+        return _StatsJSONResponse(_get_all_stats(request))
+
+    if msgpack is not None:
+
+        @router.get("/all/msgpack", response_class=Response)
+        async def all_stats_msgpack(request: Request) -> Response:
+            return Response(
+                content=_encode(
+                    lambda stats: msgpack.packb(_ALL_STATS.dump_python(stats, mode="json")), _get_all_stats(request)
+                ),
+                media_type="application/vnd.msgpack",
+                headers={"Content-Disposition": 'attachment; filename="all.msgpack"'},
+            )
 
     @router.get("/all/limits")
     async def all_limits(request: Request) -> dict[str, Any]:
@@ -308,14 +403,22 @@ def build_router() -> APIRouter:
     router.add_api_route("/serverslist", _servers_list, methods=["GET"], name="servers_list")
 
     router.add_api_route("/config", _config_dump, methods=["GET"], name="config_dump")
+    router.add_api_route("/theme", _theme, methods=["GET"], name="theme")
 
     @router.get("/args")
     async def args_dump(request: Request) -> dict[str, Any]:
-        """Return the CLI argument namespace, redacted (issue #1527 / CVE-2026-68520)."""
-        return _redact_args(getattr(request.app.state, "args", None))
+        """Return the CLI argument namespace, redacted (issue #1527 / CVE-2026-68520).
+
+        Only the keys the WebUI reads without a password, like `/config`.
+        """
+        redacted = _redact_args(getattr(request.app.state, "args", None))
+        if request.app.state.jwt_handler is None:
+            return {key: value for key, value in redacted.items() if key in PUBLIC_ARGS}
+        return redacted
 
     _register_extended_process_routes(router)
     _register_sort_route(router)
+    _register_llm_reporter_route(router)
     _register_history_route(router)
 
     @router.get("/{plugin_name}/info")
@@ -369,6 +472,16 @@ def _plugins(request: Request) -> dict[str, Any]:
     return plugins
 
 
+async def _check_login(request: Request, authorization: str, username: str, password_hash: str) -> bool:
+    """`security.check_login`, with a 503 when too many password checks are pending."""
+    try:
+        return await check_login(authorization, request.app.state.known_credentials, username, password_hash)
+    except PasswordCheckBusy as exc:
+        raise HTTPException(
+            status_code=503, detail="Too many logins in progress", headers={"Retry-After": "1"}
+        ) from exc
+
+
 async def _all_info(request: Request) -> dict[str, Any]:
     """Every registered plugin's schema, published or not (G9-5).
 
@@ -379,8 +492,9 @@ async def _all_info(request: Request) -> dict[str, Any]:
 
 
 async def _alert_incidents(request: Request) -> dict[str, Any]:
-    """The alert history collapsed into incidents — the same synthesis
-    the TUI's alert block paints (glances/alerts_incidents.py).
+    """The alert history collapsed into incidents.
+
+    The same synthesis the TUI's alert block paints (glances/alerts_incidents.py).
 
     Module-level rather than a closure inside `build_router()`, like
     `_all_info` above: that factory was already at ruff's complexity
@@ -390,44 +504,16 @@ async def _alert_incidents(request: Request) -> dict[str, Any]:
     replacement: that route stays the raw transition-log export
     contract.
 
-    Each incident also carries a ``duration``: the same formatted,
-    ``>``-prefixed-when-``partial`` string the curses renderer shows
-    (`incident_duration()`, also from `glances.alerts_incidents`).
-    Computed here rather than left to the caller so the browser cannot
-    grow a second implementation of the ``partial`` → ``>`` rule — a
-    client that dropped that prefix would print a lower bound as an
-    exact duration. ``duration`` is always present in the response;
-    its value is ``null`` for the handful of malformed/unknown cases
-    `incident_duration()` itself returns ``None`` for (see its
-    docstring), which a consumer must treat as "unknown", not as a
-    missing key.
-
-    `derive_incidents()` is pure and builds every incident dict fresh
-    (never a reference into `alerts._history` or `alerts._state`), so
-    mutating the returned dicts in place to add `duration` does not
-    touch anything the engine still owns.
-
-    Returns an envelope, not a bare array: ``is_initializing`` is
-    ``GlancesAlerts.is_initializing()``, the same flag
-    `render_alert_block` uses to tell "warm-up" from "no alert
-    detected" (curses_renderer.py:738-745) — warm-up is not an
-    all-clear, so a client must be able to tell the two apart instead
-    of reading an empty ``incidents`` list as a healthy system from the
-    very first paint (fix round 2, IMPORTANT 2). No consumer of this
-    route predates this change, so the shape is still free to pick.
+    The ``{is_initializing, incidents}`` envelope and each incident's
+    ``duration`` are built by `incidents_payload()`, shared with the MCP
+    ``glances://alerts/incidents`` resource; its docstring carries the
+    contract (``duration`` may be ``null``, ``is_initializing`` tells
+    warm-up from an all-clear).
     """
     alerts = request.app.state.alerts
     if alerts is None:
         raise HTTPException(status_code=404, detail="Alerts subsystem disabled")
-    incidents = derive_incidents(
-        alerts.get_history(),
-        ongoing=alerts.get_ongoing(),
-        ongoing_since=alerts.get_ongoing_since(),
-        ongoing_top=alerts.get_ongoing_top(),
-    )
-    for incident in incidents:
-        incident["duration"] = incident_duration(incident)
-    return {"is_initializing": alerts.is_initializing(), "incidents": incidents}
+    return incidents_payload(alerts)
 
 
 async def _config_dump(request: Request) -> dict[str, Any]:
@@ -443,6 +529,16 @@ async def _config_dump(request: Request) -> dict[str, Any]:
     return config.as_dict_secure()
 
 
+async def _theme(request: Request) -> dict[str, str | None]:
+    """The WebUI theme: a built-in name, or ``custom`` with the CSS of the user's file.
+
+    Served apart from `/config` on purpose: the `theme` option may be a file
+    path, and a path discloses the local username and directory layout to an
+    unauthenticated reader (`_SENSITIVE_ARGS` explains the same rule).
+    """
+    return webui_theme(request.app.state.config.get("outputs", "theme", DEFAULT_THEME))
+
+
 async def _servers_list(request: Request) -> list[dict[str, Any]]:
     """The browser's server list (`-s --browser`), for the Web UI browser page.
 
@@ -456,63 +552,37 @@ async def _servers_list(request: Request) -> list[dict[str, Any]]:
     return [server.as_dict() for server in poller.servers]
 
 
-def _collection_plugin(request: Request, plugin_name: str):
-    plugin = _resolve_plugin(request, plugin_name)
-    if not plugin.IS_COLLECTION:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=f"Plugin {plugin_name!r} has no items")
-    return plugin
+def _query(plugin, query, *args):
+    """Run a `glances.plugins.plugin.query` query as a route answer.
 
-
-def _check_field(plugin, rows: list[dict[str, Any]], field: str) -> None:
-    # The rows are the API projection: a non-exportable field is in none of
-    # them. An empty collection can only be checked against the schema, which
-    # /info serves anyway.
-    if not (any(field in row for row in rows) if rows else field in plugin.fields_description):
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=f"Field {field!r} not found")
+    `None` (not published yet) is the bare JSON ``null`` the other plugin
+    routes answer at cycle 0; a `PluginQueryError` is a 404.
+    """
+    try:
+        result = query(plugin, *args)
+    except PluginQueryError as exc:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
+    return JSONResponse(content=None) if result is None else result
 
 
 async def _plugin_top(request: Request, plugin_name: str, n: int = Path(ge=1)):
     """The first n items of a collection plugin, as a bare list (v4 `/top/<n>`)."""
-    payload = _collection_plugin(request, plugin_name).get_api_payload()
-    if not payload:
-        return JSONResponse(content=None)
-    return payload["data"][:n]
+    return _query(_resolve_plugin(request, plugin_name), plugin_query.top, n)
 
 
 async def _plugin_field(request: Request, plugin_name: str, field: str):
     """One field: `{field: value}`, a list of values for a collection (v4 `/<plugin>/<item>`)."""
-    plugin = _resolve_plugin(request, plugin_name)
-    payload = plugin.get_api_payload()
-    if not payload:
-        return JSONResponse(content=None)
-    if not plugin.IS_COLLECTION:
-        if field not in payload:
-            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=f"Field {field!r} not found")
-        return {field: payload[field]}
-    _check_field(plugin, payload["data"], field)
-    return {field: [row.get(field) for row in payload["data"]]}
+    return _query(_resolve_plugin(request, plugin_name), plugin_query.field_values, field)
 
 
 async def _plugin_item_field(request: Request, plugin_name: str, field: str, pk_value: str):
     """One field of the item whose primary key is pk_value (v4 `/<plugin>/<item>/<key>`)."""
-    payload = _collection_plugin(request, plugin_name).get_api_payload()
-    if not payload:
-        return JSONResponse(content=None)
-    # Compared as text: the path carries a string, the key may be a pid.
-    row = next((row for row in payload["data"] if str(row.get(payload["_key"])) == pk_value), None)
-    if row is None or field not in row:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=f"No {field!r} for item {pk_value!r}")
-    return {field: row[field]}
+    return _query(_resolve_plugin(request, plugin_name), plugin_query.item_field, field, pk_value)
 
 
 async def _plugin_value(request: Request, plugin_name: str, field: str, value: str):
     """The items whose field equals value: `{value: [items]}` (v4 `/<plugin>/<item>/value/<value>`)."""
-    plugin = _collection_plugin(request, plugin_name)
-    payload = plugin.get_api_payload()
-    if not payload:
-        return JSONResponse(content=None)
-    _check_field(plugin, payload["data"], field)
-    return {value: [row for row in payload["data"] if str(row.get(field)) == value]}
+    return _query(_resolve_plugin(request, plugin_name), plugin_query.items_by_value, field, value)
 
 
 def _redact_args(args: argparse.Namespace | None) -> dict[str, Any]:
@@ -522,8 +592,9 @@ def _redact_args(args: argparse.Namespace | None) -> dict[str, Any]:
     was already at ruff's complexity ceiling, so every route added inside it
     pushes it over.
 
-    Redaction is UNCONDITIONAL, matching `/api/5/config` above: v5 applies
-    no auth branch there either.
+    Redaction is UNCONDITIONAL: the route serves this whole dict behind a
+    password and only its `PUBLIC_ARGS` keys without one, as `/api/5/config`
+    serves `as_dict_secure()` or `as_dict_public()`.
 
     `config_path` is redacted (see `_SENSITIVE_ARGS`) even though `/config`
     already serves the merged configuration's *contents* to unauthenticated
@@ -554,3 +625,17 @@ def _resolve_plugin(request: Request, plugin_name: str):
     if plugin is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=f"Plugin {plugin_name!r} not found")
     return plugin
+
+
+def _get_all_stats(request: Request) -> dict[str, Any]:
+    # Registry read, not a store read: `/all` must apply each plugin's
+    # export filter (issue #3211), which only the plugin can do.
+    # Empty payloads are SKIPPED, preserving the existing contract that a
+    # registered-but-never-updated plugin is absent from `/all` rather
+    # than present with an empty body.
+    out: dict[str, Any] = {}
+    for name, plugin in _plugins(request).items():
+        payload = plugin.get_api_payload()
+        if payload:
+            out[name] = payload
+    return out

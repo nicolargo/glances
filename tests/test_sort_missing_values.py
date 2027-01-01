@@ -10,6 +10,8 @@ Those empty values are expected, not corrupt: `glances/programs.py` builds a pro
 says "some values can be None, e.g. macOS system processes".
 """
 
+import pytest
+
 from glances.processes import _sort_cpu_times, _sort_io_counters, sort_stats
 
 
@@ -63,3 +65,39 @@ def test_one_row_without_io_counters_does_not_reorder_the_others():
     ordered = sort_stats(rows, sorted_by='io_counters', sorted_by_secondary='memory_percent')
 
     assert [row['name'] for row in ordered] == ['compiler', 'editor', 'idle']
+
+
+def test_one_row_without_username_does_not_reorder_the_others():
+    # 'zsh' has no username, which is what psutil gives when access is denied. A fallback
+    # to name puts the users in the order root, daemon, alice.
+    rows = [
+        {'name': 'login', 'username': 'alice', 'memory_percent': 1.0},
+        {'name': 'bash', 'username': 'root', 'memory_percent': 1.0},
+        {'name': 'cron', 'username': 'daemon', 'memory_percent': 1.0},
+        {'name': 'zsh', 'username': None, 'memory_percent': 1.0},
+    ]
+
+    ordered = sort_stats(rows, sorted_by='username', reverse=False)
+
+    assert [row['username'] for row in ordered] == ['alice', 'daemon', 'root', None]
+
+
+@pytest.mark.parametrize('primary', ['io_counters', 'cpu_times'])
+@pytest.mark.parametrize('reverse, expected', [(True, [0, 3, 2, 1]), (False, [1, 2, 3, 0])])
+def test_computed_process_sort_breaks_ties_on_the_requested_field(primary, reverse, expected):
+    def row(pid, total):
+        return {'pid': pid, 'io_counters': [total, 0, 0, 0, 1], 'cpu_times': {'user': total}}
+
+    rows = [row(2, 1), row(1, 1), row(3, 1), row(0, 2)]
+    ordered = sort_stats(rows, sorted_by=primary, sorted_by_secondary='pid', reverse=reverse)
+    assert [r['pid'] for r in ordered] == expected
+
+
+def test_computed_secondary_sort_uses_the_same_value_as_a_primary_sort():
+    rows = [
+        {'name': 'c', 'cpu_percent': 20, 'cpu_times': {'user': 2, 'system': 0}},
+        {'name': 'a', 'cpu_percent': 10, 'cpu_times': {'user': 9, 'system': 0}},
+        {'name': 'b', 'cpu_percent': 20, 'cpu_times': {'user': 1, 'system': 3}},
+    ]
+    ordered = sort_stats(rows, sorted_by='cpu_percent', sorted_by_secondary='cpu_times')
+    assert [r['name'] for r in ordered] == ['b', 'c', 'a']

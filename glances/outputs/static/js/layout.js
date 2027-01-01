@@ -33,3 +33,28 @@ export function groupBySlot(entries) {
 	}
 	return slots;
 }
+
+export function applyLeftMenu(entries, leftMenu) {
+	if (!Array.isArray(leftMenu) || !leftMenu.length) return entries;
+	const rank = new Map();
+	for (const raw of leftMenu) {
+		if (typeof raw !== "string") continue;
+		const name = raw.trim().toLowerCase();
+		if (name && !rank.has(name)) rank.set(name, rank.size);
+	}
+	if (!rank.size) return entries;
+	const leftEntries = entries
+		.filter((entry) => entry.slot === "left" && rank.has(entry.name))
+		.sort((a, b) => rank.get(a.name) - rank.get(b.name));
+	const result = [];
+	let insertedLeft = false;
+	for (const entry of entries) {
+		if (entry.slot !== "left") {
+			result.push(entry);
+		} else if (!insertedLeft) {
+			result.push(...leftEntries);
+			insertedLeft = true;
+		}
+	}
+	return result;
+}

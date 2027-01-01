@@ -37,9 +37,8 @@ import re
 import threading
 from abc import ABC, abstractmethod
 from typing import TYPE_CHECKING, Any, ClassVar
-from urllib.parse import urlsplit, urlunsplit
 
-from glances.config import GlancesConfig
+from glances.config import _URL_CREDENTIALS_RE, GlancesConfig
 from glances.globals import json_dumps
 from glances.logger import logger
 
@@ -103,6 +102,13 @@ class GlancesExportBase(ABC):
     """Short identifier — "csv", "influxdb2". Matches the directory suffix
     (``glances/exports/glances_<export_name>/``) and the CLI token accepted
     by ``--export``."""
+
+    # One-shot snapshots can wait for the first collection. Other backends
+    # may infer column types from the first non-empty batch.
+    WAIT_FOR_FIRST_UPDATE: ClassVar[bool] = False
+
+    # Numeric backends can keep booleans distinct from the strings "true" and "false".
+    _PRESERVE_BOOLEANS: ClassVar[bool] = False
 
     # Set by InfluxDB-family subclasses via load_conf(); read by normalize_for_influxdb().
     tags: str | None = None
@@ -172,6 +178,16 @@ class GlancesExportBase(ABC):
         logger.debug("Load %s section from the Glances configuration file", section)
         return True
 
+    def _redact(self, error: Exception) -> str:
+        """The error text, with the configured credentials masked."""
+        # Exporters that authenticate store their credentials in `user` and
+        # `password` (see load_conf); either may be unset.
+        text = str(error)
+        for secret in (getattr(self, "password", None), getattr(self, "user", None)):
+            if secret:
+                text = text.replace(secret, "***")
+        return text
+
     def is_excluded(self, field: str) -> bool:
         """True when `field` matches one of ``[export] exclude_fields``."""
         return any(re.fullmatch(pattern, field, re.I) for pattern in self.exclude_fields)
@@ -196,7 +212,7 @@ class GlancesExportBase(ABC):
         that looks like an oversight but is not:
 
         - the dict is NOT sorted — sorting broke several exporters (#3449);
-        - booleans become the JSON strings "true"/"false", not 0/1;
+        - by default booleans become the JSON strings "true"/"false", not 0/1;
         - a list value is joined with spaces rather than expanded.
 
         For a collection item, ``stats["key"]`` names the field holding the
@@ -214,7 +230,7 @@ class GlancesExportBase(ABC):
                 pre_key = ""
             for key, value in stats.items():
                 key = str(key).lower()
-                if isinstance(value, bool):
+                if isinstance(value, bool) and not self._PRESERVE_BOOLEANS:
                     value = json_dumps(value).decode()
                 if isinstance(value, list):
                     value = " ".join([str(v) for v in value])
@@ -247,7 +263,10 @@ class GlancesExportBase(ABC):
         # Converted to tags to avoid InfluxDB type mismatches and to allow filtering.
         FIELD_TO_TAG = ["name", "cmdline", "type"]
         # The AMP 'result' field is a string or a number depending on the AMP (#3419).
-        FIELD_TO_STRING = ["result"]
+        # 'username' is always a string, but a bare numeric UID (e.g. '1000') would
+        # otherwise be cast to a float below and clash with string usernames like
+        # 'root' on a stricter backend such as InfluxDB 3 (#3802).
+        FIELD_TO_STRING = ["result", "username"]
 
         data_dict = dict(zip(columns, points))
 
@@ -258,7 +277,14 @@ class GlancesExportBase(ABC):
 
         for measurement in keys_list:
             if measurement is not None:
-                fields = {k[len(measurement) + 1 :]: data_dict[k] for k in data_dict if k.startswith(f"{measurement}.")}
+                # `eth0.100.rx` starts with `eth0.` too: leave the columns of a
+                # longer item key (a VLAN next to its parent) to that item.
+                longer = tuple(f"{k}." for k in keys_list if k.startswith(f"{measurement}."))
+                fields = {
+                    k[len(measurement) + 1 :]: data_dict[k]
+                    for k in data_dict
+                    if k.startswith(f"{measurement}.") and not k.startswith(longer)
+                }
             else:
                 fields = data_dict
             # A field with no value is not a measurement. v4 never met this
@@ -274,6 +300,12 @@ class GlancesExportBase(ABC):
             if not fields:
                 continue
             for k in fields:
+                if k in FIELD_TO_STRING:
+                    # Keep these as strings, and skip the float cast below: it
+                    # would turn a numeric-looking value such as the UID
+                    # username '1000' into '1000.0'.
+                    fields[k] = str(fields[k])
+                    continue
                 try:
                     fields[k] = float(fields[k])
                 except (TypeError, ValueError):
@@ -281,8 +313,6 @@ class GlancesExportBase(ABC):
                         fields[k] = str(fields[k])
                     except (TypeError, ValueError):
                         pass
-                if k in FIELD_TO_STRING:
-                    fields[k] = str(fields[k])
             tags = self.parse_tags(self.tags)
             tags["hostname"] = self.hostname
             if "hostname" in fields:
@@ -363,23 +393,32 @@ class GlancesExportBase(ABC):
         if cached is not None:
             return cached
 
-        limits: dict[str, Any] = {
-            "history_size": self.config.get_float_value("global", "history_size", self._DEFAULT_HISTORY_SIZE)
-        }
+        try:
+            history_size = self.config.get_float_value("global", "history_size", self._DEFAULT_HISTORY_SIZE)
+        except ValueError:
+            # An empty or non-numeric value must not stop the export
+            history_size = self._DEFAULT_HISTORY_SIZE
+
+        limits: dict[str, Any] = {"history_size": history_size}
 
         for option, _ in self.config.items(plugin.plugin_name):
-            if self._ACTION_KEY_MARKER in option or GlancesConfig._is_secret_key(option):
+            # Option names keep their case: test and export them lower-cased,
+            # as v4 did, so `Critical_ACTION` stays out and `CRITICAL` is still
+            # exported as `<plugin>_critical`.
+            if self._ACTION_KEY_MARKER in option.lower() or GlancesConfig._is_secret_key(option):
                 continue
-            name = f"{plugin.plugin_name}_{option}"
+            name = f"{plugin.plugin_name}_{option.lower()}"
             try:
                 limits[name] = self.config.get_float_value(plugin.plugin_name, option)
             except ValueError:
-                raw = self.config.get_value(plugin.plugin_name, option)
+                # Secrets go BEFORE the split: `https://bob:pa,ss@h/` split first
+                # exported `ss@h/` (security audit 2026-10-17, R-4).
+                raw = _without_url_secrets(str(self.config.get_value(plugin.plugin_name, option)))
                 # Strip each item, like v4 `load_limits` (PR #3700): `status_ok=R, S, D`
                 # is how a comma-separated value is normally written, and a bare split
                 # exported ' S' and ' D' to the backend. Only the edges are trimmed, so
                 # a value like `alias=sda1:System Disk` keeps its internal spaces.
-                limits[name] = [_without_url_secrets(item.strip()) for item in str(raw).split(",")]
+                limits[name] = [item.strip() for item in raw.split(",")]
 
         self._limits_cache[plugin.plugin_name] = limits
         return limits
@@ -466,15 +505,19 @@ class GlancesExportBase(ABC):
             logger.debug("Finalise v5 export interface %s", self.export_name)
 
 
+# `?query#fragment` after a URL authority, up to the next whitespace: applied
+# to a whole config value, so a token holding a comma goes with it.
+_URL_QUERY_RE = re.compile(r"(?<=://)([^\s?#]*)[?#]\S*")
+
+
 def _without_url_secrets(value: str) -> str:
-    """A URL without its credentials (``user:password@``) nor its query string and fragment.
+    """A config value without the credentials (``user:password@``), query string and fragment of its URL.
 
     Anything that is not a URL is returned as is. The query goes because it
     may carry a token (``?access_token=``), as the ports plugin's published
-    URLs already do without it.
+    URLs already do without it. Works on the WHOLE value, before any split
+    on ``,``: a password or a token may hold a comma.
     """
     if "://" not in value:
         return value
-    parts = urlsplit(value)
-    netloc = parts.netloc.rpartition("@")[2]
-    return urlunsplit((parts.scheme, netloc, parts.path, "", ""))
+    return _URL_QUERY_RE.sub(r"\1", _URL_CREDENTIALS_RE.sub("", value))

@@ -131,9 +131,13 @@ class PluginModel(GlancesPluginBase[list]):
         # binary is absent). No construction gating — matches v4 __init__.
         self.watchers: dict[str, VmsExtension] = {
             "multipass": MultipassVmExtension(),
-            "virsh": VirshVmExtension(),
+            "virsh": VirshVmExtension(self.config.get("vms", "virsh_extra_option", "")),
         }
         self._max_name_size = int(self.config.get("vms", "max_name_size", _DEFAULT_MAX_NAME_SIZE))
+        try:
+            self._max_display = max(0, int(self.config.get("vms", "max_display", 0)))
+        except (TypeError, ValueError):
+            self._max_display = 0
 
     def _all_tag(self) -> bool:
         raw = self.config.get("vms", "all", "False")
@@ -141,11 +145,11 @@ class PluginModel(GlancesPluginBase[list]):
 
     @staticmethod
     def _compute_memory_percent(vm: dict[str, Any]) -> None:
-        """Derive ``memory_percent`` from this VM's own ``memory_usage`` /
-        ``memory_total`` (v4 f8657a0a semantics — a percentage of that VM's
-        own limit, like ``containers``). ``None`` when ``memory_total`` is
-        zero, ``None``, or not a usable number — never a ZeroDivisionError,
-        never a fabricated 0%.
+        """Derive ``memory_percent`` from this VM's own ``memory_usage`` / ``memory_total``.
+
+        v4 f8657a0a semantics — a percentage of that VM's own limit, like ``containers``. ``None`` when
+        ``memory_total`` is zero, ``None``, or not a usable number — never a ZeroDivisionError, never a
+        fabricated 0%.
         """
         try:
             total = float(vm.get("memory_total"))
@@ -167,15 +171,24 @@ class PluginModel(GlancesPluginBase[list]):
                 vm["engine_version"] = version
                 self._compute_memory_percent(vm)
             stats.extend(vms)
-        # Pre-sort the list to follow the dynamic process sort key (v4
-        # parity). The returned key is not exposed — the renderer underlines
-        # from the global view["sort_key"], processlist-aligned.
-        _, stats = sort_vm_stats(stats)
         return stats
 
     async def _grab_stats(self) -> list:
         return await asyncio.to_thread(self._collect)
 
+    def _expand_parameters(self) -> None:
+        """Sort the VMs to follow the dynamic process sort key (v4 parity).
+
+        Here and not in `_collect()`: `cpu_time` is a counter there, and
+        sorting on it ranks the VMs on the CPU used since they started, not on
+        the CPU% displayed. The returned key is not exposed — the renderer
+        underlines from the global view["sort_key"], processlist-aligned.
+        """
+        super()._expand_parameters()
+        _, self._stats = sort_vm_stats(self._stats)
+
     def _add_metadata(self) -> None:
         super()._add_metadata()
         self._metadata["max_name_size"] = self._max_name_size
+        # Display cap only (0 = all): the stats themselves are never truncated.
+        self._metadata["max_display"] = self._max_display

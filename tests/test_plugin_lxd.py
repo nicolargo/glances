@@ -116,14 +116,14 @@ class TestLxdStatsFetcher:
     def test_second_poll_computes_cpu_delta(self, mock_instance):
         from glances.plugins.containers.engines.lxd import LxdStatsFetcher
 
-        fetcher = LxdStatsFetcher(mock_instance, poll_interval=999)
+        fetcher = LxdStatsFetcher(mock_instance, poll_interval=0.3)
         time.sleep(0.2)
 
         # First reading (baseline)
         fetcher.activity_stats
 
-        # Simulate second poll
-        fetcher._state = mock_instance.state()
+        # Wait for second poll
+        time.sleep(0.5)
         stats = fetcher.activity_stats
         fetcher.stop()
 
@@ -259,6 +259,33 @@ class TestLxdEngineMonitorGenerateStats:
         assert stats['io_wx'] == 25
         assert stats['network_rx'] == 2500
         assert stats['network_tx'] == 1500
+
+    def test_rates_are_computed_between_two_polls(self):
+        from glances.plugins.containers.engines.lxd import LxdStatsFetcher
+
+        monitor = self._make_monitor()
+        instance = make_mock_instance()
+        fetcher = LxdStatsFetcher(instance, poll_interval=999)
+        time.sleep(0.2)
+        monitor.stats_fetchers["test-container"] = fetcher
+
+        def rates(sampled_at, cpu_ns, disk_usage, net_rx, net_tx):
+            fetcher._state = make_mock_state(cpu_ns=cpu_ns, disk_usage=disk_usage, net_rx=net_rx, net_tx=net_tx)
+            fetcher._sampled_at = sampled_at
+            stats = monitor.generate_stats(instance)
+            return stats['cpu_percent'], stats['io_rx'], stats['network_rx'], stats['network_tx']
+
+        assert rates(10, 5_000_000_000, 500_000, 10_000, 20_000) == (0.0, None, None, None)
+        # 2.5 seconds later: 1.25 seconds of CPU, 5001, 10001 and 20001 more bytes
+        second = (12.5, 6_250_000_000, 505_001, 20_001, 40_001)
+        assert rates(*second) == (50.0, 2000, 4000, 8000)
+        # Glances refreshes faster than the polls: same state, same rates
+        assert rates(*second) == (50.0, 2000, 4000, 8000)
+        # Poll interval under one second
+        assert rates(13, 6_500_000_000, 506_001, 22_001, 44_001) == (50.0, 2000, 4000, 8000)
+        # Restarted instance: the counters start again from 0
+        assert rates(15, 100, 100, 100, 100) == (0.0, 0, 0, 0)
+        fetcher.stop()
 
     def test_proxy_device_ports(self):
         monitor = self._make_monitor()

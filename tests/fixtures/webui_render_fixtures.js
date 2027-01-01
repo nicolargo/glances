@@ -297,6 +297,33 @@ const ALERT_INCIDENTS_UNREACHABLE_SCENARIOS = new Set(["alert-incidents-unreacha
 const ALERT_INCIDENTS_SCENARIOS = {
 	"alert-initializing": { is_initializing: true, incidents: [] },
 	"alert-empty": { is_initializing: false, incidents: [] },
+	"llm-idle-empty": { is_initializing: false, incidents: [] },
+};
+
+// The llm_reporter plugin's state in /api/5/all (`PluginModel._payload`). A
+// report of another day, so its time comes with its date whatever the clock.
+const LLM_IDLE = {
+	state: "idle",
+	report: "Summary: The backup job saturates the CPU.\n1. Overall health status: Degraded\n2. Root cause: the backup job.",
+	status: "degraded",
+	model: "claude-haiku-4-5",
+	generated_at: "2026-01-02T10:04:05+00:00",
+	age: 25,
+	available_in: 35,
+	error: null,
+	revision: 2,
+};
+
+// What `POST /api/5/llm_reporter/request` answers, per scenario; null: HTTP 500.
+const LLM_REQUEST_FIXTURES = {
+	// Inside min_interval: the previous report, unchanged.
+	"llm-idle": LLM_IDLE,
+	"llm-idle-empty": LLM_IDLE,
+	// The request starts a report while /all still holds the state from before it.
+	"llm-stale": { ...LLM_IDLE, state: "generating", revision: 3 },
+	"llm-starting": { ...LLM_IDLE, state: "starting", revision: 3 },
+	"llm-error": { ...LLM_IDLE, error: "The LLM call failed: see the Glances log.", age: 7200, revision: 4 },
+	"llm-request-fails": null,
 };
 
 // `/api/5/all` fixtures for the `mem` render-parity tests
@@ -419,10 +446,9 @@ const WIFI_FIXTURE = {
 	_levels: { wlan0: { quality_level: { level: "warning", prominent: false } } },
 };
 
-// sensors (render_curses.py:77-128), in PAYLOAD order: the server sorts
+// sensors (render_curses.py:75-123), in PAYLOAD order: the server sorts
 // with natural keys, the renderer does not, so "fan1" before "Core 0" must
-// survive. An empty battery and a non-numeric value are skipped; "ERR" is an
-// hddtemp sentinel shown verbatim. 42.5 C is a tie ("42C"), and so is its
+// survive. An empty battery and a non-numeric value are skipped. 42.5 C is a tie ("42C"), and so is its
 // Fahrenheit value, exactly 108.5 ("108F"). `Core 0` is prominent critical.
 const SENSORS_FIXTURE = {
 	_key: "label",
@@ -435,7 +461,6 @@ const SENSORS_FIXTURE = {
 		{ label: "BAT BAT2", type: "battery", unit: "%", value: 100, warning: null, critical: null, status: "Full" },
 		{ label: "BAT BAT3", type: "battery", unit: "%", value: 55, warning: null, critical: null, status: "Charging" },
 		{ label: "odd", type: "temperature_core", unit: "C", value: "n/a", warning: null, critical: null },
-		{ label: "sda", type: "temperature_hdd", unit: "C", value: "ERR", warning: null, critical: null },
 		{ label: "Composite temperature of the NVMe controller", type: "temperature_core", unit: "C", value: 36, warning: null, critical: null },
 	],
 	_levels: { "Core 0": { value: { level: "critical", prominent: true } } },
@@ -496,6 +521,32 @@ const GPU_MIXED_MEMORY = {
 	_levels: {},
 };
 
+// `hide_temperature` is the model's display hint (the sensors plugin already
+// shows the temperature, or `[gpu] hide_temperature`). One card hidden, then
+// two cards hidden; temperatures 55/61 are unique strings in the block.
+const GPU_ONE_CARD_TEMP_HIDDEN = {
+	_key: "gpu_id",
+	data: [{ gpu_id: 0, name: "Arc A370M", proc: 30, mem: 40, temperature: 55, hide_temperature: true }],
+	_levels: {},
+};
+const GPU_TWO_CARDS_TEMP_HIDDEN = {
+	_key: "gpu_id",
+	data: [
+		{ gpu_id: 0, name: "Arc A370M", proc: 30, mem: null, temperature: 55, hide_temperature: true },
+		{ gpu_id: 1, name: "Radeon RX 7900", proc: 45, mem: null, temperature: 61, hide_temperature: true },
+	],
+	_levels: {},
+};
+// Mixed: the NVIDIA card shows its temperature, so the column stays.
+const GPU_MIXED_TEMP_HIDDEN = {
+	_key: "gpu_id",
+	data: [
+		{ gpu_id: 0, name: "Arc A370M", proc: 30, mem: null, temperature: 55, hide_temperature: true },
+		{ gpu_id: 1, name: "RTX 4090", proc: 45, mem: null, temperature: 61, hide_temperature: false },
+	],
+	_levels: {},
+};
+
 // A gpu payload with no card at all -- the machine has no GPU, or every
 // backend failed. Design spec section 11: the plugin renders nothing beyond
 // its title.
@@ -517,6 +568,14 @@ const GPU_FIRST_CARD_LEVELS = {
 	},
 };
 
+// Card 0's memory is critical: the tier must land on the value, never on the
+// "mem" label written before it in the same cell.
+const GPU_FIRST_CARD_MEM_LEVEL = {
+	_key: "gpu_id",
+	data: GPU_THREE_CARDS.data,
+	_levels: { 0: { mem: { level: "critical" } } },
+};
+
 // Per-scenario `/api/5/args` answers. `--meangpu` and `--fahrenheit` are
 // server-side CLI flags, so the ONLY way they reach the WebUI is this
 // endpoint; a scenario absent from here gets `{}`, i.e. no flag set.
@@ -528,6 +587,7 @@ const ARGS_FIXTURES = {
 	"mem-with-available": { percpu: true },
 	"gpu-three-cards-mean": { meangpu: true },
 	"gpu-one-card-fahrenheit": { fahrenheit: true },
+	"gpu-three-cards-fahrenheit": { fahrenheit: true },
 	"gpu-first-card-colour": { meangpu: true },
 	"header-hide-public": { hide_public_info: true },
 	"network-byte": { byte: true },
@@ -617,6 +677,10 @@ const CONFIG_FIXTURES = {
 	// value read from glances.conf reaches /api/5/config (the DEFAULTS layer
 	// and the CLI overlay hold a real boolean instead).
 	"api-doc-off": { outputs: { api_doc: "false" } },
+	// `[outputs] left_menu`: custom order and subset of the left sidebar,
+	// plus v4's `now` (moved to header-right in v5) and an unknown entry.
+	"left-menu-custom": { outputs: { left_menu: "sensors, diskio, fs, network, now, unknown" } },
+	"left-menu-empty-match": { outputs: { left_menu: "unknown" } },
 };
 
 // Header plugin payloads, shaped like their model.py `_collect()` output.
@@ -1057,6 +1121,35 @@ const CONTAINERS_UNMAPPED_STATUS = {
 	data: CONTAINERS_FIXTURE.data.map((item, i) => (i === 0 ? { ...item, status: "removing" } : item)),
 };
 
+// #3782: an `unhealthy` container whose stats came back empty (null rates, empty
+// cpu/memory/io/network dicts), and one with no `status` key at all. The row
+// must render with placeholders instead of throwing and blanking the panel.
+const CONTAINERS_INCOMPLETE_STATS = {
+	...CONTAINERS_FIXTURE,
+	data: [
+		CONTAINERS_FIXTURE.data[0],
+		{
+			name: "seerr",
+			engine: "docker",
+			pod_name: "frontend",
+			status: "unhealthy",
+			io: {},
+			cpu: {},
+			memory: {},
+			network: {},
+			io_rx: null,
+			io_wx: null,
+			cpu_percent: null,
+			memory_percent: null,
+			network_rx: null,
+			network_tx: null,
+			uptime: null,
+			image: ["ghcr.io/seerr-team/seerr:latest"],
+		},
+		{ name: "ghost", engine: "docker", pod_name: "frontend" },
+	],
+};
+
 // A 25-character name against the fixture's own `max_name_size: 20`: the
 // name <col> must grow past the header label and stop at the configured cap,
 // so the tail column gets every character the names do not need.
@@ -1067,6 +1160,12 @@ const CONTAINERS_LONG_NAMES = {
 
 const ALL_FIXTURES = {
 	default: {},
+	"llm-idle": { llm_reporter: LLM_IDLE },
+	"llm-idle-empty": { llm_reporter: LLM_IDLE },
+	"llm-stale": { llm_reporter: LLM_IDLE },
+	"llm-starting": { llm_reporter: LLM_IDLE },
+	"llm-error": { llm_reporter: LLM_IDLE },
+	"llm-request-fails": { llm_reporter: LLM_IDLE },
 	"gpu-disabled": {},
 	"pluginslist-unreachable": {},
 	"mem-with-available": { mem: MEM_FIXTURE_WITH_AVAILABLE },
@@ -1169,6 +1268,7 @@ const ALL_FIXTURES = {
 	// The first-card-levels cards WITHOUT --meangpu: the per-card table, where
 	// card 0's proc cell is critical.
 	"gpu-multi-levels": { gpu: GPU_FIRST_CARD_LEVELS },
+	"gpu-mem-level": { gpu: GPU_FIRST_CARD_MEM_LEVEL },
 	load: {
 		load: { min1: 0.86, min5: 0.72, min15: 0.8, cpucore: 4, _levels: {} },
 	},
@@ -1249,8 +1349,12 @@ const ALL_FIXTURES = {
 	"gpu-one-card": { gpu: GPU_ONE_CARD },
 	"gpu-three-cards": { gpu: GPU_THREE_CARDS },
 	"gpu-no-memory": { gpu: GPU_NO_MEMORY },
+	"gpu-one-card-temp-hidden": { gpu: GPU_ONE_CARD_TEMP_HIDDEN },
+	"gpu-two-cards-temp-hidden": { gpu: GPU_TWO_CARDS_TEMP_HIDDEN },
+	"gpu-mixed-temp-hidden": { gpu: GPU_MIXED_TEMP_HIDDEN },
 	"gpu-three-cards-mean": { gpu: GPU_THREE_CARDS },
 	"gpu-one-card-fahrenheit": { gpu: GPU_ONE_CARD },
+	"gpu-three-cards-fahrenheit": { gpu: GPU_THREE_CARDS },
 	"gpu-first-card-colour": { gpu: GPU_FIRST_CARD_LEVELS },
 	"gpu-mixed-memory": { gpu: GPU_MIXED_MEMORY },
 	"gpu-zero-cards": { gpu: GPU_ZERO_CARDS },
@@ -1289,6 +1393,7 @@ const ALL_FIXTURES = {
 	"containers-no-limits": { containers: CONTAINERS_NO_LIMITS },
 	"containers-unmapped-status": { containers: CONTAINERS_UNMAPPED_STATUS },
 	"containers-long-names": { containers: CONTAINERS_LONG_NAMES },
+	"containers-incomplete-stats": { containers: CONTAINERS_INCOMPLETE_STATS },
 	"containers-empty": { containers: { _key: "name", data: [], _levels: {} } },
 	// G9-9A Task 6: the containers block's own width cascade (fit_block.js),
 	// reusing the Task 4 payload -- see BLOCK_WIDTH_FIXTURES below.
@@ -1543,7 +1648,7 @@ const PROCESSLIST_WIDE_FIXTURE = {
 			time_since_update: 2,
 		},
 	],
-	_levels: {},
+	_levels: { 12345: { username: { level: "warning", prominent: false } } },
 };
 ALL_FIXTURES["processlist-wide"] = { processlist: PROCESSLIST_WIDE_FIXTURE };
 
@@ -1696,18 +1801,21 @@ const BLOCK_WIDTH_FIXTURES = {
 	// and only CPU% / MEM% / R/s / W/s / Command survive -- Command being the
 	// protected tail is exactly what this scenario is for.
 	"processlist-narrow": { processlist: { available: 200, content: 2000 } },
-	// PluginAlert.vue's own width cascade: TOP, then LEVEL, then DURATION
-	// (curses_renderer.py:538-540) -- TARGET is never dropped. Three
-	// fixtures, one per notch count, sharing `content: 1000` and differing
-	// only in `available` so each stops the cascade at a distinct step.
+	// PluginAlert.vue's own width cascade: TOP, then STATE, then LEVEL, then
+	// DURATION (curses_renderer.py `_ALERT_W_WITH_*`) -- TARGET is never
+	// dropped. Four fixtures, one per notch count, sharing `content: 1000` and
+	// differing only in `available` so each stops the cascade at a distinct step.
 	// 1000 - 150 = 850 <= 900: exactly one notch, so `drop_TOP` alone lands.
 	"alert-narrow-one-notch": { alert: { available: 900, content: 1000 } },
 	// 1000 - 150 = 850 > 750, 1000 - 2*150 = 700 <= 750: two notches, so
-	// `drop_TOP` + `drop_LEVEL` land and DURATION survives.
+	// `drop_TOP` + `drop_STATE` land and LEVEL survives.
 	"alert-narrow-two-notches": { alert: { available: 750, content: 1000 } },
-	// 1000 - 2*150 = 700 > 600, 1000 - 3*150 = 550 <= 600: all three notches
-	// land -- TOP, LEVEL and DURATION all drop, TARGET is all that is left.
-	"alert-narrowest": { alert: { available: 600, content: 1000 } },
+	// 1000 - 2*150 = 700 > 600, 1000 - 3*150 = 550 <= 600: three notches --
+	// TOP, STATE and LEVEL drop, DURATION survives.
+	"alert-narrow-three-notches": { alert: { available: 600, content: 1000 } },
+	// 1000 - 3*150 = 550 > 450, 1000 - 4*150 = 400 <= 450: all four notches
+	// land -- TARGET is all that is left.
+	"alert-narrowest": { alert: { available: 450, content: 1000 } },
 };
 
 // Vertical geometry per scenario. Same contract as WIDTH_FIXTURES: these are
@@ -1722,7 +1830,8 @@ const HEIGHT_FIXTURES = {
 		rowPx: 20,
 		slots: { right: { top: 100, height: 0 }, footer: { top: 880, height: 20 } },
 	},
-	// 400 - 100 - 20 = 280 px -> 14 rows: the shrink ladder runs.
+	// 400 - 100 - 20 = 280 px -> 14 rows: 30 processes cannot all fit, so
+	// the solver gives the process block only what is left (9 rows).
 	"budget-short": {
 		viewport: 400,
 		rowPx: 20,
@@ -1736,10 +1845,10 @@ const HEIGHT_FIXTURES = {
 	},
 };
 
-// `budget-tall` / `budget-short` (Task 4): 30 processlist rows, more than
-// NOMINAL_PROCESSES (20, row_budget.js), so growing past and shrinking below
-// the nominal is actually observable -- with no data at all `nProcesses` is
-// 0 and the solver never touches `state.processes` either way.
+// `budget-tall` / `budget-short` (Task 4): 30 processlist rows -- `budget-tall`
+// has room for all of them (the process block absorbs every free row, with no
+// nominal ceiling), `budget-short` does not. With no data at all `nProcesses`
+// is 0 and the solver never touches `state.processes` either way.
 const BUDGET_PROCESSLIST_FIXTURE = {
 	_key: "pid",
 	data: Array.from({ length: 30 }, (_, i) => ({
@@ -1779,16 +1888,20 @@ ALERT_INCIDENTS_SCENARIOS["budget-short-programs"] = { is_initializing: false, i
 // -- this scenario deliberately keeps the default `/api/5/alert/incidents`
 // answer (ALERT_INCIDENTS_FIXTURE, via ALERT_INCIDENTS_SCENARIOS' own
 // fallback in webui_render_probe.js: 5 incidents, 3 ongoing). Without a
-// competitor for rows, `bodyHeight=14` alone never forces the shrink ladder
-// -- `alertBlockHeight(5, 10)` is only 7 rows, well under 14, so
-// `rowBudget.alert` would come back at the untouched nominal 10 (verified by
-// calling `planRightColumn()` directly) and the block would just show all 5
-// incidents regardless of the cap. The 30-row processlist is what makes the
-// ladder actually run and shrink `alert` below its 5 incidents (to 3,
-// hand-verified the same way) -- the same competing dynamic
-// `budget-tick-shift` already exercises for processlist's OWN count, here
-// checked from the alert side instead.
-HEIGHT_FIXTURES["budget-short-with-alerts"] = HEIGHT_FIXTURES["budget-short"];
+// competitor for rows, `bodyHeight=14` alone never forces the shrink
+// -- the alert block (5 incidents, 7 rows), the process block's floor (3 data
+// rows) and processcount fit in exactly 14 rows, so `rowBudget.alert` would
+// stay at 5 (verified by calling `planRightColumn()` directly) and the block
+// would show all 5 incidents regardless of the cap. This scenario therefore
+// uses its own, one-notch-shorter geometry: 360 - 100 - 20 = 240 px -> 12
+// rows, where the solver shrinks `alert` to its floor, the 3 ongoing
+// incidents (hand-verified the same way) -- checked from the alert side, as
+// `budget-tick-shift` does for processlist's OWN count.
+HEIGHT_FIXTURES["budget-short-with-alerts"] = {
+	viewport: 360,
+	rowPx: 20,
+	slots: { right: { top: 100, height: 0 }, footer: { top: 340, height: 20 } },
+};
 ALL_FIXTURES["budget-short-with-alerts"] = { processlist: BUDGET_PROCESSLIST_FIXTURE };
 
 // Task 8: `budget-tall`'s own geometry/data (plenty of body height, so the
@@ -1860,14 +1973,12 @@ HEIGHT_FIXTURES["budget-amps-height-defect"] = {
 ALL_FIXTURES["budget-amps-height-defect"] = { processlist: BUDGET_PROCESSLIST_FIXTURE, amps: AMPS_FIXTURE };
 ALERT_INCIDENTS_SCENARIOS["budget-amps-height-defect"] = { is_initializing: false, incidents: [] };
 
-// Ladder step j (row_budget.js SHRINK_STEPS, curses_renderer.py:957):
-// five AMPS, two result lines each, so the natural height is 10 -- no vms,
-// containers, processlist or alert data, so every OTHER step of the ladder
-// is a no-op (their cost terms are gated on `nVms`/`nContainers`/
-// `nProcesses`/`nAlerts` being nonzero) and only amps can absorb the
-// deficit. At this scenario's bodyHeight (8 rows: viewport 280, top 100,
-// footer 20, rowPx 20) the solver truncates `state.amps` from 10 to 4 --
-// verified against `planRightColumn()` directly.
+// Issue #3911: five AMPS, two result lines each, so the natural height is 10,
+// in a body of only 8 rows (viewport 280, top 100, footer 20, rowPx 20). The
+// solver used to truncate amps here, to 3 content lines plus a `+N lines`
+// marker; it now never budgets amps, so the block must render all ten lines
+// and `rowBudget` carries no `amps` key (verified against `planRightColumn()`
+// directly).
 const AMPS_TRUNCATED_FIXTURE = {
 	_key: "name",
 	data: Array.from({ length: 5 }, (_, i) => ({
@@ -1887,11 +1998,11 @@ ALL_FIXTURES["budget-amps-truncated"] = { amps: AMPS_TRUNCATED_FIXTURE };
 ALERT_INCIDENTS_SCENARIOS["budget-amps-truncated"] = { is_initializing: false, incidents: [] };
 
 // `_split_workloads` divides the solver's shared workload pool between vms
-// and containers (curses_renderer.py:923-942); `containers` alone (no vms)
+// and containers (curses_renderer.py:945-964); `containers` alone (no vms)
 // exercises the cap without the max-min fairness split muddying the
 // expected number. 30 containers, `budget-short`'s own cramped geometry (14
 // rows of body height, aliased by reference, not copied) -- verified against
-// `planRightColumn()` directly: `{ vms: 0, containers: 5, ... }`.
+// `planRightColumn()` directly: `{ vms: 0, containers: 9, ... }`.
 const BUDGET_CONTAINERS_FIXTURE = {
 	_key: "name",
 	data: Array.from({ length: 30 }, (_, i) => ({
@@ -1910,11 +2021,34 @@ HEIGHT_FIXTURES["budget-workloads-capped"] = HEIGHT_FIXTURES["budget-short"];
 ALL_FIXTURES["budget-workloads-capped"] = { containers: BUDGET_CONTAINERS_FIXTURE };
 ALERT_INCIDENTS_SCENARIOS["budget-workloads-capped"] = { is_initializing: false, incidents: [] };
 
+// Issue #3911: `max_display` caps the containers block whatever the viewport
+// allows -- 12 containers, a cap of 5, a tall viewport (`budget-tall`, aliased
+// by reference).
+HEIGHT_FIXTURES["containers-max-display"] = HEIGHT_FIXTURES["budget-tall"];
+ALL_FIXTURES["containers-max-display"] = {
+	containers: { ...BUDGET_CONTAINERS_FIXTURE, data: BUDGET_CONTAINERS_FIXTURE.data.slice(0, 12), max_display: 5 },
+};
+ALERT_INCIDENTS_SCENARIOS["containers-max-display"] = { is_initializing: false, incidents: [] };
+
+// The same payload where nothing can be measured (`rowBudget` = `{}`): the
+// caller cap in AppShell never runs, so the block's own cap is the only
+// thing between 12 containers and the screen.
+HEIGHT_FIXTURES["containers-max-display-unmeasured"] = HEIGHT_FIXTURES["budget-unmeasurable"];
+ALL_FIXTURES["containers-max-display-unmeasured"] = ALL_FIXTURES["containers-max-display"];
+ALERT_INCIDENTS_SCENARIOS["containers-max-display-unmeasured"] = { is_initializing: false, incidents: [] };
+
+// Issue #3911: the solver no longer caps the workloads at a nominal count.
+// 30 containers, no alert, 900 - 100 - 20 = 780 px of body at 20 px rows (39
+// rows, `budget-tall`, aliased by reference): every container fits.
+HEIGHT_FIXTURES["budget-many-containers"] = HEIGHT_FIXTURES["budget-tall"];
+ALL_FIXTURES["budget-many-containers"] = { containers: BUDGET_CONTAINERS_FIXTURE };
+ALERT_INCIDENTS_SCENARIOS["budget-many-containers"] = { is_initializing: false, incidents: [] };
+
 // Step l (row_budget.js's emergency floor branch): ten ONGOING incidents
 // (`floorAlerts` reserves a row for each, out of the SAME shared pool
 // `processlist` draws from) plus `budget-short`'s cramped 14-row body and the
 // existing 30-row BUDGET_PROCESSLIST_FIXTURE (both aliased by reference) push
-// the solver past every ladder step down to `state.processes = 0` --
+// the solver past every shrink step down to `state.processes = 0` --
 // verified against `planRightColumn()` directly: `{ processlist: 0, alert:
 // 10, ... }`.
 const BUDGET_PROCESSLIST_ZEROED_INCIDENTS = Array.from({ length: 10 }, (_, i) => ({
@@ -1939,13 +2073,13 @@ ALERT_INCIDENTS_SCENARIOS["budget-processlist-zeroed"] = {
 };
 
 // `_split_workloads` divides ONE shared pool between vms and containers with
-// max-min fairness (curses_renderer.py:923-942) -- a `containers`-only
+// max-min fairness (curses_renderer.py:945-964) -- a `containers`-only
 // scenario exercises the per-block SLICE but not the SPLIT itself. Ten vms
 // alongside the existing 30-row BUDGET_CONTAINERS_FIXTURE (aliased by
 // reference), `budget-short`'s own cramped geometry (aliased by reference) --
-// verified against `planRightColumn()` directly: `{ vms: 3, containers: 2,
-// ... }`, neither number the full data count nor an even split, proving the
-// fairness rule actually ran.
+// verified against `planRightColumn()` directly: `{ vms: 4, containers: 3,
+// ... }`, neither number the full data count nor an even split (the odd row
+// goes to vms), proving the fairness rule actually ran.
 const BUDGET_VMS_FIXTURE = {
 	_key: "name",
 	data: Array.from({ length: 10 }, (_, i) => ({
@@ -1966,15 +2100,22 @@ HEIGHT_FIXTURES["budget-workloads-both-capped"] = HEIGHT_FIXTURES["budget-short"
 ALL_FIXTURES["budget-workloads-both-capped"] = { vms: BUDGET_VMS_FIXTURE, containers: BUDGET_CONTAINERS_FIXTURE };
 ALERT_INCIDENTS_SCENARIOS["budget-workloads-both-capped"] = { is_initializing: false, incidents: [] };
 
-// Column-parity geometry: 300 - 100 - 20 = 180px / 20px rows -> 9 rows of
+// Issue #3911: vms' own `max_display` cap where nothing can be measured, so
+// the caller cap in AppShell never runs (10 vms, a cap of 3).
+HEIGHT_FIXTURES["vms-max-display-unmeasured"] = HEIGHT_FIXTURES["budget-unmeasurable"];
+ALL_FIXTURES["vms-max-display-unmeasured"] = { vms: { ...BUDGET_VMS_FIXTURE, max_display: 3 } };
+ALERT_INCIDENTS_SCENARIOS["vms-max-display-unmeasured"] = { is_initializing: false, incidents: [] };
+
+// Column-parity geometry: 280 - 100 - 20 = 160px / 20px rows -> 8 rows of
 // body height, shared by the two scenarios below. With only ONE workload
-// block populated (nVms=5 xor nContainers=5) the shrink ladder's workloads
-// step ("d", target 3) lands on a 3-row quota for that block -- confirmed
-// against `planRightColumn()` directly, not predicted.
+// block populated (nVms=5 xor nContainers=5) that block gets whatever the
+// body leaves after its own header and processcount's row: a 3-row quota --
+// confirmed against `planRightColumn()` directly, not predicted. (A 9-row
+// body would give 4 and let the second engine/pod at index 3 through.)
 HEIGHT_FIXTURES["budget-workload-column-parity"] = {
-	viewport: 300,
+	viewport: 280,
 	rowPx: 20,
-	slots: { right: { top: 100, height: 0 }, footer: { top: 280, height: 20 } },
+	slots: { right: { top: 100, height: 0 }, footer: { top: 260, height: 20 } },
 };
 
 // vms/render_curses.py:157 decides `show_engine` from the FULL item list,
@@ -2039,6 +2180,7 @@ module.exports = {
 	ARGS_FIXTURES,
 	CONFIG_FIXTURES,
 	ALL_FIXTURES,
+	LLM_REQUEST_FIXTURES,
 	WIDTH_FIXTURES,
 	CONTENT_PER_NOTCH,
 	BLOCK_WIDTH_FIXTURES,

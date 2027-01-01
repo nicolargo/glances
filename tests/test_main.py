@@ -29,8 +29,11 @@ from __future__ import annotations
 import asyncio
 import importlib.util
 import logging
+import os
+import signal
 import subprocess
 import sys
+import zipfile
 from unittest.mock import AsyncMock, patch
 
 import pytest
@@ -38,6 +41,7 @@ import pytest
 from glances.config import GlancesConfig
 from glances.main import (
     _console_handlers,
+    _load_server_webserver,
     apply_plugin_flags,
     assemble,
     build_parser,
@@ -47,6 +51,7 @@ from glances.main import (
     main,
     modules_list,
     serve,
+    server_proxy_options,
     server_ssl_options,
     setup_logging,
     validate_args,
@@ -170,7 +175,7 @@ def test_build_parser_version_exits(capsys):
         parser.parse_args(["--version"])
     assert excinfo.value.code == 0
     captured = capsys.readouterr()
-    assert "Glances 5." in captured.out
+    assert "Glances version:" in captured.out
 
 
 # ----------------------------------------------------------- logging
@@ -715,6 +720,25 @@ def test_serve_hands_the_ssl_options_to_uvicorn(config):
     assert MockConfig.call_args.kwargs["ssl_certfile"] == "c.pem"
 
 
+def test_proxy_headers_are_ignored_unless_the_proxies_are_named(config):
+    """Audit 2026-10-17, A1: uvicorn trusted X-Forwarded-For from loopback by default."""
+    assert server_proxy_options(config) == {"proxy_headers": False, "server_header": False}
+    options = server_proxy_options(_outputs(config, forwarded_allow_ips="10.0.0.1, 10.0.0.2"))
+    assert options == {"proxy_headers": True, "server_header": False, "forwarded_allow_ips": "10.0.0.1, 10.0.0.2"}
+
+
+def test_serve_hands_the_proxy_options_to_uvicorn(config):
+    args = build_parser().parse_args(["-s"])
+    app, scheduler, host, port, tui = assemble(args, config)
+    scheduler.run_forever = AsyncMock(return_value=None)  # type: ignore[method-assign]
+    scheduler.stop = AsyncMock(return_value=None)  # type: ignore[method-assign]
+    with patch("uvicorn.Config") as MockConfig, patch("uvicorn.Server") as MockServer:
+        MockServer.return_value.serve = AsyncMock(return_value=None)
+        asyncio.run(serve(args, app, scheduler, host, port, tui))
+    assert MockConfig.call_args.kwargs["proxy_headers"] is False
+    assert MockConfig.call_args.kwargs["server_header"] is False
+
+
 def test_serve_tui_mode_does_not_instantiate_uvicorn(config):
     """Default mode (no -s): serve() must NOT build a uvicorn.Server."""
     args = build_parser().parse_args(["--no-tui"])
@@ -742,16 +766,56 @@ def test_importing_main_does_not_pull_the_web_stack():
     ~10.8 MB of RSS and ~0.2s of startup CPU for code it never runs.
     Checked in a subprocess: another test in this session may already have
     imported FastAPI, which would mask the regression here.
+
+    `anyio` and `jwt` come with the `[web]` extra only: importing them from
+    `glances.security` at module level broke `glances` in a venv with no
+    extra (5.0.0rc1, `ModuleNotFoundError: No module named 'anyio'`).
     """
     code = (
         "import glances.main, sys;"
-        "print(sorted(m for m in ('fastapi', 'pydantic', 'starlette', 'uvicorn') if m in sys.modules))"
+        "print(sorted(m for m in ('anyio', 'fastapi', 'jwt', 'pydantic', 'starlette', 'uvicorn') if m in sys.modules))"
     )
     result = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, check=True)
     assert result.stdout.strip() == "[]"
 
 
+def test_missing_server_dependencies_exit_with_install_hint(monkeypatch, caplog):
+    def missing_webserver(module_name):
+        raise ModuleNotFoundError("No module named 'fastapi'", name="fastapi")
+
+    monkeypatch.setattr("glances.main.importlib.import_module", missing_webserver)
+    with caplog.at_level(logging.CRITICAL), pytest.raises(SystemExit) as excinfo:
+        _load_server_webserver()
+
+    assert excinfo.value.code == 2
+    assert "fastapi" in caplog.text
+    assert "pip install 'glances[server]'" in caplog.text
+
+
 # ----------------------------------------------------------- main
+
+
+def test_the_browser_password_prompt_names_the_address_and_warns_of_clear_http(monkeypatch, capsys):
+    """Audit A7: `Password for glances@prod-db:` reads the same for the
+    configured server and for a Zeroconf announcement claiming its name."""
+    from glances.main import _ask_browser_password
+    from glances.servers_list import ServerEntry
+
+    prompts = []
+    monkeypatch.setattr("getpass.getpass", lambda prompt="": prompts.append(prompt) or "pw")
+
+    discovered = ServerEntry(name="192.168.1.66", port=61208, alias="prod-db", source="zeroconf")
+    assert _ask_browser_password(discovered, "glances") == "pw"
+    assert prompts[-1] == "Password for glances@prod-db (192.168.1.66:61208, http): "
+    assert capsys.readouterr().err == "Warning: the password is sent over clear HTTP to 192.168.1.66:61208\n"
+
+    static_https = ServerEntry(name="https://glances.example.com", port=61208)
+    _ask_browser_password(static_https, "glances")
+    assert prompts[-1] == "Password for glances@https://glances.example.com (glances.example.com:61208, https): "
+    assert capsys.readouterr().err == ""
+
+    monkeypatch.setattr("getpass.getpass", lambda prompt="": "")
+    assert _ask_browser_password(static_https, "glances") is None, "an empty answer is no password"
 
 
 def test_main_dispatches_to_set_password(monkeypatch):
@@ -1311,6 +1375,32 @@ def test_stdout_combinations_that_cannot_work_are_refused(argv):
         validate_args(build_parser().parse_args(argv))
 
 
+def test_stdout_mode_quits_cleanly():
+    """A real process: on Windows, `os.kill(SIGINT)` terminated it with the exit code 2."""
+    result = subprocess.run(
+        [sys.executable, "-m", "glances", "--stdout", "cpu.total", "--stop-after", "2"],
+        capture_output=True,
+        text=True,
+        timeout=60,
+    )
+    assert result.returncode == 0, result.stderr
+    assert result.stdout.count("cpu.total: ") == 2
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="a POSIX shell behaviour")
+def test_stdout_mode_quits_in_the_background_of_a_script():
+    """`glances --stop-after 2 &` in a shell script: the shell starts it with SIGINT ignored."""
+    result = subprocess.run(
+        [sys.executable, "-m", "glances", "--stdout", "cpu.total", "--stop-after", "2"],
+        capture_output=True,
+        text=True,
+        timeout=60,
+        preexec_fn=lambda: signal.signal(signal.SIGINT, signal.SIG_IGN),
+    )
+    assert result.returncode == 0, result.stderr
+    assert result.stdout.count("cpu.total: ") == 2
+
+
 def test_stop_after_reaches_the_tui(config, monkeypatch):
     captured = {}
 
@@ -1330,6 +1420,18 @@ def test_modules_list_names_every_plugin_and_exporter():
     plugins, exporters = text.splitlines()
     assert plugins.startswith("Plugins list: ") and "cpu" in plugins and "processlist" in plugins
     assert exporters.startswith("Exporters list: ") and "csv" in exporters and "prometheus" in exporters
+
+
+def test_modules_list_finds_exporters_that_are_not_files_on_disk(tmp_path, monkeypatch):
+    """In a zip or a frozen binary (PyInstaller), a module has no file of its own.
+    A package without an `export` module is still not an exporter."""
+    archive = tmp_path / "bundle.zip"
+    with zipfile.ZipFile(archive, "w") as z:
+        z.writestr("exports/glances_foo/__init__.py", "")
+        z.writestr("exports/glances_foo/export.py", "")
+        z.writestr("exports/glances_bar/__init__.py", "")
+    monkeypatch.setattr("glances.exports.__path__", [str(archive / "exports")])
+    assert modules_list().splitlines()[1] == "Exporters list: foo"
 
 
 def test_modules_list_flag_prints_and_exits(capsys, monkeypatch):
@@ -1364,6 +1466,106 @@ def test_open_web_ui_targets_a_reachable_url(host, url, monkeypatch):
 def test_open_web_browser_needs_a_served_web_ui(argv):
     with pytest.raises(SystemExit):
         validate_args(build_parser().parse_args(argv))
+
+
+@pytest.mark.parametrize("mounted", [True, False])
+def test_browser_url_logged_only_when_the_page_is_served(mounted, caplog):
+    from fastapi import FastAPI
+
+    from glances.main import log_browser_url
+
+    app = FastAPI()
+    if mounted:
+        app.get("/browser")(lambda: None)
+    with caplog.at_level(logging.INFO, logger="glances.main"):
+        log_browser_url(app, "127.0.0.1", 61208)
+    assert ("http://127.0.0.1:61208/browser" in caplog.text) is mounted
+
+
+def test_browser_url_logged_with_the_url_prefix(caplog):
+    from fastapi import FastAPI
+
+    from glances.main import log_browser_url
+
+    app = FastAPI()
+    app.get("/browser")(lambda: None)
+    app.state.url_prefix = "/glances"
+    with caplog.at_level(logging.INFO, logger="glances.main"):
+        log_browser_url(app, "127.0.0.1", 61208)
+    assert "http://127.0.0.1:61208/glances/browser" in caplog.text
+
+
+def test_mcp_url_logged_with_the_url_prefix(caplog):
+    app = _mcp_app()
+    app.state.url_prefix = "/glances"
+    assert "MCP server available at http://localhost:61208/glances/mcp (Streamable HTTP)" in _log_mcp(
+        app, "0.0.0.0", caplog=caplog
+    )
+
+
+def _mcp_app(mcp_path="/mcp", allowed_hosts=("localhost", "127.0.0.1"), auth=False):
+    from types import SimpleNamespace
+
+    from fastapi import FastAPI
+
+    app = FastAPI()
+    if mcp_path is not None:
+        app.state.mcp_path = mcp_path
+        app.state.mcp_server = SimpleNamespace(mcp_allowed_hosts=list(allowed_hosts))
+    if auth:
+        app.state.jwt_handler = object()
+    return app
+
+
+def _log_mcp(app, host, port=61208, scheme="http", caplog=None):
+    from glances.main import log_mcp_url
+
+    with caplog.at_level(logging.DEBUG, logger="glances.main"):
+        log_mcp_url(app, host, port, scheme)
+    return caplog.text
+
+
+def test_mcp_url_not_logged_when_mcp_is_off(caplog):
+    assert "MCP" not in _log_mcp(_mcp_app(mcp_path=None), "127.0.0.1", caplog=caplog)
+
+
+@pytest.mark.parametrize("host", ["0.0.0.0", "::", ""])
+def test_mcp_url_shows_a_wildcard_bind_as_localhost(host, caplog):
+    text = _log_mcp(_mcp_app(), host, caplog=caplog)
+    assert "MCP server available at http://localhost:61208/mcp (Streamable HTTP)" in text
+    assert "http://localhost:61208/mcp/sse (SSE)" in text
+    assert "opencode mcp add glances --url http://localhost:61208/mcp\n" in text
+    assert "mcp_allowed_hosts" not in text
+
+
+def test_mcp_url_follows_the_custom_path_and_scheme(caplog):
+    text = _log_mcp(_mcp_app(mcp_path="/ai/mcp"), "127.0.0.1", port=443, scheme="https", caplog=caplog)
+    assert "https://127.0.0.1:443/ai/mcp (Streamable HTTP)" in text
+    assert "https://127.0.0.1:443/ai/mcp/sse (SSE)" in text
+
+
+def test_mcp_example_carries_the_auth_header_only_when_auth_is_on(caplog):
+    assert "Authorization" not in _log_mcp(_mcp_app(), "127.0.0.1", caplog=caplog)
+    caplog.clear()
+    assert "--header 'Authorization=Basic <base64 of user:password>'" in _log_mcp(
+        _mcp_app(auth=True), "127.0.0.1", caplog=caplog
+    )
+
+
+def test_mcp_url_warns_when_its_host_would_be_refused(caplog):
+    # The DNS-rebinding guard only accepts loopback names by default: an URL on
+    # the bound LAN address would be answered "Invalid Host header".
+    text = _log_mcp(_mcp_app(), "192.168.1.44", caplog=caplog)
+    assert "http://192.168.1.44:61208/mcp " in text
+    assert "WARNING" in text and "mcp_allowed_hosts" in text
+    caplog.clear()
+    assert "mcp_allowed_hosts" not in _log_mcp(_mcp_app(allowed_hosts=["*"]), "192.168.1.44", caplog=caplog)
+    caplog.clear()
+    assert "mcp_allowed_hosts" not in _log_mcp(_mcp_app(allowed_hosts=["192.168.1.44"]), "192.168.1.44", caplog=caplog)
+
+
+def test_mcp_url_brackets_an_ipv6_host(caplog):
+    assert "http://[::1]:61208/mcp " in _log_mcp(_mcp_app(allowed_hosts=["*"]), "::1", caplog=caplog)
 
 
 # ----------------------------------------------------------- --memory-leak
@@ -1471,3 +1673,67 @@ def test_no_mcp_path_flag_leaves_the_config_alone(config):
     config._merged.setdefault("outputs", {})["mcp_path"] = "/from-conf"
     apply_mcp_flags(build_parser().parse_args(["-s"]), config)
     assert config._merged["outputs"]["mcp_path"] == "/from-conf"
+
+
+@pytest.mark.parametrize("enabled", [False, True])
+def test_assemble_hands_the_llm_reporter_request_to_the_tui(config, monkeypatch, enabled):
+    """`H` asks the llm_reporter plugin of THIS scheduler for a report; None while it is disabled."""
+    captured = {}
+
+    class _FakeTui:
+        def __init__(self, **kwargs):
+            captured.update(kwargs)
+
+    monkeypatch.setattr("glances.outputs.glances_curses.Tui", _FakeTui)
+    if enabled:
+        config._merged.setdefault("llm_reporter", {})["disable"] = "False"
+    _, scheduler, _, _, _ = assemble(_tui_args(), config)
+    request = captured["request_llm_report"]
+    reporter = next((e.plugin for e in scheduler._entries if e.plugin.plugin_name == "llm_reporter"), None)
+    if enabled:
+        assert request.__self__ is reporter
+        assert request.__func__ is type(reporter).request_report
+    else:
+        assert reporter is None and request is None
+
+
+def test_run_client_hands_the_servers_llm_report_request_to_the_tui(config, monkeypatch):
+    """In client mode, `H` asks the SERVER, which holds the API key (`RemoteSource.request_llm_report`)."""
+    import glances.main as main_mod
+    from glances.client import RemoteError, RemoteSource
+
+    captured = {}
+
+    class _FakeTui:
+        def __init__(self, **kwargs):
+            captured.update(kwargs)
+
+    def unreachable(self):
+        raise RemoteError("unreachable")
+
+    monkeypatch.setattr("glances.outputs.glances_curses.Tui", _FakeTui)
+    monkeypatch.setattr(RemoteSource, "connect", unreachable)
+    monkeypatch.setattr(main_mod, "_serve_client", lambda *args: asyncio.sleep(0))
+    main_mod.run_client(build_parser().parse_args(["-c", "srv"]), config)
+    assert captured["request_llm_report"].__func__ is RemoteSource.request_llm_report
+    assert captured["request_llm_report"].__self__ is captured["remote"]
+
+
+@pytest.mark.parametrize(
+    ("frozen", "original", "expected"),
+    [
+        (True, None, None),  # not set by the user: removed
+        (True, "/opt/lib", "/opt/lib"),  # set by the user: restored
+        (False, None, "/bundle/_internal"),  # regular install: never touched
+    ],
+)
+def test_library_path_of_the_bundle_is_not_inherited_by_commands(monkeypatch, frozen, original, expected):
+    """PyInstaller sets LD_LIBRARY_PATH to the folder of the bundled libraries."""
+    monkeypatch.setenv("LD_LIBRARY_PATH", "/bundle/_internal")
+    monkeypatch.delenv("LD_LIBRARY_PATH_ORIG", raising=False)
+    if original is not None:
+        monkeypatch.setenv("LD_LIBRARY_PATH_ORIG", original)
+    if frozen:
+        monkeypatch.setattr(sys, "_MEIPASS", "/bundle/_internal", raising=False)
+    assert main(["--modules-list"]) == 0
+    assert os.environ.get("LD_LIBRARY_PATH") == expected

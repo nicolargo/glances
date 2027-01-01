@@ -19,9 +19,9 @@ Per-folder thresholds are keyed by **list position** in v4's config
 expressed through the base class's generic per-primary-key config-key
 override mechanism (`base.read_thresholds(..., pk_value=...)`).
 `_derived_parameters()` is overridden instead — same pattern already used
-by `raid`/`sensors`/`wifi` — reusing the base's pure threshold-computation
-function (`thresholds.compute_level`) directly against each item's own
-embedded MB thresholds, converted to bytes.
+by `raid`/`sensors`/`wifi` — comparing each item's own embedded MB
+thresholds, converted to bytes, with v4's strict `>` (the base's
+`thresholds.compute_level` uses `>=`).
 
 `errno != 0` (folder unreadable/missing) always outranks the size ladder
 and short-circuits it — v4 parity (`get_alert` returns the decoration
@@ -41,7 +41,6 @@ from typing import Any, ClassVar
 
 from glances.folder_list import FolderList
 from glances.plugins.plugin.base import GlancesPluginBase
-from glances.plugins.plugin.thresholds import compute_level
 
 _MB_TO_BYTES = 1_000_000  # v4 parity: int(threshold) * 1e6 — decimal mega, NOT 1024**2.
 
@@ -57,9 +56,13 @@ class PluginModel(GlancesPluginBase[list]):
     plugin_name: ClassVar[str] = "folders"
     IS_COLLECTION: ClassVar[bool] = True
     EMITS_ALERTS: ClassVar[bool] = True  # v4 calls glances_events.add() on every non-OK level.
-    # `folder_size()` walks the whole directory tree. Can be overridden per
-    # folder with `folder_<nb>_refresh`.
+    # `folder_size()` walks the whole directory tree. Interval of a folder
+    # without a `folder_<nb>_refresh`, see `_resolve_default_refresh`.
     DEFAULT_REFRESH_TIME: ClassVar[float | None] = 60.0
+    # Each folder is walked on its own `Timer` (same as `amps`). Polling the
+    # plugin at `[folders] refresh` instead would keep a folder with a shorter
+    # `folder_<nb>_refresh` waiting for the next poll.
+    SCHEDULE_AT_GLOBAL_REFRESH: ClassVar[bool] = True
 
     fields_description: ClassVar[dict[str, dict[str, Any]]] = {
         "path": {"description": "Absolute path.", "unit": "string", "primary_key": True},
@@ -73,7 +76,22 @@ class PluginModel(GlancesPluginBase[list]):
 
     def __init__(self, store: Any, config: Any) -> None:
         super().__init__(store, config)
-        self._folders = FolderList(config)
+        self._folders = FolderList(config, default_refresh=self._resolve_default_refresh(config))
+
+    def _resolve_default_refresh(self, config: Any) -> float:
+        """Seconds between two walks of a folder without its own refresh.
+
+        `[folders] refresh` (or the `refresh_time` alias), else `DEFAULT_REFRESH_TIME`. The scheduler does
+        not read the key for this plugin (SCHEDULE_AT_GLOBAL_REFRESH).
+        """
+        for key in ("refresh", "refresh_time"):
+            try:
+                value = float(config.get(self.plugin_name, key, -1.0))
+            except (TypeError, ValueError):
+                continue
+            if value > 0:
+                return value
+        return float(self.DEFAULT_REFRESH_TIME or 60.0)
 
     async def _grab_stats(self) -> list:
         await asyncio.to_thread(self._folders.update, key=self._primary_key)
@@ -124,10 +142,18 @@ class PluginModel(GlancesPluginBase[list]):
             if raw is None:
                 continue
             try:
-                thresholds[level_name] = int(raw) * _MB_TO_BYTES
+                threshold = float(raw)
             except (TypeError, ValueError):
                 continue
-        return compute_level(size, thresholds, direction="high")
+            # A negative threshold is ignored, as in `read_thresholds`.
+            if threshold >= 0:
+                thresholds[level_name] = threshold * _MB_TO_BYTES
+        # Strict `>`, unlike `compute_level`'s `>=`: v4 parity
+        # (folders/__init__.py:105-109 on support/glancesv4).
+        for level_name in ("critical", "warning", "careful"):
+            if level_name in thresholds and size > thresholds[level_name]:
+                return level_name
+        return "ok"
 
     def _recognises_threshold_key(self, remainder: str) -> bool:
         """Recognise the `folder_<N>_<level>` shape `FolderList` reads itself.

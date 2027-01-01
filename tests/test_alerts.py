@@ -230,6 +230,37 @@ async def test_hysteresis_resets_when_observed_level_oscillates(tmp_path, monkey
     assert alerts.get_history() == []
 
 
+async def test_alert_raised_when_stat_keeps_crossing_critical(tmp_path, monkeypatch, store):
+    """A stat moving between warning and critical is above warning all the time."""
+    config = _config_with(tmp_path, monkeypatch, "[alerts]\nmin_duration_seconds=5\n")
+    clock = _clock()
+    alerts = GlancesAlerts(config, now=clock)
+    plugin = _FakeScalarPlugin(store, config)
+
+    for level in ("critical", "warning", "critical", "warning", "critical", "warning"):
+        await _run_with_levels(plugin, alerts, {"percent": {"level": level, "prominent": True}})
+        clock.tick(2.0)
+    # Never critical for 5 s in a row.
+    assert [(e["previous_level"], e["level"]) for e in alerts.get_history()] == [("ok", "warning")]
+
+
+async def test_critical_alert_lowered_when_stat_keeps_crossing_warning(tmp_path, monkeypatch, store):
+    """An alert does not stay critical when the stat never goes back to critical."""
+    config = _config_with(tmp_path, monkeypatch, "[alerts]\nmin_duration_seconds=5\n")
+    clock = _clock()
+    alerts = GlancesAlerts(config, now=clock)
+    plugin = _FakeScalarPlugin(store, config)
+
+    for level in ("critical",) * 4 + ("ok", "warning") * 3:
+        await _run_with_levels(plugin, alerts, {"percent": {"level": level, "prominent": True}})
+        clock.tick(2.0)
+    # Never ok for 5 s in a row.
+    assert [(e["previous_level"], e["level"]) for e in alerts.get_history()] == [
+        ("ok", "critical"),
+        ("critical", "warning"),
+    ]
+
+
 async def test_pending_clears_when_observation_returns_to_committed(tmp_path, monkeypatch, store):
     """An observation matching the committed level cancels any pending transition."""
     config = _config_with(tmp_path, monkeypatch, "[alerts]\nmin_duration_seconds=5\n")
@@ -493,6 +524,19 @@ async def test_per_plugin_min_duration_overrides_global(tmp_path, monkeypatch, s
     plugin = _FakeScalarPlugin(store, config)
     await _run_with_levels(plugin, alerts, {"percent": {"level": "warning", "prominent": True}})
     # Plugin override is 0 → immediate commit.
+    assert len(alerts.get_history()) == 1
+
+
+async def test_non_numeric_plugin_min_duration_falls_back_to_global(tmp_path, monkeypatch, store):
+    config = _config_with(
+        tmp_path,
+        monkeypatch,
+        "[alerts]\nmin_duration_seconds=0\n[fakescalar]\nmin_duration_seconds=10s\n",
+    )
+    alerts = GlancesAlerts(config)
+    plugin = _FakeScalarPlugin(store, config)
+    await _run_with_levels(plugin, alerts, {"percent": {"level": "warning", "prominent": True}})
+    # The invalid plugin value is skipped, the global 0 commits immediately.
     assert len(alerts.get_history()) == 1
 
 
@@ -860,6 +904,50 @@ async def test_action_key_precedence_pk_then_field_then_bare(tmp_path, monkeypat
     payloads = {c["context"]["name"]: c["action_value"] for c in entries}
     assert payloads["eth0"] == "any-iface"  # field-specific (no pk override for eth0)
     assert payloads["wlan0"] == "wlan-specific"
+
+
+async def test_action_key_of_a_mixed_case_item(tmp_path, monkeypatch, store):
+    """The per-item action of an item whose name has upper-case letters
+    (`Ethernet`, a `~/Videos` folder) must be found."""
+    config = _config_with(
+        tmp_path,
+        monkeypatch,
+        "[alerts]\nmin_duration_seconds=0\n[fakecollection]\nEthernet_rx_critical_action=ethernet-specific\n",
+    )
+    action = _RecordingAction()
+    alerts = GlancesAlerts(config, actions={"action": action})
+    plugin = _FakeCollectionPlugin(store, config, payload=[{"name": "Ethernet", "rx": 100}])
+    await _run_with_levels(plugin, alerts, {"Ethernet": {"rx": {"level": "critical", "prominent": True}}})
+    assert [c["action_value"] for c in action.calls if not c["repeat"]] == ["ethernet-specific"]
+
+
+async def test_action_keys_of_items_differing_only_by_case(tmp_path, monkeypatch, store):
+    """`/srv/Data` and `/srv/data` are two items: each fires its own action."""
+    config = _config_with(
+        tmp_path,
+        monkeypatch,
+        "[alerts]\nmin_duration_seconds=0\n"
+        "[fakecollection]\n"
+        "/srv/Data_rx_critical_action=data-upper\n"
+        "/srv/data_rx_critical_action=data-lower\n",
+    )
+    action = _RecordingAction()
+    alerts = GlancesAlerts(config, actions={"action": action})
+    plugin = _FakeCollectionPlugin(
+        store,
+        config,
+        payload=[{"name": "/srv/Data", "rx": 100}, {"name": "/srv/data", "rx": 200}],
+    )
+    await _run_with_levels(
+        plugin,
+        alerts,
+        {
+            "/srv/Data": {"rx": {"level": "critical", "prominent": True}},
+            "/srv/data": {"rx": {"level": "critical", "prominent": True}},
+        },
+    )
+    payloads = {c["context"]["name"]: c["action_value"] for c in action.calls if not c["repeat"]}
+    assert payloads == {"/srv/Data": "data-upper", "/srv/data": "data-lower"}
 
 
 async def test_action_template_context_includes_builtins(tmp_path, monkeypatch, store):

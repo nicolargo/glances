@@ -67,11 +67,11 @@ bower_components/
 # Virtual env
 .venv-uv/
 .venv/
-uv.lock
 .python-version
 
 # Test
 .coverage
+coverage.xml
 tests-data/issues/*/config/
 
 # Local SSL certificates

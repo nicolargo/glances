@@ -50,8 +50,14 @@ _EXIT_TIMEOUT = 5.0
 
 
 def redact(server: str) -> str:
-    """Drop `user:password@` from a server URL before it is logged."""
-    return re.sub(r"//[^@/]*@", "//", server)
+    """Drop `user:password@` from a server before it is logged.
+
+    With or without a scheme, and whole even when the password holds an `@`
+    (`nats://u:p@ss@host` used to log as `nats://ss@host`, audit I-12): the
+    same authority match as `glances.config._URL_CREDENTIALS_RE`.
+    """
+    scheme, sep, rest = server.rpartition("://")
+    return scheme + sep + re.sub(r"^[^/?#\s]+@", "", rest)
 
 
 class Export(GlancesExportBase):
@@ -110,7 +116,7 @@ class Export(GlancesExportBase):
                 client.connect(
                     servers=self.servers,
                     reconnect_time_wait=2,
-                    max_reconnect_attempts=60,
+                    max_reconnect_attempts=-1,  # no limit
                     error_cb=self._error_callback,
                     disconnected_cb=self._disconnected_callback,
                     reconnected_cb=self._reconnected_callback,

@@ -39,8 +39,8 @@ Columns:
 - ``Command``         — v4 ``split_cmdline`` pattern: command name in **bold**,
   arguments in default colour. Falls back to ``[name]`` for kernel threads.
 
-Status / nice cells inherit the ``_levels`` colour when configured
-(``status_critical=Z,D`` / ``nice_warning=…`` in ``[processlist]``).
+USER, NI and S cells inherit the ``_levels`` colour when configured
+in ``[processlist]``.
 
 Limit: top 20 processes (engine returns the full sorted list).
 """
@@ -229,7 +229,7 @@ def _format_bytes(value: Any, width: int) -> str:
     for suffix, scale in (("T", 1024**4), ("G", 1024**3), ("M", 1024**2), ("K", 1024)):
         if n >= scale:
             v = n / scale
-            return (f"{v:.1f}{suffix}" if v < 100 else f"{int(v)}{suffix}").rjust(width)
+            return (f"{v:.1f}{suffix}" if v < 99.95 else f"{int(v)}{suffix}").rjust(width)
     return f"{int(n)}B".rjust(width)
 
 
@@ -384,8 +384,10 @@ def _command_cells(item: dict[str, Any], short_name: bool = True, offset: int = 
     if offset > 0:
         # A scrolled row whose arguments have run out shows the marker alone,
         # rather than silently losing the column: the user can see that the
-        # text is off to the left and scroll back.
-        cells.append(Cell(text="…" + args[offset:]))
+        # text is off to the left and scroll back. Glued: the `…` takes the
+        # separator's column, as it takes v4's leading space, so the very
+        # first step already moves the arguments.
+        cells.append(Cell(text="…" + args[offset:], glue=True))
     elif args:
         # No leading space: the painter already inserts one separator space
         # between this cell and the command (single space, not double).
@@ -549,10 +551,29 @@ def summarise(items: list[dict[str, Any]]) -> dict[str, float]:
     return totals
 
 
+def _total_cell(key: str, totals: dict[str, float]) -> Cell | None:
+    """The aggregate cell for a column that has a total, or None."""
+    if key == "CPU%":
+        text = _format_percent(totals["cpu_percent"], _W_CPU)
+    elif key == "MEM%":
+        text = _format_percent(totals["memory_percent"], _W_MEM)
+    elif key == "VIRT":
+        text = _format_bytes(totals["vms"], _W_VIRT)
+    elif key == "RES":
+        text = _format_bytes(totals["rss"], _W_RES)
+    elif key == "R/s":
+        text = _format_bytes(totals["read"], _W_IO)
+    elif key == "W/s":
+        text = _format_bytes(totals["write"], _W_IO)
+    else:
+        return None
+    return Cell(text=text, color=ColorRole.CAREFUL)
+
+
 def _summary_row(label: str, totals: dict[str, float], active: list[str], pid_width: int, note: str = "") -> Row:
     """One aggregate row, aligned to the columns still on screen."""
     cells: list[Cell] = []
-    blank = {
+    blank_widths = {
         "PID": pid_width,
         "USER": _W_USER,
         "THR": _W_THR,
@@ -564,20 +585,12 @@ def _summary_row(label: str, totals: dict[str, float], active: list[str], pid_wi
     for key in _FIXED_COL_KEYS:
         if key not in active:
             continue
-        if key == "CPU%":
-            cells.append(Cell(text=_format_percent(totals["cpu_percent"], _W_CPU), color=ColorRole.CAREFUL))
-        elif key == "MEM%":
-            cells.append(Cell(text=_format_percent(totals["memory_percent"], _W_MEM), color=ColorRole.CAREFUL))
-        elif key == "VIRT":
-            cells.append(Cell(text=_format_bytes(totals["vms"], _W_VIRT), color=ColorRole.CAREFUL))
-        elif key == "RES":
-            cells.append(Cell(text=_format_bytes(totals["rss"], _W_RES), color=ColorRole.CAREFUL))
-        elif key == "R/s":
-            cells.append(Cell(text=_format_bytes(totals["read"], _W_IO), color=ColorRole.CAREFUL))
-        elif key == "W/s":
-            cells.append(Cell(text=_format_bytes(totals["write"], _W_IO), color=ColorRole.CAREFUL))
+        total_cell = _total_cell(key, totals)
+        if total_cell is not None:
+            cells.append(total_cell)
         else:
-            cells.append(Cell(text=" " * blank.get(key, 1)))
+            blank_width = blank_widths.get(key, 1)
+            cells.append(Cell(text=" " * blank_width))
     cells.append(Cell(text=f"< {label}"))
     if note:
         cells.append(Cell(text=note))
@@ -650,7 +663,7 @@ def _pid_width(items: list[dict[str, Any]]) -> int:
     return max(width, 4)
 
 
-def _visible_fixed_keys(available_width: int, pid_width: int) -> list[str]:
+def _visible_fixed_keys(available_width: int, pid_width: int, hide_virt: bool = False) -> list[str]:
     """Return the fixed-column keys that fit at ``available_width``.
 
     Drops columns in ``_DROP_ORDER`` (a→h) until the flexible ``Command``
@@ -658,6 +671,8 @@ def _visible_fixed_keys(available_width: int, pid_width: int) -> list[str]:
     columns are gone). ``available_width`` is the painted processlist width
     (``view["right_width"]``); ``pid_width`` is the dynamic PID column
     width. ``CPU%``/``MEM%``/``R/s``/``W/s`` are never dropped.
+    ``hide_virt`` (``[processlist] disable_virtual_memory``) removes ``VIRT``
+    BEFORE the cascade, so the width it frees goes to ``Command``.
     """
     widths = {
         "CPU%": _W_CPU,
@@ -674,7 +689,7 @@ def _visible_fixed_keys(available_width: int, pid_width: int) -> list[str]:
         "W/s": _W_IO,
         "CPU": _W_CPU_NUM,
     }
-    active = list(_FIXED_COL_KEYS)
+    active = [k for k in _FIXED_COL_KEYS if not (hide_virt and k == "VIRT")]
 
     def command_space() -> int:
         used = sum(widths[k] for k in active)
@@ -752,10 +767,15 @@ def render(
     raw_levels = payload.get("_levels") if isinstance(payload, dict) else None
     levels_index = raw_levels if isinstance(raw_levels, dict) else {}
 
-    # Responsive columns: which of the 13 fixed columns are visible. Absent
+    # Responsive columns: which of the 13 fixed columns are visible (minus VIRT
+    # when `disable_virtual_memory` is set). Absent
     # ``right_width`` (export / tests / non-int) → keep all 13 (byte-identical
     # to the historical output, locked by ``test_no_width_keeps_all_columns``).
-    active = _visible_fixed_keys(available, pid_width) if isinstance(available, int) else list(_FIXED_COL_KEYS)
+    hide_virt = bool(payload.get("disable_virtual_memory")) if isinstance(payload, dict) else False
+    if isinstance(available, int):
+        active = _visible_fixed_keys(available, pid_width, hide_virt)
+    else:
+        active = [k for k in _FIXED_COL_KEYS if not (hide_virt and k == "VIRT")]
     active_set = set(active)
 
     def _filter_fixed(cells: list[Cell]) -> list[Cell]:
@@ -791,7 +811,8 @@ def render(
     # higher (tall terminal — the list fills the screen).
     for position, item in enumerate(items[:budget]):
         pid = item.get("pid")
-        pid_levels = levels_index.get(pid) if isinstance(levels_index, dict) else None
+        # Keyed by the raw pid in process, by its string once through JSON (`-c`).
+        pid_levels = levels_index.get(pid, levels_index.get(str(pid)))
         pid_levels = pid_levels if isinstance(pid_levels, dict) else {}
 
         r_rate, r_unknown = _io_rate(item, read=True)
@@ -805,7 +826,7 @@ def render(
             Cell(text=_format_bytes(_memory_info_field(item, "vms"), _W_VIRT)),
             Cell(text=_format_bytes(_memory_info_field(item, "rss"), _W_RES)),
             Cell(text=_format_int(pid, pid_width)),
-            Cell(text=_format_username(item.get("username"))),
+            _level_text_cell(_format_username(item.get("username")), pid_levels.get("username")),
             Cell(text=_format_int(item.get("num_threads"), _W_THR)),
             _level_text_cell(nice_text, pid_levels.get("nice")),
             _level_text_cell(status_letter, pid_levels.get("status")),

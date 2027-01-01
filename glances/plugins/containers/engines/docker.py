@@ -8,8 +8,8 @@
 
 """Docker Engine Monitoring unit for Glances' Containers plugin."""
 
-import time
 from concurrent.futures import ThreadPoolExecutor
+from datetime import datetime
 from typing import Any
 
 from glances.globals import nativestr, pretty_date, replace_special_chars
@@ -48,11 +48,11 @@ class DockerStatsFetcher:
         # We store time data to enable IoR/s & IoW/s calculations to avoid complexity for consumers of the APIs exposed.
         self._old_computed_stats = {}
 
-        # Last time when output stats (results) were computed
-        self._last_stats_computed_time = 0
+        self._start_streamer()
 
+    def _start_streamer(self):
         # Threaded Streamer
-        stats_iterable = container.stats(decode=True)
+        stats_iterable = self._container.stats(decode=True)
         self._streamer = ThreadedIterableStreamer(stats_iterable, initial_stream_value={})
 
     def _log_debug(self, msg, exception=None):
@@ -70,7 +70,9 @@ class DockerStatsFetcher:
         """
         computed_activity_stats = self._compute_activity_stats()
         self._old_computed_stats = computed_activity_stats
-        self._last_stats_computed_time = time.time()
+        if self._streamer.stopped():
+            # The stream ends with the Docker daemon, but the container keeps its id
+            self._start_streamer()
         return computed_activity_stats
 
     def _compute_activity_stats(self) -> dict[str, dict[str, Any]]:
@@ -87,10 +89,24 @@ class DockerStatsFetcher:
             "cpu": cpu_stats or {"total": 0.0},
         }
 
-    @property
-    def time_since_update(self) -> float:
-        # In case no update, default to 1
-        return max(1, self._streamer.last_update_time - self._last_stats_computed_time)
+    def _compute_deltas(self, name: str, **counters) -> dict[str, Any]:
+        """Return the counters with their increase since the previous sample.
+
+        Docker sends totals since the container start, in a new sample every second or more.
+        Until the next one, the last result is kept.
+        """
+        sampled_at = datetime.fromisoformat(self._streamer.stats['read']).timestamp()
+        old = self._old_computed_stats.get(name)
+        if old and old['sampled_at'] == sampled_at:
+            return old
+
+        stats = {'sampled_at': sampled_at}
+        stats.update({f'cumulative_{key}': value for key, value in counters.items()})
+        if old:
+            stats['time_since_update'] = max(1, sampled_at - old['sampled_at'])
+            # The counters restart from 0 with the container
+            stats.update({key: max(0, value - old[f'cumulative_{key}']) for key, value in counters.items()})
+        return stats
 
     def _get_cpu_stats(self) -> dict[str, float] | None:
         """Return the container CPU usage.
@@ -115,8 +131,11 @@ class DockerStatsFetcher:
             return None
 
         try:
-            cpu_delta = cpu['total'] - precpu['total']
+            # The counter restarts from 0 with the container
+            cpu_delta = max(0, cpu['total'] - precpu['total'])
             system_cpu_delta = cpu['system'] - precpu['system']
+            if system_cpu_delta <= 0:
+                return None
             # CPU usage % = (cpu_delta / system_cpu_delta) * number_cpus * 100.0
             stats['total'] = (cpu_delta / system_cpu_delta) * cpu['nb_core'] * 100.0
         except TypeError as e:
@@ -166,7 +185,7 @@ class DockerStatsFetcher:
 
         Output: a dict {'time_since_update': 3000, 'rx': 10, 'tx': 65}.
         with:
-            time_since_update: number of seconds elapsed between the latest grab
+            time_since_update: number of seconds elapsed between the two samples
             rx: Number of bytes received
             tx: Number of bytes transmitted
         """
@@ -185,27 +204,18 @@ class DockerStatsFetcher:
             return None
 
         # Read the rx/tx stats (in bytes), summed over all the container interfaces
-        stats = {
-            'cumulative_rx': sum(interface_stats['rx_bytes'] for interface_stats in valid_interfaces),
-            'cumulative_tx': sum(interface_stats['tx_bytes'] for interface_stats in valid_interfaces),
-        }
-
-        # Using previous stats to calculate rates
-        old_network_stats = self._old_computed_stats.get("network")
-        if old_network_stats:
-            stats['time_since_update'] = round(self.time_since_update)
-            stats['rx'] = stats['cumulative_rx'] - old_network_stats["cumulative_rx"]
-            stats['tx'] = stats['cumulative_tx'] - old_network_stats['cumulative_tx']
-
-        # Return the stats
-        return stats
+        return self._compute_deltas(
+            'network',
+            rx=sum(interface_stats['rx_bytes'] for interface_stats in valid_interfaces),
+            tx=sum(interface_stats['tx_bytes'] for interface_stats in valid_interfaces),
+        )
 
     def _get_io_stats(self) -> dict[str, float] | None:
         """Return the container IO usage using the Docker API (v1.0 or higher).
 
         Output: a dict {'time_since_update': 3000, 'ior': 10, 'iow': 65}.
         with:
-            time_since_update: number of seconds elapsed between the latest grab
+            time_since_update: number of seconds elapsed between the two samples
             ior: Number of bytes read
             iow: Number of bytes written
         """
@@ -219,30 +229,22 @@ class DockerStatsFetcher:
         # Read the ior/iow stats (in bytes)
         try:
             # Read IOR and IOW value in the structure list of dict
-            cumulative_ior = [i for i in io_service_bytes_recursive if i['op'].lower() == 'read'][0]['value']
-            cumulative_iow = [i for i in io_service_bytes_recursive if i['op'].lower() == 'write'][0]['value']
-        except (TypeError, IndexError, KeyError, AttributeError) as e:
+            # Note: there is one read and one write entry per block device
+            # so all the devices should be aggregated, as docker stats does
+            cumulative_ior = sum(i['value'] for i in io_service_bytes_recursive if i['op'].lower() == 'read')
+            cumulative_iow = sum(i['value'] for i in io_service_bytes_recursive if i['op'].lower() == 'write')
+        except (TypeError, KeyError, AttributeError) as e:
             self._log_debug("Can't grab blockIO usage", e)  # stats do not have io information
             return None
 
-        stats = {'cumulative_ior': cumulative_ior, 'cumulative_iow': cumulative_iow}
-
-        # Using previous stats to calculate difference
-        old_io_stats = self._old_computed_stats.get("io")
-        if old_io_stats:
-            stats['time_since_update'] = round(self.time_since_update)
-            stats['ior'] = stats['cumulative_ior'] - old_io_stats["cumulative_ior"]
-            stats['iow'] = stats['cumulative_iow'] - old_io_stats["cumulative_iow"]
-
-        # Return the stats
-        return stats
+        return self._compute_deltas('io', ior=cumulative_ior, iow=cumulative_iow)
 
 
 class DockerEngineMonitor:
     """Glances' Containers Plugin's Docker Engine Monitoring unit"""
 
     ENGINE = "docker"
-    CONTAINER_ACTIVE_STATUS = ['running', 'healthy', 'paused']
+    CONTAINER_ACTIVE_STATUS = ['running', 'paused']
 
     def __init__(self, url: str | None = None):
         self.disable = disable_plugin_docker
@@ -283,7 +285,7 @@ class DockerEngineMonitor:
         for t in self.stats_fetchers.values():
             t.stop()
 
-    def update(self, all_tag) -> tuple[dict, list[dict]]:
+    def update(self, all_tag, no_stats=()) -> tuple[dict, list[dict]]:
         """Update Docker stats using the input method."""
 
         if not self.client or self.disable:
@@ -311,6 +313,10 @@ class DockerEngineMonitor:
 
         # Inspect the containers concurrently to populate their attributes (issue #3559)
         containers = self._inspect_concurrently(containers)
+
+        # Exclude containers before opening their stats streams or starting threads.
+        if no_stats:
+            containers = [c for c in containers if not any(pattern.search(c.name) for pattern in no_stats)]
 
         # Start new thread for new container
         for container in containers:
@@ -386,17 +392,23 @@ class DockerEngineMonitor:
             # Access container.image only once (it triggers an inspect_image API call)
             tags = container.image.tags
             image = (','.join(tags if tags else []),)
-        except (requests.exceptions.HTTPError, docker.errors.NullResource):
+        except (requests.exceptions.HTTPError, docker.errors.DockerException):
             # Container plugin crashes with docker.errors.NullResource on Podman pod infra containers issue #3498
             image = ''
+        except requests.exceptions.RequestException as e:
+            # Transient HTTP/socket errors (e.g. ReadTimeout, issue #3410): do not cache '' permanently
+            ext_name = getattr(self, 'ext_name', 'containers (Docker)')
+            logger.debug(f"{ext_name} plugin - Can't get image for container {container.id[:12]} ({e})")
+            return ''
 
         self.image_cache[container.id] = image
         return image
 
     def generate_stats(self, container) -> dict[str, Any]:
         # Init the stats for the current container
+        state = container.attrs['State']
         # Manage healthy status (see issue #3402)
-        status = container.attrs['State'].get('Health', container.attrs['State']).get('Status', '')
+        status = (state.get('Health') or state).get('Status', '')
         stats = {
             'key': self.key,
             'engine': self.ENGINE,
@@ -426,10 +438,12 @@ class DockerEngineMonitor:
             stats['command'].extend(container.attrs['Config'].get('Entrypoint', []))
         if container.attrs['Config'].get('Cmd', None):
             stats['command'].extend(container.attrs['Config'].get('Cmd', []))
-        if not stats['command']:
-            stats['command'] = None
+        # Manage special chars in command (see issue#2733)
+        stats['command'] = replace_special_chars(' '.join(stats['command'])) or None
 
-        if stats['status'] not in self.CONTAINER_ACTIVE_STATUS:
+        # The health status hides the container state: a running container can be
+        # starting or unhealthy, and a stopped one is reported as unhealthy
+        if state.get('Status', '') not in self.CONTAINER_ACTIVE_STATUS:
             return stats
 
         stats_fetcher = self.stats_fetchers[container.id]
@@ -446,19 +460,16 @@ class DockerEngineMonitor:
         stats['memory_limit'] = stats['memory'].get('limit')
 
         if all(k in stats['io'] for k in ('ior', 'iow', 'time_since_update')):
-            stats['io_rx'] = stats['io']['ior'] // stats['io']['time_since_update']
-            stats['io_wx'] = stats['io']['iow'] // stats['io']['time_since_update']
+            stats['io_rx'] = int(stats['io']['ior'] / stats['io']['time_since_update'])
+            stats['io_wx'] = int(stats['io']['iow'] / stats['io']['time_since_update'])
 
         if all(k in stats['network'] for k in ('rx', 'tx', 'time_since_update')):
-            stats['network_rx'] = stats['network']['rx'] // stats['network']['time_since_update']
-            stats['network_tx'] = stats['network']['tx'] // stats['network']['time_since_update']
+            stats['network_rx'] = int(stats['network']['rx'] / stats['network']['time_since_update'])
+            stats['network_tx'] = int(stats['network']['tx'] / stats['network']['time_since_update'])
 
         started_at = container.attrs['State']['StartedAt']
         stats['uptime'] = pretty_date(parser.parse(started_at).astimezone(tz.tzlocal()).replace(tzinfo=None))
         stats['started_at'] = int(parser.parse(started_at).timestamp())
-
-        # Manage special chars in command (see issue#2733)
-        stats['command'] = replace_special_chars(' '.join(stats['command']))
 
         # Manage ports (see issue#2054)
         if hasattr(container, 'ports'):

@@ -35,8 +35,11 @@ import time
 from typing import Any, TextIO
 
 import jinja2
+import jinja2.sandbox
 
+from glances.globals import CONTROL_CHARS_TO_QUESTION_MARK
 from glances.outputs.curses_formatters import format_value
+from glances.plugins.network.render_curses import _format_rate
 
 # The TUI's level colours as ANSI SGR codes (glances_curses._init_colors):
 # green, blue, magenta, red. Titles are bold in the terminal's own foreground
@@ -44,6 +47,11 @@ from glances.outputs.curses_formatters import format_value
 _LEVEL_SGR = {"ok": "32", "careful": "34", "warning": "35", "critical": "31"}
 _BOLD = "1"
 _ANSI = re.compile(r"\x1b\[[0-9;]*m")
+# The same, capturing, to keep the colour escapes `ui` painted when the
+# rendered text is cleaned of control characters. The template's own line
+# breaks are kept too.
+_SGR = re.compile(r"(\x1b\[[0-9;]*m)")
+_CONTROL_CHARS = {code: "?" for code in CONTROL_CHARS_TO_QUESTION_MARK if code != ord("\n")}
 
 # How long to collect before rendering: a rate (network, disk I/O) or a CPU
 # percentage needs two samples some time apart. v4 rendered straight after
@@ -54,27 +62,38 @@ DEFAULT_WAIT = 1.0
 # with the TUI's colours.
 DEFAULT_TEMPLATE = """\
 {{ ui.rule() }}
-✨ {{ ui.title(gl.system['hostname']) }}\
-{{ ' | ' + gl.ip['address'] if gl.ip.get('address') else '' }} | Uptime: {{ ui.uptime() }}
-⚙️  {{ gl.system['hr_name'] }}
+{% set plugins = gl.plugins() -%}
+{% set host = ui.title(gl.system['hostname']) if 'system' in plugins else '' -%}
+{% set address = gl.ip.get('address') if 'ip' in plugins else '' -%}
+{% set uptime = 'Uptime: ' ~ ui.uptime() if 'uptime' in plugins else '' -%}
+{% if host or address or uptime %}✨ {{ [host, address, uptime] | select | join(' | ') }}
+{% endif %}\
+{% if 'system' in plugins %}⚙️  {{ gl.system['hr_name'] }}
+{% endif %}\
 
+{% if 'load' in plugins %}\
 💡 {{ ui.title('LOAD') }}     {{ ui.number('load', 'min1') }}/min1 |\
  {{ ui.number('load', 'min5') }}/min5 |\
  {{ ui.number('load', 'min15') }}/min15
+{% endif %}\
+{% if 'cpu' in plugins %}\
 ⚡ {{ ui.title('CPU') }}      {{ ui.bar('cpu', 'total') }} {{ ui.percent('cpu', 'total') }}\
- of {{ gl.core['log'] }} cores
+{% if 'core' in plugins %} of {{ gl.core['log'] }} cores{% endif %}
+{% endif %}\
+{% if 'mem' in plugins %}\
 🧠 {{ ui.title('MEM') }}      {{ ui.bar('mem', 'percent') }} {{ ui.percent('mem', 'percent') }}\
  ({{ gl.auto_unit(gl.mem['used']) }} / {{ gl.auto_unit(gl.mem['total']) }})
-{% for fs in gl.fs.keys() %}\
+{% endif %}\
+{% for fs in (gl.fs.keys() if 'fs' in plugins else []) %}\
 💾 {% if loop.index == 1 %}{{ ui.title('DISK') }}{% else %}    {% endif %}\
      {{ ui.bar('fs', 'percent', fs) }} {{ ui.percent('fs', 'percent', fs) }}\
  ({{ gl.auto_unit(gl.fs[fs]['used']) }} / {{ gl.auto_unit(gl.fs[fs]['size']) }}) for {{ fs }}
 {% endfor %}\
-{% for net in ui.visible('network') %}\
+{% for net in (ui.visible('network') if 'network' in plugins else []) %}\
 📡 {% if loop.index == 1 %}{{ ui.title('NET') }}{% else %}   {% endif %}\
       ↓ {{ ui.bits('network', 'bytes_recv', net) }}/s ↑ {{ ui.bits('network', 'bytes_sent', net) }}/s for {{ net }}
 {% endfor %}\
-
+{% if 'processlist' in plugins %}
 🔥 {{ ui.title('TOP PROCESS by CPU') }}
 {% for p in gl.top_process() %}\
 {{ loop.index }}️⃣ {{ ui.pad(p['name'], 20) }}\
@@ -87,6 +106,7 @@ DEFAULT_TEMPLATE = """\
     🧠 {{ ui.pad(gl.auto_unit(p['memory_info']['rss']) ~ 'B MEM', 10) }}\
     ⚡ {{ ui.process(p, 'cpu_percent') }}% CPU
 {% endfor %}\
+{% endif %}\
 {{ ui.rule() }}
 """
 
@@ -169,7 +189,7 @@ class FetchUI:
     def bits(self, plugin: str, field: str, item: Any = None) -> str:
         """A byte rate as bits, as the TUI's network block shows it (`3.3Kb`)."""
         value = self.value(plugin, field, item)
-        return "-" if value is None else f"{self._gl.auto_unit(value * 8, low_precision=True)}b"
+        return "-" if value is None else _format_rate(value)
 
     def process(self, process: dict[str, Any], field: str) -> str:
         """A process's value, in the colour of its level in the process list."""
@@ -194,8 +214,18 @@ class FetchUI:
 
 
 def render(template_text: str, gl: Any, ui: FetchUI) -> str:
-    env = jinja2.Environment(undefined=jinja2.StrictUndefined, autoescape=False, keep_trailing_newline=True)  # noqa: S701 -- terminal text, not HTML
-    return env.from_string(template_text).render(gl=gl, ui=ui)
+    """Render the template in a sandbox, then replace the control characters.
+
+    A shared template must not reach `os` through `__globals__` (security audit 2026-10-17, I-8). The
+    control characters a stat value (a process name, a mount point) may carry are replaced by '?', the
+    colour escapes painted by `ui` excepted (B-15).
+    """
+    env = jinja2.sandbox.SandboxedEnvironment(
+        undefined=jinja2.StrictUndefined, autoescape=False, keep_trailing_newline=True
+    )  # noqa: S701 -- terminal text, not HTML
+    text = env.from_string(template_text).render(gl=gl, ui=ui)
+    parts = _SGR.split(text)
+    return "".join(part if i % 2 else part.translate(_CONTROL_CHARS) for i, part in enumerate(parts))
 
 
 def run(
@@ -236,5 +266,11 @@ def run(
                 "v4 templates need updating for v5 field names; see the plugin fields in docs/api/python.rst.", file=err
             )
             return 2
-    out.write(text if text.endswith("\n") else text + "\n")
+    text = text if text.endswith("\n") else text + "\n"
+    try:
+        out.write(text)
+    except UnicodeEncodeError:
+        # Redirected on Windows, the output uses the ANSI code page, which has no emoji.
+        out.reconfigure(encoding="utf-8")
+        out.write(text)
     return 0

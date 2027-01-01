@@ -9,10 +9,13 @@
 
 """Tests for the GPU plugin (ARM and Tegra backends)."""
 
+import builtins
+import errno
+
 import pytest
 
 from glances.globals import LINUX
-from glances.plugins.gpu.cards import tegra
+from glances.plugins.gpu.cards import amd, tegra
 from glances.plugins.gpu.cards.arm import (
     ArmGPU,
     aggregate_fdinfo,
@@ -20,12 +23,17 @@ from glances.plugins.gpu.cards.arm import (
     get_device_list,
     get_device_name,
     get_mem_capacity_bytes,
+    get_temperature,
     parse_fdinfo,
 )
 
 ARM_TEST_DATA_ROOT = './tests-data/plugins/gpu/arm'
 ARM_DRM_ROOT = f'{ARM_TEST_DATA_ROOT}/sys/class/drm'
 ARM_PROC_ROOT = f'{ARM_TEST_DATA_ROOT}/proc'
+
+ARM_V3D_TEST_DATA_ROOT = './tests-data/plugins/gpu/arm-v3d'
+ARM_V3D_DRM_ROOT = f'{ARM_V3D_TEST_DATA_ROOT}/sys/class/drm'
+ARM_V3D_PROC_ROOT = f'{ARM_V3D_TEST_DATA_ROOT}/proc'
 
 TEGRA_TEST_DATA_ROOT = './tests-data/plugins/gpu/tegra'
 TEGRA_GPU_FOLDER = f'{TEGRA_TEST_DATA_ROOT}/sys/devices/platform/gpu.0'
@@ -36,6 +44,16 @@ TEGRA_THERMAL_ROOT = f'{TEGRA_TEST_DATA_ROOT}/sys/class/thermal'
 def arm_backend():
     """Return an ArmGPU instance wired to the test fixtures."""
     return ArmGPU(drm_root_folder=ARM_DRM_ROOT, proc_root_folder=ARM_PROC_ROOT)
+
+
+@pytest.fixture
+def arm_v3d_backend():
+    """Return an ArmGPU instance wired to the v3d test fixtures."""
+    return ArmGPU(
+        drm_root_folder=ARM_V3D_DRM_ROOT,
+        proc_root_folder=ARM_V3D_PROC_ROOT,
+        thermal_root_folder='/this/path/does/not/exist',
+    )
 
 
 class TestArmFdinfoParser:
@@ -140,6 +158,21 @@ class TestArmMemCapacity:
         )
         assert get_mem_capacity_bytes(path) == 262144 * 1024
 
+    def test_v3d_skips_cma_total(self, tmp_path):
+        # v3d GEM buffers come from system RAM, not the CMA pool (#3943).
+        path = self._write_meminfo(
+            tmp_path,
+            "MemTotal:        8192000 kB\nCmaTotal:         262144 kB\n",
+        )
+        assert get_mem_capacity_bytes(path, driver='v3d') == 8192000 * 1024
+
+    def test_other_driver_keeps_cma_total(self, tmp_path):
+        path = self._write_meminfo(
+            tmp_path,
+            "MemTotal:        8192000 kB\nCmaTotal:         262144 kB\n",
+        )
+        assert get_mem_capacity_bytes(path, driver='panthor') == 262144 * 1024
+
     def test_cma_total_zero_falls_back_to_mem_total(self, tmp_path):
         path = self._write_meminfo(
             tmp_path,
@@ -154,6 +187,46 @@ class TestArmMemCapacity:
     def test_meminfo_unreadable_returns_none(self, tmp_path):
         # Non-Linux / restricted container -> None -> caller keeps legacy path.
         assert get_mem_capacity_bytes(str(tmp_path / 'does-not-exist')) is None
+
+
+class TestArmSocTemperature:
+    """#3863: v3d (Raspberry Pi) has no hwmon; fall back to the SoC thermal zone."""
+
+    def _card(self, tmp_path):
+        device = tmp_path / 'drm' / 'card0' / 'device'
+        device.mkdir(parents=True)
+        return device.parent
+
+    def _zone(self, thermal_root, name, zone_type, temp):
+        zone = thermal_root / name
+        zone.mkdir(parents=True)
+        (zone / 'type').write_text(f'{zone_type}\n')
+        (zone / 'temp').write_text(f'{temp}\n')
+
+    def test_falls_back_to_cpu_thermal_zone(self, tmp_path):
+        card = self._card(tmp_path)
+        thermal = tmp_path / 'thermal'
+        self._zone(thermal, 'thermal_zone0', 'cpu-thermal', 59887)
+        assert get_temperature(str(card), thermal_root=str(thermal)) == 60
+
+    def test_hwmon_takes_precedence_over_soc_zone(self, tmp_path):
+        card = self._card(tmp_path)
+        hwmon = card / 'device' / 'hwmon' / 'hwmon0'
+        hwmon.mkdir(parents=True)
+        (hwmon / 'temp1_input').write_text('45000\n')
+        thermal = tmp_path / 'thermal'
+        self._zone(thermal, 'thermal_zone0', 'cpu-thermal', 59887)
+        assert get_temperature(str(card), thermal_root=str(thermal)) == 45
+
+    def test_ignores_unrelated_thermal_zones(self, tmp_path):
+        card = self._card(tmp_path)
+        thermal = tmp_path / 'thermal'
+        self._zone(thermal, 'thermal_zone0', 'battery', 30000)
+        assert get_temperature(str(card), thermal_root=str(thermal)) is None
+
+    def test_no_thermal_root(self, tmp_path):
+        card = self._card(tmp_path)
+        assert get_temperature(str(card), thermal_root=str(tmp_path / 'missing')) is None
 
 
 @pytest.mark.skipif(not LINUX, reason="ARM GPU backend is Linux-only")
@@ -202,6 +275,20 @@ class TestArmBackendDiscovery:
         stats = arm_backend.get_device_stats()
         assert isinstance(stats[0]['proc'], int)
         assert 0 <= stats[0]['proc'] <= 100
+
+
+@pytest.mark.skipif(not LINUX, reason="ARM GPU backend is Linux-only")
+class TestArmV3DBackend:
+    """v3d memory usage is a share of system RAM, not of the CMA pool (#3943)."""
+
+    def test_mem_percent_uses_memtotal_not_cmatotal(self, arm_v3d_backend):
+        # Numerator: 90496 + 67056 = 157552 KiB resident (the reporter's Pi 5).
+        # Denominator: MemTotal = 16603312 KiB, not CmaTotal = 65536 KiB.
+        # -> 157552 / 16603312 ~= 1% (CmaTotal would clamp the same usage to 100%).
+        stats = arm_v3d_backend.get_device_stats()
+        assert len(stats) == 1
+        assert stats[0]['name'] == 'VideoCore (v3d)'
+        assert stats[0]['mem'] == 1
 
 
 class TestArmBackendNoHardware:
@@ -272,3 +359,25 @@ class TestTegraBackend:
 
     def test_temperature_missing_root(self):
         assert tegra.get_temperature(thermal_root='/this/does/not/exist') is None  # nosec B101
+
+
+class TestAmdUnsupportedBusyCounter:
+    """#3797: `gpu_busy_percent` exists but reading it raises EOPNOTSUPP
+    (amdgpu on SI/Oland). The load must read as None, not kill Glances."""
+
+    def test_get_proc_is_none_when_the_read_is_not_supported(self, tmp_path, monkeypatch):
+        busy = tmp_path / amd.GPU_PROC_PERCENT
+        busy.write_text("42\n")
+        real_open = builtins.open
+
+        def fake_open(path, *args, **kwargs):
+            if str(path) == str(busy):
+                raise OSError(errno.EOPNOTSUPP, "Operation not supported")
+            return real_open(path, *args, **kwargs)
+
+        monkeypatch.setattr(builtins, "open", fake_open)
+        assert amd.get_proc(str(tmp_path)) is None
+
+    def test_get_proc_reads_a_supported_counter(self, tmp_path):
+        (tmp_path / amd.GPU_PROC_PERCENT).write_text("42\n")
+        assert amd.get_proc(str(tmp_path)) == 42

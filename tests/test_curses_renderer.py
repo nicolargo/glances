@@ -2,16 +2,14 @@
 
 from __future__ import annotations
 
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 
 import pytest
 
 from glances.outputs.curses_renderer import (
     _ALERT_MIN_TARGET,
     _ALERT_MIN_TOP,
-    _MAX_WORKLOADS,
     _NOMINAL_ALERTS,
-    _NOMINAL_PROCESSES,
     Cell,
     ColorRole,
     Frame,
@@ -384,51 +382,41 @@ def test_render_alert_block_empty_history_shows_initializing_during_warmup():
     assert "no alert detected" not in _line(rows[0])
 
 
-def test_format_alert_time_same_day_returns_hms_local():
-    """Same-day event → ``HH:MM:SS`` in local timezone."""
-    from datetime import datetime, timezone
+def test_format_alert_time_same_day_includes_date_and_time():
+    """Same-day event → ``YY-MM-DD HH:MM:SS`` in local timezone."""
+    from datetime import datetime
 
     from glances.outputs.curses_renderer import _format_alert_time
 
-    # UTC noon → local time (whatever the test machine TZ is).
     ts = "2026-05-15T12:00:00+00:00"
-    now_utc = datetime(2026, 5, 15, 14, 0, 0, tzinfo=timezone.utc)
+    now_utc = datetime(2026, 5, 15, 14, 0, 0, tzinfo=UTC)
     result = _format_alert_time(ts, now=now_utc)
-    # Must be exactly 8 chars HH:MM:SS — no date, no TZ suffix.
-    assert len(result) == 8
-    assert result[2] == ":" and result[5] == ":"
+    assert len(result) == 17
+    assert result[8] == " " and result[11] == ":" and result[14] == ":"
 
 
-def test_format_alert_time_other_day_returns_full_date_within_8_columns():
-    """Another day → `YY-MM-DD`, not the old 14-char `MM-DD HH:MM:SS`.
-
-    Approved divergence (design §6.2): the fixed grid gives TIME 8 columns and
-    the DURATION column now carries the age (`2d04h`), so the full timestamp
-    is redundant. The year is kept — `08-14` alone is ambiguous next to the
-    `HH:MM:SS` of the same-day rows, and `YY-MM-DD` reads in the same
-    descending order.
-    """
-    from datetime import datetime, timezone
+def test_format_alert_time_other_day_includes_date_and_time():
+    """Another day → same ``YY-MM-DD HH:MM:SS`` form."""
+    from datetime import datetime
 
     from glances.outputs.curses_renderer import _format_alert_time
 
-    now_utc = datetime(2026, 8, 16, 12, 0, 0, tzinfo=timezone.utc)
+    now_utc = datetime(2026, 8, 16, 12, 0, 0, tzinfo=UTC)
     result = _format_alert_time("2026-08-14T09:30:00+00:00", now=now_utc)
-    assert len(result) == 8
-    assert result == "26-08-14"
+    assert len(result) == 17
+    assert result[:8] in ("26-08-14", "26-08-13", "26-08-15")  # local TZ may shift the day
 
 
 def test_format_alert_time_naive_utc_is_handled():
     """If the timestamp lacks tzinfo, treat it as UTC (matches v5 emitter)."""
-    from datetime import datetime, timezone
+    from datetime import datetime
 
     from glances.outputs.curses_renderer import _format_alert_time
 
     ts = "2026-05-15T12:00:00"  # no tz suffix
-    now_utc = datetime(2026, 5, 15, 14, 0, 0, tzinfo=timezone.utc)
+    now_utc = datetime(2026, 5, 15, 14, 0, 0, tzinfo=UTC)
     result = _format_alert_time(ts, now=now_utc)
-    # Same-day → 8 chars HH:MM:SS.
-    assert len(result) == 8
+    assert len(result) == 17
 
 
 def test_format_alert_time_malformed_falls_back():
@@ -478,22 +466,22 @@ def test_format_duration_compact_never_exceeds_eight_columns():
 
 
 def test_incident_duration_ongoing_measures_from_begin_to_now():
-    from datetime import datetime, timezone
+    from datetime import datetime
 
     from glances.outputs.curses_renderer import _incident_duration
 
-    now = datetime(2026, 8, 16, 10, 3, 0, tzinfo=timezone.utc)
+    now = datetime(2026, 8, 16, 10, 3, 0, tzinfo=UTC)
     incident = {"begin": "2026-08-16T10:00:00+00:00", "end": None, "ongoing": True, "partial": False}
     assert _incident_duration(incident, now=now) == "3m00s"
 
 
 def test_incident_duration_closed_measures_begin_to_end():
     """A resolved incident freezes its duration — it must not keep ticking."""
-    from datetime import datetime, timezone
+    from datetime import datetime
 
     from glances.outputs.curses_renderer import _incident_duration
 
-    now = datetime(2026, 8, 16, 23, 0, 0, tzinfo=timezone.utc)
+    now = datetime(2026, 8, 16, 23, 0, 0, tzinfo=UTC)
     incident = {
         "begin": "2026-08-16T10:00:00+00:00",
         "end": "2026-08-16T10:00:43+00:00",
@@ -505,11 +493,11 @@ def test_incident_duration_closed_measures_begin_to_end():
 
 def test_incident_duration_partial_is_prefixed_with_a_lower_bound_marker():
     """Opener evicted → the duration is a floor, and says so."""
-    from datetime import datetime, timezone
+    from datetime import datetime
 
     from glances.outputs.curses_renderer import _incident_duration
 
-    now = datetime(2026, 8, 16, 10, 3, 0, tzinfo=timezone.utc)
+    now = datetime(2026, 8, 16, 10, 3, 0, tzinfo=UTC)
     incident = {"begin": "2026-08-16T10:00:00+00:00", "end": None, "ongoing": True, "partial": True}
     assert _incident_duration(incident, now=now) == ">3m00s"
 
@@ -530,21 +518,21 @@ def test_incident_duration_malformed_begin_returns_none():
 
 def test_incident_duration_future_begin_returns_none():
     """Clock skew must not print a negative duration."""
-    from datetime import datetime, timezone
+    from datetime import datetime
 
     from glances.outputs.curses_renderer import _incident_duration
 
-    now = datetime(2026, 8, 16, 10, 0, 0, tzinfo=timezone.utc)
+    now = datetime(2026, 8, 16, 10, 0, 0, tzinfo=UTC)
     incident = {"begin": "2026-08-16T11:00:00+00:00", "end": None, "ongoing": True, "partial": False}
     assert _incident_duration(incident, now=now) is None
 
 
 def test_incident_duration_naive_begin_assumed_utc():
-    from datetime import datetime, timezone
+    from datetime import datetime
 
     from glances.outputs.curses_renderer import _incident_duration
 
-    now = datetime(2026, 8, 16, 10, 1, 0, tzinfo=timezone.utc)
+    now = datetime(2026, 8, 16, 10, 1, 0, tzinfo=UTC)
     incident = {"begin": "2026-08-16T10:00:00", "end": None, "ongoing": True, "partial": False}
     assert _incident_duration(incident, now=now) == "1m00s"
 
@@ -553,7 +541,7 @@ def test_render_alert_block_uses_local_time_for_events():
     """End-to-end: render_alert_block formats the ts via the local converter.
     We pick a UTC timestamp and assert it does NOT appear verbatim (a TZ
     conversion or local format must have happened)."""
-    from datetime import datetime, timezone
+    from datetime import datetime
 
     history = [
         {
@@ -574,7 +562,7 @@ def test_render_alert_block_uses_local_time_for_events():
         history,
         limit=10,
         is_initializing=False,
-        now=datetime(2026, 5, 15, 14, 0, 0, tzinfo=timezone.utc),
+        now=datetime(2026, 5, 15, 14, 0, 0, tzinfo=UTC),
     )
     flat = " ".join(c.text for row in rows for c in row.cells)
     # Date prefix expected (event is 2 days old).
@@ -685,24 +673,24 @@ _GRID_ONGOING = {
     ("cpu", None, "total"): "critical",
     ("containers", "nginx", "mem_usage"): "warning",
 }
-_GRID_NOW = datetime(2026, 8, 16, 14, 5, 9, tzinfo=timezone.utc)
+_GRID_NOW = datetime(2026, 8, 16, 14, 5, 9, tzinfo=UTC)
 
 
 def test_render_alert_block_full_grid_columns_are_aligned():
-    """Every row lands TIME at 2, DURATION ending at 19, TARGET at 22."""
-    rows = render_alert_block(_GRID_HISTORY, limit=10, now=_GRID_NOW, ongoing=_GRID_ONGOING, width=61)
+    """Every row lands TIME at 2, DURATION ending at 28, TARGET at 31."""
+    rows = render_alert_block(_GRID_HISTORY, limit=10, now=_GRID_NOW, ongoing=_GRID_ONGOING, width=70)
     data = [_line(r) for r in rows[2:]]
     assert data, "expected data rows below the title and column header"
     for line in data:
         assert line[1] == " "
-        assert line[10:12] == "  "
-        assert line[20:22] == "  "
+        assert line[19:21] == "  "
+        assert line[29:31] == "  "
     assert len({len(line) for line in data}) == 1
 
 
 def test_render_alert_block_ongoing_rows_come_first():
     """§5.3 — a resolved incident must never push an ongoing one out of view."""
-    rows = render_alert_block(_GRID_HISTORY, limit=10, now=_GRID_NOW, ongoing=_GRID_ONGOING, width=61)
+    rows = render_alert_block(_GRID_HISTORY, limit=10, now=_GRID_NOW, ongoing=_GRID_ONGOING, width=80)
     data = [_line(r) for r in rows[2:]]
     assert "Cpu total" in data[0]
     assert "Containers nginx mem usage" in data[1]
@@ -909,24 +897,24 @@ def test_render_alert_block_title_degrades_instead_of_cutting_mid_word():
 
 def test_render_alert_block_drops_level_below_43_columns():
     """§6.3 first step — TARGET has a 12-column floor."""
-    wide = render_alert_block(_GRID_HISTORY, limit=10, now=_GRID_NOW, ongoing=_GRID_ONGOING, width=43)
-    narrow = render_alert_block(_GRID_HISTORY, limit=10, now=_GRID_NOW, ongoing=_GRID_ONGOING, width=42)
+    wide = render_alert_block(_GRID_HISTORY, limit=10, now=_GRID_NOW, ongoing=_GRID_ONGOING, width=52)
+    narrow = render_alert_block(_GRID_HISTORY, limit=10, now=_GRID_NOW, ongoing=_GRID_ONGOING, width=51)
     assert "CRITICAL" in _line(wide[2])
     assert "CRITICAL" not in _line(narrow[2])
 
 
 def test_render_alert_block_drops_duration_below_34_columns():
     """§6.3 second step."""
-    wide = render_alert_block(_GRID_HISTORY, limit=10, now=_GRID_NOW, ongoing=_GRID_ONGOING, width=34)
-    narrow = render_alert_block(_GRID_HISTORY, limit=10, now=_GRID_NOW, ongoing=_GRID_ONGOING, width=33)
-    assert _line(wide[2])[12:20].strip()
+    wide = render_alert_block(_GRID_HISTORY, limit=10, now=_GRID_NOW, ongoing=_GRID_ONGOING, width=43)
+    narrow = render_alert_block(_GRID_HISTORY, limit=10, now=_GRID_NOW, ongoing=_GRID_ONGOING, width=42)
+    assert _line(wide[2])[21:29].strip()
     assert "Cpu total" in _line(narrow[2])
-    assert len(_line(narrow[2])) <= 33
+    assert len(_line(narrow[2])) <= 42
 
 
 def test_render_alert_block_never_exceeds_the_given_width():
     """§11 — no emitted row may overflow the block at any tested width."""
-    for width in (96, 61, 43, 34, 30, 24):
+    for width in (105, 70, 52, 43, 39, 30):
         rows = render_alert_block(_GRID_HISTORY, limit=10, now=_GRID_NOW, ongoing=_GRID_ONGOING, width=width)
         for row in rows:
             assert len(_line(row)) <= width, f"overflow at width={width}"
@@ -967,12 +955,12 @@ def test_render_alert_block_truncates_target_with_an_ellipsis():
         )
     ]
     ongoing = {("containers", "a-very-long-container-name", "memory_usage_percent"): "warning"}
-    rows = render_alert_block(history, limit=10, now=_GRID_NOW, ongoing=ongoing, width=61)
-    # cells: glyph, TIME, DURATION, TARGET, LEVEL
-    target_cell = rows[2].cells[3]
+    rows = render_alert_block(history, limit=10, now=_GRID_NOW, ongoing=ongoing, width=80)
+    # cells: glyph, TIME, DURATION, STATE, TARGET, LEVEL
+    target_cell = rows[2].cells[4]
     assert len(target_cell.text) == 30
     assert target_cell.text.endswith("…")
-    assert len(_line(rows[2])) == 61
+    assert len(_line(rows[2])) == 80
 
 
 def test_render_alert_block_ascii_truncation_uses_a_dot():
@@ -987,8 +975,8 @@ def test_render_alert_block_ascii_truncation_uses_a_dot():
         )
     ]
     ongoing = {("containers", "a-very-long-container-name", "memory_usage_percent"): "warning"}
-    rows = render_alert_block(history, limit=10, now=_GRID_NOW, ongoing=ongoing, width=61, unicode_ok=False)
-    target_cell = rows[2].cells[3]
+    rows = render_alert_block(history, limit=10, now=_GRID_NOW, ongoing=ongoing, width=71, unicode_ok=False)
+    target_cell = rows[2].cells[4]
     assert target_cell.text.endswith(".")
     assert _line(rows[2]).isascii()
 
@@ -1035,7 +1023,7 @@ def test_render_alert_block_limit_counts_incidents_not_events():
 
 
 def test_render_alert_block_limit_zero_emits_the_title_only():
-    """The vertical shrink ladder's step (h) — header only."""
+    """The vertical shrink's header-only collapse."""
     rows = render_alert_block(_GRID_HISTORY, limit=0, now=_GRID_NOW, ongoing=_GRID_ONGOING, width=61)
     assert len(rows) == 1
     assert _line(rows[0]).startswith("ALERTS")
@@ -1098,16 +1086,30 @@ def test_derive_incidents_escalation_keeps_one_row_at_max_level():
     assert incidents[0]["begin"] == "2026-08-16T10:00:00+00:00"
 
 
-def test_derive_incidents_deescalation_keeps_the_peak_level():
-    """critical → warning, still active: the journal keeps CRITICAL (v4 parity §2.6)."""
+def test_derive_incidents_deescalation_shows_current_level_when_ongoing():
+    """critical → warning, still active: the row shows the current WARNING."""
     history = [
         _evt("2026-08-16T10:00:00+00:00", "cpu", "total", "critical"),
         _evt("2026-08-16T10:05:00+00:00", "cpu", "total", "warning", previous="critical"),
     ]
     incidents = _derive_incidents(history, {("cpu", None, "total"): "warning"})
     assert len(incidents) == 1
-    assert incidents[0]["level"] == "critical"
+    assert incidents[0]["level"] == "warning"
+    assert incidents[0]["peak_level"] == "critical"
     assert incidents[0]["ongoing"] is True
+
+
+def test_derive_incidents_resolved_keeps_the_peak_level():
+    """critical → warning → ok: the resolved row keeps its CRITICAL peak."""
+    history = [
+        _evt("2026-08-16T10:00:00+00:00", "cpu", "total", "critical"),
+        _evt("2026-08-16T10:05:00+00:00", "cpu", "total", "warning", previous="critical"),
+        _evt("2026-08-16T10:06:00+00:00", "cpu", "total", "ok", previous="warning"),
+    ]
+    incidents = _derive_incidents(history, {})
+    assert incidents[0]["level"] == "critical"
+    assert incidents[0]["peak_level"] == "critical"
+    assert incidents[0]["ongoing"] is False
 
 
 def test_derive_incidents_resolution_closes_the_row_instead_of_adding_one():
@@ -2042,6 +2044,33 @@ def test_data_count_counts_collection_items():
     assert blocks[0].data_count == 25
 
 
+def _containers_frame(n, **extra):
+    data = [{"name": f"c{i}", "status": "running"} for i in range(n)]
+    payload = {"data": data, "_levels": {}, "disable_stats": [], **extra}
+    return build_frame(
+        store_snapshot={"containers": payload},
+        fields_by_plugin={"containers": {}},
+        registry=[("containers", True)],
+        alerts_history=[],
+    )
+
+
+def test_data_count_is_capped_by_max_display():
+    """`max_display` caps the count the solver reserves rows for; 0 = no cap."""
+    capped = [b for b in _containers_frame(30, max_display=5).right if b.name == "containers"]
+    assert capped[0].data_count == 5
+    uncapped = [b for b in _containers_frame(30, max_display=0).right if b.name == "containers"]
+    assert uncapped[0].data_count == 30
+    above = [b for b in _containers_frame(30, max_display=50).right if b.name == "containers"]
+    assert above[0].data_count == 30
+
+
+def test_data_count_ignores_non_int_max_display():
+    for bad in (True, "5", None, -3):
+        blocks = [b for b in _containers_frame(30, max_display=bad).right if b.name == "containers"]
+        assert blocks[0].data_count == 30, bad
+
+
 def test_data_count_on_alert_block_is_incident_count_not_history_length():
     """The synthesized alert block carries the INCIDENT count, not the raw
     event count — `plan_right_column` sizes the block off `data_count`, and
@@ -2141,26 +2170,12 @@ def _cost(plan, *, n_vms=4, n_containers=30, n_processes=400, n_alerts=40, stati
         heights.append(1 + min(n_containers, plan["containers"]))
     if static:
         heights.append(static)
-    amps_rows = plan.get("amps", amps)
-    if amps_rows:
-        heights.append(amps_rows)
+    if amps:
+        heights.append(amps)
     if n_processes and plan["processlist"]:
         heights.append(1 + min(n_processes, plan["processlist"]))
     heights.append(_alert_block_height(n_alerts, plan["alert"]))
     return sum(heights) + max(0, len(heights) - 1)
-
-
-def test_plan_nominal_on_a_comfortable_terminal():
-    """Assez de place → valeurs nominales, sauf les workloads qui regagnent
-    la seule ligne de mou disponible (palier de croissance A) : le coût au
-    palier nominal est 50 (< 51) — l'alerte compte deux lignes d'en-tête,
-    titre + en-têtes de colonnes (`_alert_block_height`) — et l'unique ligne
-    de surplus va aux workloads avant que les processus n'en voient la
-    couleur (palier A avant B, cf. `test_plan_workloads_grow_before_processes`)."""
-    plan = _plan(51)
-    assert plan["vms"] + plan["containers"] == 11
-    assert plan["alert"] == 10
-    assert plan["processlist"] >= _NOMINAL_PROCESSES
 
 
 def test_plan_processes_absorb_all_the_surplus():
@@ -2171,53 +2186,75 @@ def test_plan_processes_absorb_all_the_surplus():
     assert _cost(grown) > 60, "une ligne de plus aurait encore tenu"
 
 
-def test_plan_workloads_grow_before_processes():
-    """Palier A avant B : sur un terminal haut les workloads regagnent de la
-    place avant que la processlist n'avale tout."""
-    plan = _plan(90)
-    assert plan["vms"] + plan["containers"] == _MAX_WORKLOADS
+def P(vms, containers, procs, alert):
+    return {"vms": vms, "containers": containers, "processlist": procs, "programlist": procs, "alert": alert}
 
 
-def test_plan_workloads_never_exceed_the_growth_ceiling():
-    plan = _plan(400)
-    assert plan["vms"] + plan["containers"] == _MAX_WORKLOADS
+def test_plan_workloads_are_never_capped_on_a_tall_terminal():
+    assert _plan(100) == P(4, 30, 46, 10)
 
 
-def _first_height_where(predicate):
-    """Plus grande hauteur (en descendant) où `predicate(plan)` devient vrai.
-
-    Balayer plutôt que coder en dur une hauteur rend les tests robustes au
-    décor : c'est bien l'ORDRE des paliers qui est vérifié, pas une valeur
-    arithmétique fragile.
-    """
-    for height in range(80, 0, -1):
-        if predicate(_plan(height)):
-            return height
-    return None
+def test_plan_processes_shrink_first_down_to_three():
+    assert _plan(60) == P(4, 30, 6, 10)
+    assert _plan(48)["processlist"] == 3
 
 
-def test_plan_shrink_ladder_follows_the_documented_order():
-    """Les paliers a→k se déclenchent dans l'ordre du spec, jamais l'inverse.
+def test_plan_resolved_alerts_yield_before_workloads():
+    assert _plan(48) == P(4, 30, 3, 1)
 
-    Seuls les paliers workloads (a, d, g) et alertes (b, e, h) sont observables
-    par un quota : les paliers processus (c, f, i, k) ne sont que des
-    concessions temporaires, remboursées juste après par la croissance
-    (cf. `test_plan_processes_always_absorb_the_slack`).
-    """
-    steps = {
-        "a": lambda p: p["vms"] + p["containers"] <= 5,
-        "b": lambda p: p["alert"] <= 5,
-        "d": lambda p: p["vms"] + p["containers"] <= 3,
-        "e": lambda p: p["alert"] <= 3,
-        "g": lambda p: p["vms"] + p["containers"] == 0,
-        "h": lambda p: p["alert"] == 0,
-    }
-    heights = {name: _first_height_where(pred) for name, pred in steps.items()}
-    assert all(h is not None for h in heights.values()), heights
-    ordered = [heights[name] for name in "abdegh"]
-    # Hauteurs décroissantes : un palier ne peut pas se déclencher avant celui
-    # qui le précède dans la cascade.
-    assert ordered == sorted(ordered, reverse=True), heights
+
+def test_plan_workloads_are_truncated_once_alerts_are_a_header():
+    assert _plan(40) == P(4, 24, 3, 0)
+    assert _plan(24) == P(4, 8, 3, 0)
+
+
+def test_plan_workloads_keep_one_row_per_present_block():
+    assert _plan(10) == P(1, 1, 3, 0)  # overflows: accepted, curses clips
+
+
+def test_plan_ongoing_alerts_are_kept_while_workloads_shrink():
+    assert _plan(24, n_ongoing=2) == P(4, 5, 3, 2)
+
+
+def test_plan_active_alert_hides_processes_after_workloads_reach_one_row():
+    assert _plan(14, n_ongoing=2) == P(1, 1, 0, 2)
+
+
+def test_plan_step_n_hides_workloads_before_active_alerts_yield():
+    assert _plan(10, n_ongoing=2) == P(1, 0, 0, 2)
+    assert _plan(8, n_ongoing=2) == P(0, 0, 0, 2)
+
+
+def test_plan_step_m_active_alerts_yield_last():
+    assert _plan(4, n_ongoing=2)["alert"] == 0
+
+
+def test_plan_never_truncates_amps():
+    assert _plan(30, amps_height=9) == P(4, 4, 3, 0)
+    assert all("amps" not in _plan(h, amps_height=9) for h in range(1, 121))
+
+
+def test_plan_without_active_alert_never_hides_processes():
+    assert all(_plan(h)["processlist"] >= 3 for h in range(1, 121))
+
+
+def test_plan_fits_whenever_the_floors_allow():
+    for h in range(14, 121):
+        assert _cost(_plan(h)) <= h, h
+
+
+def test_plan_cascade_is_monotonic():
+    # `processlist` is deliberately NOT in the list: when the last resolved
+    # alert row goes (alert 1 -> 0), the block loses 3 rows at once
+    # (title + column header + row -> title), and the refund hands the
+    # surplus to the processes: _plan(47) has 4 processes, _plan(48) has 3.
+    for key in ("vms", "containers", "alert"):
+        values = [_plan(h)[key] for h in range(1, 121)]
+        assert values == sorted(values), key
+
+
+def test_plan_split_is_fair_when_vms_are_few():
+    assert _plan(200, n_vms=2) == P(2, 30, 148, 10)
 
 
 def test_plan_processes_always_absorb_the_slack():
@@ -2232,84 +2269,57 @@ def test_plan_processes_always_absorb_the_slack():
         assert _cost(grown) > height, f"une ligne de processus de plus tenait encore à body_height={height}"
 
 
-def test_plan_step_a_shrinks_workloads_alone():
-    """Juste sous le seuil nominal, SEULS les workloads reculent : les alertes
-    restent au nominal et les processus ne perdent rien (ils récupèrent même
-    les lignes que le palier a libérées en trop)."""
-    height = _first_height_where(lambda p: p["vms"] + p["containers"] < 10)
-    plan = _plan(height)
-    assert plan["vms"] + plan["containers"] == 5
-    assert plan["alert"] == 10
-    assert plan["processlist"] >= 20
+def test_plan_floor_keeps_active_alerts_visible():
+    """Une alerte ACTIVE est toujours affichée : l'étape des alertes résolues ne peut
+    pas descendre le quota sous le nombre d'alertes en cours.
 
-
-def test_plan_cascade_is_monotonic():
-    """Réduire la hauteur ne peut jamais augmenter le quota d'un bloc que la
-    cascade fait reculer définitivement (workloads, alertes), et le plan tient
-    toujours dans la hauteur disponible tant qu'on n'a pas épuisé la cascade.
-
-    Les processus, eux, ne sont PAS monotones : quand un palier libère plus que
-    le déficit, ils récupèrent le surplus, donc leur quota peut remonter d'une
-    hauteur à la suivante (cf. `test_plan_processes_always_absorb_the_slack`).
+    Borne basse à 7 : c'est le coût plancher de 3 alertes une fois tout le
+    reste masqué (processcount 1 + ligne vide 1 + bloc alerte 2+3). En dessous
+    la géométrie l'interdit et le palier m reprend la main
+    (cf. `test_plan_reduces_active_alerts_only_once_everything_else_is_gone`).
     """
-    previous = None
-    for height in range(60, 14, -1):
-        plan = _plan(height)
-        assert _cost(plan) <= height, f"plan déborde à body_height={height}"
-        if previous is not None:
-            assert plan["vms"] + plan["containers"] <= previous["workloads"]
-            assert plan["alert"] <= previous["alert"]
-        previous = {
-            "workloads": plan["vms"] + plan["containers"],
-            "alert": plan["alert"],
-        }
+    for height in range(60, 6, -1):
+        plan = _plan(height, n_ongoing=3)
+        assert plan["alert"] >= 3, f"une alerte active a été coupée à body_height={height}"
 
 
-def test_plan_step_g_hides_workloads_entirely():
-    plan = _plan(12)
-    assert plan["vms"] == 0
-    assert plan["containers"] == 0
+def test_plan_floor_takes_the_rows_from_the_other_blocks():
+    """« Au détriment du reste » : à la hauteur où la cascade réduisait les
+    alertes, ce sont désormais les workloads et les processus qui paient."""
+    height = 10
+    without = _plan(height)
+    active = _plan(height, n_ongoing=4)
+    assert without["alert"] == 0
+    assert active["alert"] == 4
+    assert active["vms"] + active["containers"] == 0
+    assert active["processlist"] < without["processlist"]
 
 
-def test_plan_step_h_leaves_alert_header_only():
-    plan = _plan(10)
-    assert plan["alert"] == 0
+def test_plan_hides_the_process_block_for_an_active_alert():
+    """Palier l : la processlist disparaît entièrement (en-tête comprise)
+    plutôt que de rogner une alerte active.
+
+    14 lignes = exactement le coût de processcount (1) + ligne vide (1) + le
+    bloc alerte complet (2 en-têtes + 10 lignes). Un seul processus coûterait
+    3 lignes de plus (ligne vide + en-tête + la ligne) : il saute.
+    """
+    plan = _plan(14, n_ongoing=10)
+    assert plan["processlist"] == 0
+    assert plan["alert"] == 10
 
 
-def test_plan_keeps_five_processes_until_the_alert_block_is_a_header():
-    """Le plancher 5 processus est plus fort que les alertes : il ne tombe
-    qu'une fois workloads masqués (g) et alertes réduites à l'en-tête (h)."""
-    plan = _plan(11)
-    assert plan["processlist"] >= 5
-
-
-def test_plan_breaks_the_process_floor_only_at_the_very_end():
-    plan = _plan(7)
-    assert plan["processlist"] < 5
-    assert plan["processlist"] >= 1
-
-
-def test_plan_never_returns_zero_processes():
-    plan = _plan(1)
-    assert plan["processlist"] == 1
-
-
-def test_plan_step_j_truncates_amps_before_the_last_process_step():
-    """Un AMP bavard est rogné plutôt que de faire disparaître la
-    processlist."""
-    plan = _plan(14, amps_height=30, n_vms=0, n_containers=0)
-    assert plan.get("amps") is not None
-    assert plan["amps"] < 30
-    assert plan["processlist"] >= 1
-
-
-def test_plan_leaves_amps_untouched_when_they_fit():
-    plan = _plan(60, amps_height=3)
-    assert "amps" not in plan
+def test_plan_reduces_active_alerts_only_once_everything_else_is_gone():
+    """Palier m : le plancher ne cède qu'après la disparition des workloads
+    et de la processlist (les AMP, jamais tronqués, gardent leur hauteur)."""
+    plan = _plan(6, n_ongoing=10, amps_height=4)
+    assert plan["alert"] < 10
+    assert plan["vms"] + plan["containers"] == 0
+    assert plan["processlist"] == 0
+    assert "amps" not in plan  # AMPs are never truncated
 
 
 def test_plan_absent_blocks_free_room_for_processes():
-    """Sans containers ni VMs, les paliers a/d/g sont des no-op : la place
+    """Sans containers ni VMs, l'étape des workloads est un no-op : la place
     qu'ils auraient prise revient à la processlist."""
     with_workloads = _plan(40)
     without = _plan(40, n_vms=0, n_containers=0)
@@ -2338,66 +2348,10 @@ def test_plan_on_a_degenerate_height_does_not_crash():
         assert plan["processlist"] >= 1
 
 
-def test_plan_floor_keeps_active_alerts_visible():
-    """Une alerte ACTIVE est toujours affichée : les paliers b/e/h ne peuvent
-    pas descendre le quota sous le nombre d'alertes en cours.
-
-    Borne basse à 7 : c'est le coût plancher de 3 alertes une fois tout le
-    reste masqué (processcount 1 + ligne vide 1 + bloc alerte 2+3). En dessous
-    la géométrie l'interdit et le palier m reprend la main
-    (cf. `test_plan_reduces_active_alerts_only_once_everything_else_is_gone`).
-    """
-    for height in range(60, 6, -1):
-        plan = _plan(height, n_ongoing=3)
-        assert plan["alert"] >= 3, f"une alerte active a été coupée à body_height={height}"
-
-
 def test_plan_floor_is_capped_at_the_nominal_maximum():
     """Le plancher ne peut pas dépasser le plafond de 10 lignes d'alertes."""
     plan = _plan(60, n_ongoing=25)
     assert plan["alert"] == _NOMINAL_ALERTS
-
-
-def test_plan_floor_takes_the_rows_from_the_other_blocks():
-    """« Au détriment du reste » : à la hauteur où la cascade réduisait les
-    alertes, ce sont désormais les workloads et les processus qui paient."""
-    height = 10
-    without = _plan(height)
-    active = _plan(height, n_ongoing=4)
-    assert without["alert"] == 0
-    assert active["alert"] == 4
-    assert active["vms"] + active["containers"] == 0
-    assert active["processlist"] < without["processlist"]
-
-
-def test_plan_hides_the_process_block_for_an_active_alert():
-    """Palier l : la processlist disparaît entièrement (en-tête comprise)
-    plutôt que de rogner une alerte active.
-
-    14 lignes = exactement le coût de processcount (1) + ligne vide (1) + le
-    bloc alerte complet (2 en-têtes + 10 lignes). Un seul processus coûterait
-    3 lignes de plus (ligne vide + en-tête + la ligne) : il saute.
-    """
-    plan = _plan(14, n_ongoing=10)
-    assert plan["processlist"] == 0
-    assert plan["alert"] == 10
-
-
-def test_plan_new_steps_are_inert_without_active_alerts():
-    """Conservatisme : sans alerte active, les paliers l/m ne se déclenchent
-    jamais et la cascade historique s'arrête au palier k (1 processus)."""
-    for height in range(80, 0, -1):
-        assert _plan(height)["processlist"] >= 1, f"palier l déclenché à tort à body_height={height}"
-
-
-def test_plan_reduces_active_alerts_only_once_everything_else_is_gone():
-    """Palier m : le plancher ne cède qu'après la disparition des workloads,
-    des AMP et de la processlist."""
-    plan = _plan(6, n_ongoing=10, amps_height=4)
-    assert plan["alert"] < 10
-    assert plan["vms"] + plan["containers"] == 0
-    assert plan["processlist"] == 0
-    assert plan["amps"] == 1
 
 
 def test_plan_always_fits_when_alerts_are_active():
@@ -2406,8 +2360,8 @@ def test_plan_always_fits_when_alerts_are_active():
     vide + en-tête alerte).
 
     `n_ongoing=0` est exclu volontairement : sans alerte active les paliers
-    l/m restent inertes et la cascade historique peut encore déborder, ce que
-    le peintre tronque (cf. `test_plan_new_steps_are_inert_without_active_alerts`).
+    l/m restent inertes et la cascade peut encore déborder, ce que
+    le peintre tronque (cf. `test_plan_without_active_alert_never_hides_processes`).
     """
     for height in range(3, 61):
         for n_ongoing in range(1, 16):
@@ -2678,7 +2632,7 @@ _TOP_ONGOING = {("cpu", None, "total"): "critical"}
 
 
 def test_alert_grid_top_column_sits_between_target_and_level():
-    rows = render_alert_block(_TOP_HISTORY, limit=10, now=_GRID_NOW, ongoing=_TOP_ONGOING, width=80)
+    rows = render_alert_block(_TOP_HISTORY, limit=10, now=_GRID_NOW, ongoing=_TOP_ONGOING, width=89)
     header = _line(rows[1])
     assert header.index("TARGET") < header.index("TOP PROCESSES") < header.index("LEVEL")
     data = rows[2]
@@ -2687,12 +2641,23 @@ def test_alert_grid_top_column_sits_between_target_and_level():
 
 
 def test_alert_grid_top_column_drops_first_when_narrow():
-    """66 is the threshold; 65 keeps today's exact column set."""
-    wide = _line(render_alert_block(_TOP_HISTORY, limit=10, now=_GRID_NOW, ongoing=_TOP_ONGOING, width=66)[1])
-    narrow = _line(render_alert_block(_TOP_HISTORY, limit=10, now=_GRID_NOW, ongoing=_TOP_ONGOING, width=65)[1])
+    """85 is the threshold; 84 keeps every other column."""
+    wide = _line(render_alert_block(_TOP_HISTORY, limit=10, now=_GRID_NOW, ongoing=_TOP_ONGOING, width=85)[1])
+    narrow = _line(render_alert_block(_TOP_HISTORY, limit=10, now=_GRID_NOW, ongoing=_TOP_ONGOING, width=84)[1])
     assert "TOP PROCESSES" in wide
     assert "TOP PROCESSES" not in narrow
-    assert "LEVEL" in narrow and "DURATION" in narrow
+    assert "STATE" in narrow and "LEVEL" in narrow and "DURATION" in narrow
+
+
+def test_alert_grid_state_column_drops_before_level_and_duration():
+    """STATE is redundant with the glyph: 62 is its threshold, 61 drops it."""
+    with_state = render_alert_block(_GRID_HISTORY, limit=10, now=_GRID_NOW, ongoing=_GRID_ONGOING, width=62)
+    without = render_alert_block(_GRID_HISTORY, limit=10, now=_GRID_NOW, ongoing=_GRID_ONGOING, width=61)
+    assert "STATE" in _line(with_state[1])
+    assert "STATE" not in _line(without[1])
+    assert "LEVEL" in _line(without[1]) and "DURATION" in _line(without[1])
+    states = [row.cells[3].text.strip() for row in with_state[2:]]
+    assert states and set(states) == {"ongoing", "resolved"}
 
 
 def test_alert_grid_without_any_top_is_byte_identical_to_before():
@@ -2727,12 +2692,12 @@ def test_alert_grid_truncates_a_long_top_with_the_ascii_ellipsis():
             top_sort="cpu_percent",
         ),
     ]
-    rows = render_alert_block(history, limit=10, now=_GRID_NOW, ongoing=_TOP_ONGOING, width=80, unicode_ok=False)
+    rows = render_alert_block(history, limit=10, now=_GRID_NOW, ongoing=_TOP_ONGOING, width=89, unicode_ok=False)
     top_cell = rows[2].cells[-2]
     # TOP is now the elastic column (it absorbs the slack TARGET used to take,
-    # design update: TOP repositioned) — at width=80 with a 9-char target that
-    # is 36, not a fixed 22 — and the joined top-3 text still overflows it.
-    assert len(top_cell.text) == 36
+    # design update: TOP repositioned) — at width=89 with a 9-char target that
+    # is 35, not a fixed 22 — and the joined top-3 text still overflows it.
+    assert len(top_cell.text) == 26
     assert top_cell.text.rstrip().endswith(".")
     assert top_cell.text.isascii()
 
@@ -2748,7 +2713,7 @@ def test_render_alert_block_forwards_ongoing_top():
         limit=10,
         now=_GRID_NOW,
         ongoing=_TOP_ONGOING,
-        width=80,
+        width=89,
         ongoing_top={("cpu", None, "total"): {"top": ["fresh"], "top_sort": "cpu_percent"}},
     )
     assert rows[2].cells[-2].text.strip() == "fresh"
@@ -2762,7 +2727,7 @@ def test_build_frame_passes_ongoing_top_to_the_alert_block():
         alerts_history=_TOP_HISTORY,
         alerts_ongoing=_TOP_ONGOING,
         alerts_ongoing_top={("cpu", None, "total"): {"top": ["fresh"], "top_sort": "cpu_percent"}},
-        view={"right_width": 80, "unicode": True},
+        view={"right_width": 89, "unicode": True},
     )
     alert_block = next(b for b in frame.right if b.name == "alert")
     assert any("fresh" in _line(row) for row in alert_block.rows)
@@ -2785,17 +2750,25 @@ def test_alert_grid_top_starts_right_after_target_at_wide_width():
     assert 0 < top_start - target_end <= 6
 
 
-def test_alert_grid_top_width_boundary_at_66_matches_pair_arithmetic():
-    """width=66 is the exact TOP threshold; pair = 66 - 32 = 34, split as
+def test_alert_grid_top_width_boundary_at_76_matches_pair_arithmetic():
+    """width=85 is the exact TOP threshold; pair = 85 - 51 = 34, split as
     TARGET floor (12) + TOP floor (22) — the worked example from the spec."""
-    rows = render_alert_block(_TOP_HISTORY, limit=10, now=_GRID_NOW, ongoing=_TOP_ONGOING, width=66)
+    rows = render_alert_block(_TOP_HISTORY, limit=10, now=_GRID_NOW, ongoing=_TOP_ONGOING, width=85)
     header = rows[1]
-    assert [c.text.strip() for c in header.cells] == ["", "TIME", "DURATION", "TARGET", "TOP PROCESSES", "LEVEL"]
-    target_cell, top_cell = rows[2].cells[3], rows[2].cells[4]
+    assert [c.text.strip() for c in header.cells] == [
+        "",
+        "TIME",
+        "DURATION",
+        "STATE",
+        "TARGET",
+        "TOP PROCESSES",
+        "LEVEL",
+    ]
+    target_cell, top_cell = rows[2].cells[4], rows[2].cells[5]
     assert len(target_cell.text) == _ALERT_MIN_TARGET == 12
     assert len(top_cell.text) == _ALERT_MIN_TOP == 22
-    assert len(target_cell.text) + len(top_cell.text) == 66 - 32
-    assert len(line := _line(rows[2])) == 66 and line  # exact width, no overflow
+    assert len(target_cell.text) + len(top_cell.text) == 85 - 51
+    assert len(line := _line(rows[2])) == 85 and line  # exact width, no overflow
 
 
 def test_alert_grid_differing_target_lengths_still_align():
@@ -2835,12 +2808,12 @@ def test_alert_grid_long_target_truncates_without_starving_top_below_its_floor()
         )
     ]
     ongoing = {("containers", "a-very-long-container-name", "memory_usage_percent"): "warning"}
-    rows = render_alert_block(history, limit=10, now=_GRID_NOW, ongoing=ongoing, width=66)
-    target_cell, top_cell = rows[2].cells[3], rows[2].cells[4]
+    rows = render_alert_block(history, limit=10, now=_GRID_NOW, ongoing=ongoing, width=85)
+    target_cell, top_cell = rows[2].cells[4], rows[2].cells[5]
     assert len(target_cell.text) == _ALERT_MIN_TARGET
     assert target_cell.text.endswith("…")
     assert len(top_cell.text) == _ALERT_MIN_TOP
-    assert len(_line(rows[2])) == 66
+    assert len(_line(rows[2])) == 85
 
 
 def test_percpu_keeps_its_labels_when_the_width_cascade_hides_quicklook():
@@ -3025,15 +2998,17 @@ def test_extra_process_rows_are_paid_for_by_the_process_block():
     solver's "one line per data row plus one header" model. It is declared
     rather than left to overflow, so the process budget gives way one for
     one."""
-    plain = _plan(40)
-    with_block = _plan(40, process_extra_rows=4)
+    plain = _plan(80)
+    with_block = _plan(80, process_extra_rows=4)
     assert with_block["processlist"] == plain["processlist"] - 4
 
 
 def test_extra_process_rows_keep_the_layout_inside_the_body():
     """The property that matters: whatever the body height, the real occupied
-    height still fits once the block's rows are counted."""
-    for body_height in range(12, 60):
+    height still fits once the block's rows are counted — from 18 rows up, the
+    floor (3 processes, one row per workload block, alert header) plus the
+    block's 4 rows; below that the floors win and curses clips."""
+    for body_height in range(18, 60):
         plan = _plan(body_height, process_extra_rows=4)
         occupied = _cost(plan) + (4 if plan["processlist"] else 0)
         assert occupied <= body_height, (body_height, plan, occupied)
@@ -3052,3 +3027,77 @@ def test_a_hidden_process_block_costs_nothing_extra():
     plan = _plan(10, process_extra_rows=4, n_alerts=40, n_ongoing=10)
     if plan["processlist"] == 0:
         assert _cost(plan) <= 10
+
+
+# ------------------------------- [outputs] left_menu (#3910)
+
+
+def test_parse_left_menu_normalises_and_handles_empty():
+    from glances.outputs.curses_renderer import parse_left_menu
+
+    assert parse_left_menu(None) is None
+    assert parse_left_menu("") is None
+    assert parse_left_menu(" ,  , ") is None
+    assert parse_left_menu([]) is None
+    assert parse_left_menu(123) is None
+    assert parse_left_menu(" Sensors, diskio , , SENSORS, fs ") == ("sensors", "diskio", "fs")
+    assert parse_left_menu(["DiskIO", "network", "diskio", ""]) == ("diskio", "network")
+
+
+def test_build_frame_orders_and_filters_left_slot_by_left_menu():
+    snapshot = {
+        "system": {"hostname": "pi5", "hr_name": "Linux"},
+        "now": {"custom": "2026-12-10 12:00:00"},
+        "cpu": {"total": 12.0},
+        "network": {"data": [{"interface_name": "eth0", "bytes_recv_rate_per_sec": 0, "bytes_sent_rate_per_sec": 0}]},
+        "diskio": {"data": [{"disk_name": "nvme0n1", "read_bytes_rate_per_sec": 0, "write_bytes_rate_per_sec": 0}]},
+        "fs": {"data": [{"mnt_point": "/", "size": 100, "used": 50, "free": 50, "percent": 50.0}]},
+        "sensors": {"data": [{"label": "cpu_thermal", "value": 45, "unit": "C", "type": "temperature_core"}]},
+    }
+    fields = {name: {} for name in snapshot}
+    registry = [
+        ("system", False),
+        ("now", False),
+        ("cpu", False),
+        ("network", True),
+        ("diskio", True),
+        ("fs", True),
+        ("sensors", True),
+    ]
+
+    # v4 configs may still list `now` (moved to header in v5) or unknown names;
+    # non-left plugins stay in their own slots and are never duplicated in left.
+    frame = build_frame(
+        snapshot,
+        fields,
+        registry,
+        [],
+        view={"left_menu": "sensors, fs, network, now, cpu, unknown"},
+    )
+    assert [b.name for b in frame.left] == ["sensors", "fs", "network"]
+    assert [b.name for b in frame.header] == ["system", "now"]
+    assert [b.name for b in frame.top] == ["cpu"]
+
+
+def test_build_frame_left_menu_blank_falls_back_to_default_order():
+    snapshot = {
+        "network": {"data": [{"interface_name": "eth0", "bytes_recv_rate_per_sec": 0, "bytes_sent_rate_per_sec": 0}]},
+        "sensors": {"data": [{"label": "cpu_thermal", "value": 45, "unit": "C", "type": "temperature_core"}]},
+    }
+    fields = {name: {} for name in snapshot}
+    registry = [("sensors", True), ("network", True)]
+
+    frame = build_frame(snapshot, fields, registry, [], view={"left_menu": ""})
+    assert [b.name for b in frame.left] == ["network", "sensors"]
+
+
+def test_build_frame_left_menu_unmatched_names_yields_empty_left_slot():
+    snapshot = {
+        "network": {"data": [{"interface_name": "eth0", "bytes_recv_rate_per_sec": 0, "bytes_sent_rate_per_sec": 0}]},
+        "sensors": {"data": [{"label": "cpu_thermal", "value": 45, "unit": "C", "type": "temperature_core"}]},
+    }
+    fields = {name: {} for name in snapshot}
+    registry = [("network", True), ("sensors", True)]
+
+    frame = build_frame(snapshot, fields, registry, [], view={"left_menu": "nonexistent"})
+    assert frame.left == []

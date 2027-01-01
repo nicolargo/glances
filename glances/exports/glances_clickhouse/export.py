@@ -27,7 +27,7 @@ from __future__ import annotations
 import re
 import sys
 from collections.abc import Callable
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from platform import node
 from typing import TYPE_CHECKING, Any
 
@@ -113,19 +113,11 @@ class Export(GlancesExportBase):
         logger.info("Stats will be exported to ClickHouse server: %s:%s", self.host, self.port)
         return client
 
-    def _redact(self, error: Exception) -> str:
-        """The error text, with the configured credentials masked."""
-        text = str(error)
-        for secret in (self.password, self.user):
-            if secret:
-                text = text.replace(secret, "***")
-        return text
-
     # ------------------------------------------------------------ rows
 
     def _table(self, payload: dict | list) -> tuple[list[str], list[list[Any]]] | None:
         """v4's rows for one plugin: (column names, rows), or None to skip it."""
-        now = datetime.now(tz=timezone.utc)
+        now = datetime.now(tz=UTC)
         if isinstance(payload, dict):
             columns = ["time", "hostname_id", *payload]
             return columns, [[now, self.hostname, *payload.values()]]
@@ -186,7 +178,9 @@ class Export(GlancesExportBase):
                         "ClickHouse table %s: changing column %s from %s to %s", name, column, existing[column], ch_type
                     )
                     self.client.command(f"ALTER TABLE {table} MODIFY COLUMN {quote(column)} {ch_type}")
-            self.client.insert(table=name, data=rows, column_names=columns)
+            # The quoted name, as for CREATE/ALTER above: the driver interpolates
+            # `table` into `INSERT INTO ...` as given (security audit 2026-10-17, R-1).
+            self.client.insert(table=table, data=rows, column_names=columns)
         except Exception as e:
             logger.warning("Cannot export %s stats to ClickHouse (%s)", name, self._redact(e))
         else:

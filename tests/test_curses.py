@@ -898,6 +898,25 @@ def test_tui_repaint_decision_guard_rail(fake_store, fake_alerts, fake_config):
     assert change_due is False
 
 
+def test_tui_repaint_decision_honours_a_shorter_interval(fake_store, fake_alerts, fake_config):
+    """The command scroll is repainted on its own, much shorter interval: at
+    the 1 s guard-rail a held arrow advanced ~30 characters per visible jump."""
+    from glances.outputs import glances_curses as tui_mod
+
+    tui = _make_tui(tui_mod, fake_store, fake_alerts, fake_config)
+    scroll = tui._MIN_SCROLL_REPAINT_INTERVAL
+    assert scroll < tui._MIN_KEY_REPAINT_INTERVAL
+
+    _, change_due = tui._repaint_decision(
+        now=100.0, last_paint=100.0, last_change_paint=100.0 - scroll, dirty=True, interval=scroll
+    )
+    assert change_due is True
+    _, change_due = tui._repaint_decision(
+        now=100.0, last_paint=100.0, last_change_paint=100.0 - 0.5 * scroll, dirty=True, interval=scroll
+    )
+    assert change_due is False
+
+
 def test_tui_repaint_decision_regular_cadence(fake_store, fake_alerts, fake_config):
     """Regular cadence is independent of key changes."""
     from glances.outputs import glances_curses as tui_mod
@@ -1076,6 +1095,78 @@ def test_tui_startup_polling_stops_after_catchup(monkeypatch, fake_alerts, fake_
 
     assert screen.blocks[0] == pytest.approx(tui._STARTUP_POLL_INTERVAL)
     assert screen.blocks[-1] == pytest.approx(tui._MAX_GETCH_BLOCK)
+
+
+class _KeyRepeatScreen:
+    """A held key at the terminal's auto-repeat rate, on a fake clock.
+
+    `getch` honours the `timeout` like curses does: it returns the next
+    press if one arrives within the window (advancing the clock to it),
+    otherwise -1 once the window is spent. Deterministic -- no sleep."""
+
+    def __init__(self, stop_event, clock: list[float], key: int, presses: int, period: float, max_polls: int) -> None:
+        self._stop = stop_event
+        self._clock = clock
+        self._key = key
+        self._max = max_polls
+        self._due = [clock[0] + period * (i + 1) for i in range(presses)]
+        self._block = 0.0
+        self.calls = 0
+
+    def timeout(self, ms: int) -> None:
+        self._block = ms / 1000.0
+
+    def nodelay(self, flag: bool) -> None:
+        pass
+
+    def getch(self) -> int:
+        self.calls += 1
+        if self.calls >= self._max:
+            self._stop.set()
+        if self._due and self._due[0] <= self._clock[0] + self._block:
+            self._clock[0] = max(self._clock[0], self._due.pop(0))
+            return self._key
+        # A real call is never free: without this a 0 ms timeout would
+        # freeze the clock and spin the loop.
+        self._clock[0] += max(self._block, 0.001)
+        return -1
+
+    def getmaxyx(self) -> tuple[int, int]:
+        return (50, 200)
+
+    def refresh(self) -> None:
+        pass
+
+
+def _paints_while_holding(monkeypatch, fake_alerts, fake_config, key: int) -> int:
+    """Key-driven repaints while `key` is held for ~0.6 s at 30 Hz."""
+    from glances.outputs import glances_curses as tui_mod
+
+    clock = [1000.0]
+    monkeypatch.setattr(tui_mod.time, "monotonic", lambda: clock[0])
+    monkeypatch.setattr(tui_mod, "_init_colors", lambda theme: None)
+    store = _CatchupStore()
+    store.publish("mem")  # no startup catch-up: steady state from the start
+    tui = _make_catchup_tui(tui_mod, store, fake_alerts, fake_config, [("mem", False)])
+    paints: list[float] = []
+    monkeypatch.setattr(tui, "_repaint", lambda scr: paints.append(clock[0]))
+
+    start = clock[0]
+    tui._loop(_KeyRepeatScreen(tui._stop_event, clock, key, presses=20, period=0.03, max_polls=200))
+    # Only what the user sees while the key is down: not the initial paint,
+    # not the trailing coalesced one, not the regular cadence.
+    return sum(1 for t in paints if start < t <= start + 20 * 0.03)
+
+
+def test_a_held_scroll_arrow_repaints_smoothly(monkeypatch, fake_alerts, fake_config):
+    """At the 1 s key guard-rail, a held RIGHT showed one jump of ~30
+    characters per second. The command scroll has its own short interval."""
+    assert _paints_while_holding(monkeypatch, fake_alerts, fake_config, curses.KEY_RIGHT) >= 8
+
+
+def test_a_held_hotkey_keeps_the_one_second_guard_rail(monkeypatch, fake_alerts, fake_config):
+    """Non-regression: every other key still coalesces at the guard-rail."""
+    assert _paints_while_holding(monkeypatch, fake_alerts, fake_config, ord("m")) == 1
 
 
 def test_tui_live_sort_reorders_by_engine_key(monkeypatch, fake_store, fake_alerts, fake_config):
@@ -1413,6 +1504,38 @@ def test_tui_repaint_uses_help_when_open(fake_store, fake_alerts, fake_config):
 
     flat = " ".join(str(call) for call in fake_stdscr.addstr.call_args_list)
     assert "Glances" in flat and "help" in flat
+
+
+def test_tui_repaint_brackets_refresh_with_synchronized_output(monkeypatch, fake_store, fake_alerts, fake_config):
+    """The terminal write is wrapped in DEC mode 2026 so a frame is never
+    displayed half-drawn (ncurses scrolls rows mid-frame, then repairs them)."""
+    from glances.outputs import glances_curses as tui_mod
+
+    tui = _make_tui(tui_mod, fake_store, fake_alerts, fake_config)
+    events = []
+    monkeypatch.setattr(tui_mod.os, "write", lambda fd, data: events.append((fd, data)))
+    fake_stdscr = MagicMock()
+    fake_stdscr.getmaxyx.return_value = (24, 80)
+    fake_stdscr.refresh.side_effect = lambda: events.append("refresh")
+    tui._repaint(fake_stdscr)
+
+    assert events == [(1, b"\x1b[?2026h"), "refresh", (1, b"\x1b[?2026l")]
+
+
+def test_tui_repaint_ends_synchronized_output_when_refresh_fails(monkeypatch, fake_store, fake_alerts, fake_config):
+    """A failing refresh must not leave the terminal holding its display."""
+    from glances.outputs import glances_curses as tui_mod
+
+    tui = _make_tui(tui_mod, fake_store, fake_alerts, fake_config)
+    written = []
+    monkeypatch.setattr(tui_mod.os, "write", lambda fd, data: written.append(data))
+    fake_stdscr = MagicMock()
+    fake_stdscr.getmaxyx.return_value = (24, 80)
+    fake_stdscr.refresh.side_effect = curses.error("boom")
+    with pytest.raises(curses.error):
+        tui._repaint(fake_stdscr)
+
+    assert written == [b"\x1b[?2026h", b"\x1b[?2026l"]
 
 
 def test_tui_q_key_fires_on_quit_callback(monkeypatch, fake_store, fake_alerts, fake_config):
@@ -2167,6 +2290,27 @@ def test_alert_block_is_appended_exactly_once(make_tui_with_body):
     assert [b.name for b in frame.right].count("alert") == 1
 
 
+def test_alert_hotkey_hides_block_and_reclaims_rows(make_tui_with_body):
+    """Hiding active alerts frees the header and separator as well as incident rows."""
+    tui = make_tui_with_body()
+    tui.alerts.get_ongoing.return_value = {("cpu", "core0", "total"): "warning"}
+    tui.store.as_dict.return_value["processlist"]["data"] = [_proc(pid=i) for i in range(1, 51)]
+
+    shown = tui._build_fitted_frame(max_x=120, max_y=24)
+    assert shown.right[-1].name == "alert"
+    assert shown.right[-1].data_pinned == 1
+
+    tui._handle_key(ord("l"))
+    hidden = tui._build_fitted_frame(max_x=120, max_y=24)
+    assert [b.name for b in hidden.right] == ["processlist"]
+    assert hidden.right[0].height == tui._body_geometry(hidden, 24)[1]
+
+    tui._handle_key(ord("l"))
+    restored = tui._build_fitted_frame(max_x=120, max_y=24)
+    assert restored.right[-1].name == "alert"
+    assert restored.right[-1].data_pinned == 1
+
+
 def test_alert_block_never_overflows_the_right_column(make_tui_with_body):
     """No emitted row exceeds the painted block width, at any terminal size.
 
@@ -2606,6 +2750,19 @@ def test_tui_reads_theme_from_config(fake_store, fake_alerts):
     cfg.get.side_effect = lambda section, key, default=None: "  LIGHT  " if key == "theme" else default
     tui = _make_tui(tui_mod, fake_store, fake_alerts, cfg)
     assert tui._theme == "light"
+
+
+def test_tui_treats_white_as_light_and_a_user_theme_as_dark(fake_store, fake_alerts):
+    """`theme=white` is `light`; a user theme (a .css path) is WebUI-only, so the TUI stays dark."""
+    from unittest.mock import MagicMock
+
+    from glances.outputs import glances_curses as tui_mod
+
+    for value, expected in (("white", "light"), ("./conf/sample_theme.css", "dark")):
+        cfg = MagicMock()
+        cfg.get.side_effect = lambda section, key, default=None, value=value: value if key == "theme" else default
+        tui = _make_tui(tui_mod, fake_store, fake_alerts, cfg)
+        assert tui._theme == expected
 
 
 def test_tui_theme_defaults_to_dark(fake_store, fake_alerts, fake_config):
@@ -4535,6 +4692,34 @@ def test_every_backspace_a_terminal_sends_erases(erase, monkeypatch, fake_store,
     assert tui._popup_input(MagicMock(), "filter: ") == "a"
 
 
+def test_ctrl_u_clears_the_whole_line_before_retyping(monkeypatch, fake_store, fake_alerts, fake_config):
+    """The hidden prefix of a scrolling field must go too."""
+    from glances.outputs import glances_curses as tui_mod
+
+    tui = _make_tui(tui_mod, fake_store, fake_alerts, fake_config)
+    seed = "a" * (tui._INPUT_FIELD + 5)
+    _typed(monkeypatch, tui, [21, ord("x"), ord("\n")])
+
+    assert tui._popup_input(MagicMock(), "filter: ", seed) == "x"
+
+
+@pytest.mark.parametrize("finish, expected", [([10], None), ([27, None], "python")], ids=["submit", "cancel"])
+def test_ctrl_u_only_changes_the_active_filter_on_submit(
+    finish, expected, monkeypatch, filtered, fake_store, fake_alerts, fake_config
+):
+    from glances.outputs import glances_curses as tui_mod
+
+    tui = _make_tui(tui_mod, fake_store, fake_alerts, fake_config)
+    tui._set_filter("python")
+    window = _typed(monkeypatch, tui, [21, *finish])
+
+    tui._edit_filter(MagicMock())
+
+    assert not window.exhausted
+    assert window.drawn[-1].strip() == ""
+    assert filtered.process_filter == expected
+
+
 def test_backspace_on_an_empty_field_is_harmless(monkeypatch, fake_store, fake_alerts, fake_config):
     from glances.outputs import glances_curses as tui_mod
 
@@ -4599,6 +4784,22 @@ def test_a_popup_that_does_not_fit_cancels(monkeypatch, fake_store, fake_alerts,
     tui = _make_tui(tui_mod, fake_store, fake_alerts, fake_config)
     monkeypatch.setattr(type(tui), "_popup_window", lambda self, stdscr, message, extra_rows=0: None)
     assert tui._popup_input(MagicMock(), "filter: ", "python") is None
+
+
+def test_the_filter_prompt_fits_in_80_columns(monkeypatch, filtered, fake_store, fake_alerts, fake_config):
+    """The popup was 84 columns wide, so F4 did nothing in an 80x24 terminal."""
+    from glances.outputs import glances_curses as tui_mod
+
+    tui = _make_tui(tui_mod, fake_store, fake_alerts, fake_config)
+    window = _FakeInputWindow([ord("p"), ord("y"), ord("\n")])
+    tui._stop_event.is_set = lambda: window.exhausted
+    monkeypatch.setattr(tui_mod.curses, "newwin", lambda *geometry: window)
+    stdscr = MagicMock()
+    stdscr.getmaxyx.return_value = (24, 80)
+
+    tui._edit_filter(stdscr)
+
+    assert filtered.process_filter == "py"
 
 
 def test_an_arrow_key_in_the_prompt_does_not_throw_the_text_away(monkeypatch, fake_store, fake_alerts, fake_config):
@@ -4707,10 +4908,10 @@ def test_the_command_arrows_scroll_and_floor_at_zero(fake_store, fake_alerts, fa
     tui = _make_tui(tui_mod, fake_store, fake_alerts, fake_config)
 
     assert tui._handle_key(curses.KEY_LEFT) == "ignored"  # already at 0
-    assert tui._handle_key(curses.KEY_RIGHT) == "changed"
-    assert tui._handle_key(curses.KEY_RIGHT) == "changed"
+    assert tui._handle_key(curses.KEY_RIGHT) == "scrolled"
+    assert tui._handle_key(curses.KEY_RIGHT) == "scrolled"
     assert tui._view.command_offset == 2
-    assert tui._handle_key(curses.KEY_LEFT) == "changed"
+    assert tui._handle_key(curses.KEY_LEFT) == "scrolled"
     assert tui._view.command_offset == 1
     assert tui._build_view(120)["command_offset"] == 1
 
@@ -4726,7 +4927,7 @@ def test_arrow_keys_sort_swaps_the_two_pairs(sorted_engine, fake_store, fake_ale
     assert sorted_engine.sort_key != "cpu_percent"
     assert tui._view.command_offset == 0
     # ... and SHIFT+arrows scroll.
-    assert tui._handle_key(curses.KEY_SRIGHT) == "changed"
+    assert tui._handle_key(curses.KEY_SRIGHT) == "scrolled"
     assert tui._view.command_offset == 1
 
 
@@ -4919,3 +5120,351 @@ def test_stop_after_counts_regular_paints(fake_store, fake_alerts, fake_config):
     assert tui._count_regular_paint() is False
     assert tui._count_regular_paint() is True
     assert _make_tui(tui_mod, fake_store, fake_alerts, fake_config)._count_regular_paint() is False
+
+
+# ------------------------------------------------------- the LLM report (H)
+
+
+def _llm_tui(monkeypatch, fake_store, fake_alerts, fake_config, request=None, stored=None):
+    """A TUI whose `H` calls `request`, over a store holding `stored` as the llm_reporter payload."""
+    from glances.outputs import glances_curses as tui_mod
+
+    fake_store.get.side_effect = lambda name, default=None: stored if name == "llm_reporter" else default
+    tui = _make_tui(tui_mod, fake_store, fake_alerts, fake_config, request_llm_report=request)
+    shown: list[str] = []
+    monkeypatch.setattr(tui_mod.Tui, "_popup_info", lambda self, stdscr, message: shown.append(message))
+    return tui_mod, tui, shown
+
+
+_IDLE_REPORT = {
+    "state": "idle",
+    "report": "Summary: The CPU is busy.\n1. Overall health status: Degraded",
+    "status": "degraded",
+    "model": "llama3.2",
+    "generated_at": "2026-11-20T10:04:05+00:00",
+    "age": 25,
+    "available_in": 35,
+    "error": None,
+    "revision": 2,
+}
+
+
+def test_h_is_a_modal_key_listed_in_the_help(monkeypatch, fake_store, fake_alerts, fake_config):
+    tui_mod, tui, _ = _llm_tui(monkeypatch, fake_store, fake_alerts, fake_config)
+    assert tui._handle_key(ord("H")) == "modal"
+    assert tui._pending == "llm_report"
+    assert tui_mod.Tui._HOTKEYS["H"]["group"] == "MISCELLANEOUS"
+    assert "Request an AI health report" in " ".join(str(row) for row in tui._help_lines())
+
+
+def test_h_without_the_plugin_says_how_to_enable_it(monkeypatch, fake_store, fake_alerts, fake_config):
+    _, tui, shown = _llm_tui(monkeypatch, fake_store, fake_alerts, fake_config)
+    tui._handle_key(ord("H"))
+    tui._run_pending(MagicMock())
+    assert shown and "disable=False in the [llm_reporter]" in shown[0]
+    assert not tui._view.show_llm_report
+
+
+def test_h_requests_a_report_and_opens_the_window(monkeypatch, fake_store, fake_alerts, fake_config):
+    asked = []
+    answer = {"state": "generating", "model": "llama3.2", "revision": 1}
+    _, tui, shown = _llm_tui(
+        monkeypatch, fake_store, fake_alerts, fake_config, request=lambda: asked.append(1) or answer
+    )
+    tui._llm_scroll = 7  # from a previous window
+    tui._handle_key(ord("H"))
+    tui._run_pending(MagicMock())
+    assert asked == [1]
+    assert shown == []
+    assert tui._view.show_llm_report
+    assert tui._llm_scroll == 0
+    assert tui._llm_report_state() == answer
+
+
+def test_the_window_holds_the_keys_until_it_is_closed(monkeypatch, fake_store, fake_alerts, fake_config):
+    _, tui, _ = _llm_tui(monkeypatch, fake_store, fake_alerts, fake_config, request=lambda: dict(_IDLE_REPORT))
+    for close in (ord("H"), ord("q"), 27):
+        tui._handle_key(ord("H"))
+        tui._run_pending(MagicMock())
+        percpu = tui._view.show_percpu
+        assert tui._handle_key(ord("1")) == "ignored"  # no stats key behind the window
+        assert tui._view.show_percpu == percpu
+        assert tui._handle_key(curses.KEY_DOWN) == "repaint"
+        assert tui._handle_key(curses.KEY_NPAGE) == "repaint"
+        assert tui._llm_scroll == 11
+        assert tui._handle_key(curses.KEY_HOME) == "repaint"
+        assert tui._llm_scroll == 0
+        assert tui._handle_key(curses.KEY_UP) == "repaint"
+        assert tui._llm_scroll == 0
+        # `q` and ESC close the window; they do not quit Glances.
+        assert tui._handle_key(close) == "repaint"
+        assert not tui._view.show_llm_report
+
+
+@pytest.mark.parametrize(
+    "stored_revision, shown",
+    [(None, "answer"), (1, "answer"), (2, "stored"), (3, "stored")],
+)
+def test_the_window_shows_the_newer_of_the_answer_and_the_store(
+    monkeypatch, fake_store, fake_alerts, fake_config, stored_revision, shown
+):
+    """The store lags a request by up to a refresh; on a tie, its copy is the live one."""
+    answer = {"state": "generating", "revision": 2}
+    stored = None if stored_revision is None else {"state": "idle", "revision": stored_revision}
+    _, tui, _ = _llm_tui(monkeypatch, fake_store, fake_alerts, fake_config, request=lambda: answer, stored=stored)
+    tui._handle_key(ord("H"))
+    tui._run_pending(MagicMock())
+    assert tui._llm_report_state() is (answer if shown == "answer" else stored)
+
+
+def _local_hms(iso: str) -> str:
+    from datetime import datetime
+
+    return datetime.fromisoformat(iso).astimezone().strftime("%H:%M:%S")
+
+
+def test_llm_report_lines_while_starting_or_generating_hide_the_previous_report():
+    from glances.outputs import glances_curses as tui_mod
+    from glances.outputs.curses_renderer import ColorRole
+
+    starting = {**_IDLE_REPORT, "state": "starting"}
+    generating = {**_IDLE_REPORT, "state": "generating"}
+    assert tui_mod.llm_report_lines(starting) == [("Waiting for the end of Glances' startup…", ColorRole.HEADER)]
+    assert tui_mod.llm_report_lines(generating) == [("Generating the report with llama3.2…", ColorRole.HEADER)]
+    assert tui_mod.llm_report_lines({**generating, "model": None}, unicode_ok=False) == [
+        ("Generating the report...", ColorRole.HEADER)
+    ]
+
+
+def test_llm_report_lines_give_the_report_its_time_age_and_model(monkeypatch):
+    from datetime import datetime
+
+    from glances.outputs import glances_curses as tui_mod
+    from glances.outputs.curses_renderer import ColorRole
+
+    today = datetime.now().astimezone().replace(microsecond=0).isoformat()
+    lines = tui_mod.llm_report_lines({**_IDLE_REPORT, "generated_at": today})
+    assert lines == [
+        (f"Generated at {_local_hms(today)}, 25 s ago, by llama3.2", ColorRole.HEADER),
+        ("A new report can be requested in 35 s.", ColorRole.DEFAULT),
+        ("", ColorRole.DEFAULT),
+        ("Summary: The CPU is busy.", ColorRole.DEFAULT),
+        ("1. Overall health status: Degraded", ColorRole.DEFAULT),
+    ]
+    # Another day: its date too.
+    past = "2026-01-02T10:04:05+00:00"
+    other_day = tui_mod.llm_report_lines({**_IDLE_REPORT, "generated_at": past, "available_in": 0})
+    stamp = datetime.fromisoformat(past).astimezone().strftime("%Y-%m-%d %H:%M")
+    assert other_day[0] == (f"Generated at {stamp}, 25 s ago, by llama3.2", ColorRole.HEADER)
+    assert other_day[1] == ("", ColorRole.DEFAULT)  # no cooldown line at 0
+
+
+def test_llm_report_lines_put_the_error_first_and_keep_the_previous_report():
+    from glances.outputs import glances_curses as tui_mod
+    from glances.outputs.curses_renderer import ColorRole
+
+    failed = {**_IDLE_REPORT, "error": "The LLM call failed: see the Glances log.", "age": 7200}
+    lines = tui_mod.llm_report_lines(failed)
+    assert lines[0] == ("The LLM call failed: see the Glances log.", ColorRole.WARNING)
+    assert lines[1][0].endswith(", 2 h ago, by llama3.2")
+    assert ("Summary: The CPU is busy.", ColorRole.DEFAULT) in lines
+    never = {**_IDLE_REPORT, "report": None, "generated_at": None, "age": None, "error": "The LLM reporter is off."}
+    assert tui_mod.llm_report_lines(never) == [
+        ("The LLM reporter is off.", ColorRole.WARNING),
+        ("A new report can be requested in 35 s.", ColorRole.DEFAULT),
+    ]
+
+
+@pytest.mark.parametrize("state", [None, {"state": "idle", "report": None, "available_in": 0, "revision": 0}])
+def test_llm_report_lines_without_any_report(state):
+    from glances.outputs import glances_curses as tui_mod
+    from glances.outputs.curses_renderer import ColorRole
+
+    assert tui_mod.llm_report_lines(state) == [("No report yet.", ColorRole.DEFAULT)]
+
+
+@pytest.mark.parametrize(
+    "seconds, text", [(0, "0 s"), (59, "59 s"), (60, "1 min"), (3599, "59 min"), (7200, "2 h"), (3 * 86400, "3 d")]
+)
+def test_llm_age_is_given_in_its_largest_unit(seconds, text):
+    from glances.outputs import glances_curses as tui_mod
+
+    assert tui_mod._llm_age(seconds) == text
+
+
+def _painted(win) -> str:
+    return " ".join(str(call) for call in win.addstr.call_args_list + win.addnstr.call_args_list)
+
+
+def test_the_window_is_a_box_over_the_stats(monkeypatch, fake_store, fake_alerts, fake_config):
+    _, tui, _ = _llm_tui(monkeypatch, fake_store, fake_alerts, fake_config, stored=dict(_IDLE_REPORT))
+    stdscr = MagicMock()
+    stdscr.getmaxyx.return_value = (30, 120)
+    tui._paint_llm_report(stdscr)
+    # Heading, cooldown, blank, two report lines: as tall as its text plus the border, 100 wide.
+    stdscr.derwin.assert_called_once_with(7, 100, 11, 10)
+    win = stdscr.derwin.return_value
+    win.erase.assert_called_once()
+    win.border.assert_called_once()
+    text = _painted(win)
+    assert "AI report · H/q/Esc to close" in text
+    assert "A new report can be requested in 35 s." in text
+    assert "Summary: The CPU is busy." in text
+    assert "to scroll" not in text  # no scroll footer: it all fits
+
+
+def test_the_window_wraps_and_scrolls_a_long_report(monkeypatch, fake_store, fake_alerts, fake_config):
+    report = "\n".join(f"Line {i} " + "word " * 30 for i in range(20))  # 20 lines, each wider than the box
+    stored = {**_IDLE_REPORT, "report": report, "available_in": 0}
+    _, tui, _ = _llm_tui(monkeypatch, fake_store, fake_alerts, fake_config, stored=stored)
+    stdscr = MagicMock()
+    stdscr.getmaxyx.return_value = (24, 80)
+    tui._llm_scroll = 1000  # clamped to the end
+    tui._paint_llm_report(stdscr)
+    height, width = stdscr.derwin.call_args.args[:2]
+    assert (height, width) == (22, 76)
+    win = stdscr.derwin.return_value
+    rows = [call.args for call in win.addstr.call_args_list]
+    assert all(len(args[2]) <= width - 4 for args in rows), "every line is wrapped to the box"
+    footer = [call.args[2] for call in win.addnstr.call_args_list if "/" in call.args[2] and "↑" in call.args[2]]
+    assert footer and footer[0].strip().startswith("↑ ")
+    total = int(footer[0].split("/")[1])
+    assert tui._llm_scroll == total - (height - 2)
+    assert "Line 19" in " ".join(args[2] for args in rows)
+
+
+def test_the_window_is_not_drawn_on_a_tiny_terminal(monkeypatch, fake_store, fake_alerts, fake_config):
+    _, tui, _ = _llm_tui(monkeypatch, fake_store, fake_alerts, fake_config, stored=dict(_IDLE_REPORT))
+    stdscr = MagicMock()
+    stdscr.getmaxyx.return_value = (24, 33)
+    tui._paint_llm_report(stdscr)
+    stdscr.derwin.assert_not_called()
+
+
+def test_the_window_neutralises_the_reports_control_characters(monkeypatch, fake_store, fake_alerts, fake_config):
+    stored = {**_IDLE_REPORT, "report": "Summary: \x1b[31mred\x07 alert"}
+    _, tui, _ = _llm_tui(monkeypatch, fake_store, fake_alerts, fake_config, stored=stored)
+    stdscr = MagicMock()
+    stdscr.getmaxyx.return_value = (30, 120)
+    tui._paint_llm_report(stdscr)
+    text = _painted(stdscr.derwin.return_value)
+    assert "\x1b" not in text and "\x07" not in text
+
+
+def test_repaint_paints_the_window_over_the_stats_frame(monkeypatch, fake_store, fake_alerts, fake_config):
+    tui_mod, tui, _ = _llm_tui(monkeypatch, fake_store, fake_alerts, fake_config, stored=dict(_IDLE_REPORT))
+    order = []
+    monkeypatch.setattr(tui_mod.os, "write", lambda fd, data: None)
+    monkeypatch.setattr(tui, "_paint", lambda stdscr, frame: order.append("stats"))
+    monkeypatch.setattr(tui, "_paint_llm_report", lambda stdscr: order.append("window"))
+    stdscr = MagicMock()
+    stdscr.getmaxyx.return_value = (24, 80)
+    tui._repaint(stdscr)
+    tui._view.show_llm_report = True
+    tui._repaint(stdscr)
+    assert order == ["stats", "stats", "window"]
+
+
+def test_prefit_budget_does_not_cap_workloads():
+    """The plan never caps vms/containers (spec 4.1): a pre-fit cap would force
+    a rebuild every cycle on a host with many containers."""
+    from glances.outputs import glances_curses as tui_mod
+
+    budget = tui_mod.Tui._PREFIT_ROW_BUDGET
+    assert "vms" not in budget
+    assert "containers" not in budget
+    for name in ("processlist", "programlist", "alert"):
+        assert name in budget
+
+
+def test_tui_reads_left_menu_from_config_and_toggles_with_hotkey_2(fake_alerts):
+    """[outputs] left_menu filters and orders the TUI left column and works with hotkey 2."""
+    from glances.outputs import glances_curses as tui_mod
+
+    store = MagicMock()
+    store.as_dict.return_value = {
+        "network": {"data": [{"interface_name": "eth0", "bytes_recv_rate_per_sec": 0, "bytes_sent_rate_per_sec": 0}]},
+        "diskio": {"data": [{"disk_name": "nvme0n1", "read_bytes_rate_per_sec": 0, "write_bytes_rate_per_sec": 0}]},
+        "sensors": {"data": [{"label": "cpu_thermal", "value": 45, "unit": "C", "type": "temperature_core"}]},
+    }
+    cfg = MagicMock()
+    cfg.get.side_effect = lambda section, key, default=None: (
+        ["sensors", "diskio"] if (section, key) == ("outputs", "left_menu") else default
+    )
+    registry = [("network", True), ("diskio", True), ("sensors", True)]
+    fields = {name: {} for name, _ in registry}
+
+    tui = tui_mod.Tui(
+        store=store,
+        alerts=fake_alerts,
+        config=cfg,
+        registry=registry,
+        fields_by_plugin=fields,
+        refresh_interval=0.01,
+    )
+    assert [b.name for b in tui._build_frame().left] == ["sensors", "diskio"]
+
+    # Pressing 'n' (omitted from left_menu) must not invert hotkey '2' on the configured sidebar.
+    tui._handle_key(ord("n"))
+    tui._handle_key(ord("2"))
+    assert tui._build_frame().left == []
+
+    # Pressing '2' again restores the configured left sidebar in its configured order.
+    tui._handle_key(ord("2"))
+    assert [b.name for b in tui._build_frame().left] == ["sensors", "diskio"]
+
+
+def test_tui_hotkey_2_safe_when_left_menu_has_no_left_plugins(fake_store, fake_alerts):
+    """A left_menu naming only non-left or unknown plugins ignores hotkey 2 cleanly."""
+    from glances.outputs import glances_curses as tui_mod
+
+    for value in (["cpu"], ["nonexistent"]):
+        cfg = MagicMock()
+        cfg.get.side_effect = lambda section, key, default=None, v=value: (
+            v if (section, key) == ("outputs", "left_menu") else default
+        )
+        tui = tui_mod.Tui(
+            store=fake_store,
+            alerts=fake_alerts,
+            config=cfg,
+            registry=[],
+            fields_by_plugin={},
+            refresh_interval=0.01,
+        )
+        assert tui._handle_key(ord("2")) == "ignored"
+        assert tui._view.hidden_plugins == set()
+
+
+def test_tui_hotkey_2_ignores_leading_unknown_or_disabled_left_menu_entries(fake_alerts):
+    """Leading unknown or disabled left_menu names must not stall hotkey 2 after -2 + s."""
+    from glances.outputs import glances_curses as tui_mod
+
+    store = MagicMock()
+    store.as_dict.return_value = {
+        "sensors": {"data": [{"label": "cpu_thermal", "value": 45, "unit": "C", "type": "temperature_core"}]},
+    }
+    cfg = MagicMock()
+    cfg.get.side_effect = lambda section, key, default=None: (
+        ["typo", "wifi", "sensors"] if (section, key) == ("outputs", "left_menu") else default
+    )
+    # Neither `typo` nor disabled `wifi` is in `registry`.
+    registry = [("sensors", True)]
+    fields = {"sensors": {}}
+
+    tui = tui_mod.Tui(
+        store=store,
+        alerts=fake_alerts,
+        config=cfg,
+        registry=registry,
+        fields_by_plugin=fields,
+        refresh_interval=0.01,
+        startup_hidden_flags={"disable_left_sidebar"},
+    )
+    assert tui._view.hidden_plugins == {"sensors"}
+    assert tui._build_frame().left == []
+
+    # Unhide sensors via 's', then pressing '2' once must hide sensors immediately.
+    tui._handle_key(ord("s"))
+    assert [b.name for b in tui._build_frame().left] == ["sensors"]
+    assert tui._handle_key(ord("2")) == "changed"
+    assert tui._build_frame().left == []

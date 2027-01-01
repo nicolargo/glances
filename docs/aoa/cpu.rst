@@ -17,7 +17,7 @@ displayed.
 
 CPU stats description:
 
-- **total**: sum of all CPU percentages (except idle).
+- **total**: sum of all CPU percentages (except idle and iowait).
 - **user**: percent time spent in user space. User CPU time is the time
   spent on the processor running your program's code (or code in
   libraries).

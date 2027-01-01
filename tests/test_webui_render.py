@@ -19,6 +19,8 @@ import json
 import re
 import shutil
 import subprocess
+import tempfile
+import threading
 from pathlib import Path
 
 import pytest
@@ -27,6 +29,7 @@ from glances.outputs.curses_renderer import HEADER_SLOT_LEFT, HEADER_SLOT_RIGHT,
 
 _BUNDLE_PATH = Path(__file__).parent.parent / "glances" / "outputs" / "static" / "public" / "glances.js"
 _RENDER_PROBE_PATH = Path(__file__).parent / "fixtures" / "webui_render_probe.js"
+_RENDER_SERVER_PATH = Path(__file__).parent / "fixtures" / "webui_render_server.js"
 
 
 @pytest.mark.skipif(shutil.which("node") is None, reason="node not available")
@@ -311,47 +314,75 @@ def test_the_cadence_is_flanked_by_two_stepper_buttons():
     assert [b["disabled"] for b in buttons] == [False, False], f"got {buttons!r}"
 
 
-@pytest.mark.skipif(shutil.which("node") is None, reason="node not available")
-def test_the_footer_names_the_release_and_links_github_and_the_api_docs():
-    """The left end of the footer is the server's identity: the release the
-    probe's /status answers with, then the project and the Swagger UI.
-    """
-    payload = _run_render_probe("default")
-    assert "Glances v5.0.0" in (payload["footerText"] or ""), f"got {payload['footerText']!r}"
-    assert payload["footerLinks"] == [
-        {"text": "GitHub", "href": "https://github.com/nicolargo/glances"},
-        {"text": "API", "href": "/docs"},
-    ], f"got {payload['footerLinks']!r}"
-
-
-@pytest.mark.skipif(shutil.which("node") is None, reason="node not available")
-def test_the_api_docs_link_is_dropped_when_the_server_mounts_no_docs():
-    """`[outputs] api_doc=false` makes webserver.build_app() pass
-    `docs_url=None`, so /docs 404s. The footer reads the same key and offers
-    no link rather than a dead one. The `api-doc-off` scenario answers
-    /api/5/config with the string form a glances.conf value arrives as.
-    """
-    payload = _run_render_probe("api-doc-off")
-    assert [link["text"] for link in payload["footerLinks"]] == ["GitHub"], f"got {payload['footerLinks']!r}"
-
-
 # --------------------------------------------------------- mem TUI parity (G9-3 Task 5)
+
+
+class _RenderServer:
+    """One node process shared by every `_run_render_probe` call of this file.
+
+    Started by the first call, and again by the call that follows a crash.
+    """
+
+    def __init__(self) -> None:
+        self._process: subprocess.Popen | None = None
+        self._stderr = None
+
+    def _start(self) -> None:
+        self.close()
+        # A file, not a pipe: nobody reads it until node has crashed.
+        self._stderr = tempfile.TemporaryFile("w+", encoding="utf-8")
+        self._process = subprocess.Popen(
+            ["node", str(_RENDER_SERVER_PATH)],
+            stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE,
+            stderr=self._stderr,
+            text=True,
+            encoding="utf-8",
+        )
+
+    def run(self, scenario: str, keys: str) -> dict:
+        if self._process is None or self._process.poll() is not None:
+            self._start()
+        request = {"bundle": str(_BUNDLE_PATH), "scenario": scenario, "keys": keys}
+        watchdog = threading.Timer(30, self._process.kill)
+        watchdog.start()
+        try:
+            self._process.stdin.write(json.dumps(request) + "\n")
+            self._process.stdin.flush()
+            answer = self._process.stdout.readline()
+        finally:
+            watchdog.cancel()
+        if not answer:
+            self._process.wait()
+            self._stderr.seek(0)
+            pytest.fail(f"render probe crashed or timed out:\n{self._stderr.read()}")
+        return json.loads(answer)
+
+    def close(self) -> None:
+        if self._process is None:
+            return
+        self._process.kill()
+        self._process.communicate()
+        self._stderr.close()
+        self._process = None
+
+
+_render_server = _RenderServer()
+
+
+@pytest.fixture(scope="module", autouse=True)
+def _stop_render_server():
+    yield
+    _render_server.close()
 
 
 def _run_render_probe(scenario: str, keys: str = "") -> dict:
     if not _BUNDLE_PATH.exists():
         pytest.fail(f"{_BUNDLE_PATH} is missing -- run `npm run build` in glances/outputs/static/")
 
-    result = subprocess.run(
-        ["node", str(_RENDER_PROBE_PATH), str(_BUNDLE_PATH), scenario, keys],
-        capture_output=True,
-        text=True,
-        encoding="utf-8",
-        timeout=30,
-    )
-    assert result.returncode == 0, f"render probe crashed:\n{result.stderr}"
-    assert result.stderr == "", f"render probe printed to stderr:\n{result.stderr}"
-    return json.loads(result.stdout)
+    result = _render_server.run(scenario, keys)
+    assert result["stderr"] == "", f"render probe printed to stderr:\n{result['stderr']}"
+    return json.loads(result["stdout"])
 
 
 def _countdowns(waits: list) -> list[int]:
@@ -1023,17 +1054,15 @@ def test_wifi_renders_the_tui_rows_sorted_by_ssid():
 @pytest.mark.parametrize(
     ("scenario", "values"),
     [
-        pytest.param("sensors", ["42C", "1200R", "44C", "80%↓", "100%✓", "55%↑", "ERR", "36C"], id="celsius"),
-        pytest.param(
-            "sensors-fahrenheit", ["108F", "1200R", "110F", "80%↓", "100%✓", "55%↑", "ERR", "97F"], id="fahrenheit"
-        ),
+        pytest.param("sensors", ["42C", "1200R", "44C", "80%↓", "100%✓", "55%↑", "36C"], id="celsius"),
+        pytest.param("sensors-fahrenheit", ["108F", "1200R", "110F", "80%↓", "100%✓", "55%↑", "97F"], id="fahrenheit"),
     ],
 )
 @pytest.mark.skipif(shutil.which("node") is None, reason="node not available")
 def test_sensors_renders_the_tui_values_in_payload_order(scenario, values):
-    """sensors/render_curses.py:77-128: payload order; `--fahrenheit`
+    """sensors/render_curses.py:75-123: payload order; `--fahrenheit`
     converts temperatures but never a battery or a fan; battery trend arrows;
-    a sentinel verbatim; an empty battery and a non-numeric value skipped.
+    an empty battery and a non-numeric value skipped.
     The TUI's header row is one cell, so the value column's <th> is empty.
     """
     payload = _run_render_probe(scenario)
@@ -1045,7 +1074,6 @@ def test_sensors_renders_the_tui_values_in_payload_order(scenario, values):
         "BAT BAT0",
         "BAT BAT2",
         "BAT BAT3",
-        "sda",
         "Composite temperature of the NVMe controller",
     ]
     assert _table_rows(payload, "sensors", 2) == [list(pair) for pair in zip(labels, values)]
@@ -1220,17 +1248,32 @@ def test_gpu_one_card_renders_the_summary_block():
 
 
 @pytest.mark.skipif(shutil.which("node") is None, reason="node not available")
-def test_gpu_several_cards_render_one_row_each_without_temperature():
-    """v4 quirk reproduced on purpose: multi mode shows name + proc + mem, and
-    NO temperature -- unlike summary mode, which shows all three.
+def test_gpu_several_cards_render_one_row_each_with_temperature():
+    """TUI reference (`_multi_rows()`): multi mode shows name + proc + mem +
+    temperature, one row per card.
     """
     payload = _run_render_probe("gpu-three-cards")
     text = payload["pluginText"].get("gpu", "")
 
-    assert "3 GeForce RTX 3080" in text, f"title counts the cards: {text!r}"
+    # "3 GeForce RTX 3080" is 18 chars: capped at 17 on a word boundary.
+    assert text.startswith("3 GeForce RTXGeForce"), f"title counts the cards: {text!r}"
     for expected in ("30%", "45%", "12%"):
         assert expected in text, f"expected every card's proc: {text!r}"
-    assert "55C" not in text, f"multi mode shows no temperature: {text!r}"
+    for expected in ("55C", "61C", "49C"):
+        assert expected in text, f"expected every card's temperature: {text!r}"
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="node not available")
+def test_gpu_several_cards_temperature_honours_fahrenheit():
+    """Same three cards as `gpu-three-cards`; only the args fixture differs,
+    so the unit switch can only come from `--fahrenheit`.
+    """
+    payload = _run_render_probe("gpu-three-cards-fahrenheit")
+    text = payload["pluginText"].get("gpu", "")
+
+    for expected in ("131F", "142F", "120F"):
+        assert expected in text, f"expected every card's temperature in F: {text!r}"
+    assert "55C" not in text, f"no Celsius value with --fahrenheit: {text!r}"
 
 
 @pytest.mark.skipif(shutil.which("node") is None, reason="node not available")
@@ -1264,6 +1307,28 @@ def test_gpu_drops_the_memory_column_only_when_no_card_reports_it():
     # that never labels the column at all.
     assert "N/A" not in text, f"no card reports memory -> no mem cells at all: {text!r}"
     assert "30%" in text and "45%" in text, f"proc must still render: {text!r}"
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="node not available")
+def test_gpu_summary_drops_the_temperature_of_a_card_that_hides_it():
+    """`hide_temperature` (sensors already shows it): no temperature row."""
+    text = _run_render_probe("gpu-one-card-temp-hidden")["pluginText"].get("gpu", "")
+    assert "30%" in text and "40%" in text, f"proc/mem still render: {text!r}"
+    assert "55C" not in text and "temperature" not in text, f"temperature row must be gone: {text!r}"
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="node not available")
+def test_gpu_drops_the_temperature_column_when_every_card_hides_it():
+    text = _run_render_probe("gpu-two-cards-temp-hidden")["pluginText"].get("gpu", "")
+    assert "30%" in text and "45%" in text, f"proc still renders: {text!r}"
+    assert "55C" not in text and "61C" not in text, f"temperature column must be gone: {text!r}"
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="node not available")
+def test_gpu_keeps_the_temperature_column_when_one_card_shows_it():
+    text = _run_render_probe("gpu-mixed-temp-hidden")["pluginText"].get("gpu", "")
+    assert "61C" in text, f"the card that shows it keeps its temperature: {text!r}"
+    assert "55C" in text, f"the hidden card keeps its cell so rows stay aligned: {text!r}"
 
 
 @pytest.mark.skipif(shutil.which("node") is None, reason="node not available")
@@ -1332,7 +1397,7 @@ def test_gpu_multi_card_value_cells_still_carry_gl_num():
     name_cells = [c for c in cells if "gl-name" in (c["value"] or "")]
     num_cells = [c for c in cells if "gl-num" in c["cell"]]
     assert len(name_cells) == 3, f"got {cells!r}"
-    assert len(num_cells) == 6, f"one proc + one mem cell per of 3 rows: {cells!r}"
+    assert len(num_cells) == 9, f"one proc + one mem + one temperature cell per of 3 rows: {cells!r}"
     assert all("gl-num" not in c["cell"] for c in name_cells), f"got {name_cells!r}"
 
 
@@ -1346,16 +1411,22 @@ def test_gpu_value_column_floor_is_scoped_and_fits_its_widest_cell():
     numeric cells it targets still carry `gl-num` (asserted for real payload
     data by `test_gpu_multi_card_value_cells_still_carry_gl_num`).
 
-    8ch, not the TUI's 4-character `{:>3.0f}%`/`{:>4}` value width: the
-    `mem` column's `valueColumns()` format function prepends the literal
-    "mem " *inside* the `.gl-num` cell ("mem 100%" is 8 characters), and this
-    one selector floors both the `proc` and `mem` columns.
+    Each column is floored at its OWN widest value, in TUI columns: 4 for
+    `proc` ("100%", the TUI's `{:>3.0f}%`) and the temperature ("212F",
+    `{:>4}` "N/A"), 8 for `mem`, whose format function prepends the literal
+    "mem " inside the cell ("mem 100%"). A shared 8ch floor made the 4-char
+    columns twice as wide as their content. `--gl-col`, not `ch`: `ch` falls
+    back to 0.5em when the font stack's first families are absent.
     """
     source = (
         Path(__file__).resolve().parent.parent / "glances" / "outputs" / "static" / "js" / "PluginGpu.vue"
     ).read_text()
     assert ".gl-plugin table td.gl-num" in source, "the scoped rule must still exist"
-    assert "min-width: 8ch;" in source, f"expected an 8ch floor, source did not contain it verbatim: {source!r}"
+    assert "min-width: calc(var(--gl-gpu-chars) * var(--gl-col));" in source, f"per-column floor missing: {source!r}"
+    assert "min-width: 8ch;" not in source, "the shared 8ch floor (twice the proc/temp width) must be gone"
+    assert ":style=\"{ '--gl-gpu-chars': column.chars }\"" in source, "the floor must be fed per column"
+    assert 'field: "proc", format: (v) => gpuValue(v), numeric: true, chars: 4' in source
+    assert "numeric: true, chars: 8 }" in source, "mem ('mem 100%') floors at 8 columns"
     assert "min-width: 0;" not in source, "the previous round's zero floor (the jitter bug) must be gone"
 
 
@@ -1392,6 +1463,21 @@ def test_gpu_summary_colours_from_the_first_card_not_from_the_mean():
     assert classes, "no GPU value cells rendered"
     # Summary order is proc, mem, temperature -- proc is the first <dd>.
     assert "gl-level-critical" in classes[0], f"the proc cell must take card 0's critical tier, got {classes[0]!r}"
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="node not available")
+def test_gpu_multi_mode_mem_tier_lands_on_the_value_not_the_label():
+    """Like every other plugin (and the TUI's separate "mem" cell), the
+    alert tier decorates the memory VALUE only: the "mem" label written
+    before it in the same <td> stays outside the tier <span>.
+    """
+    payload = _run_render_probe("gpu-mem-level")
+    # Columns: name, proc, mem, temperature -> cell 2 is card 0's mem.
+    cell = payload["pluginTableCells"]["gpu"][2]
+    assert cell["text"] == "mem 40%", f"the cell still reads like the TUI: {cell!r}"
+    assert cell["valueText"] == "40%", f"the tier span holds the value only: {cell!r}"
+    assert _tier_classes(cell["value"]) == {"gl-level-critical"}, f"the value carries the tier: {cell!r}"
+    assert _tier_classes(cell["cell"]) == set(), f"the <td> itself carries no tier class: {cell!r}"
 
 
 # ------------------------------------------------------- header plugins (G9-5)
@@ -2604,7 +2690,7 @@ def test_the_amps_height_the_solver_sees_excludes_the_phantom_header_and_null_re
     Python 1 + Systemd 2 + Dropped 1 + Kernel 1) -- a difference this test
     cannot observe directly (the solver's `ampsHeight` never reaches the
     DOM), so it reads it off `rowBudget.processlist` instead: at this
-    scenario's bodyHeight (24 rows) the solver's growth branch gives
+    scenario's bodyHeight (24 rows) the solver's refund step gives
     processlist 14 rows with the correct height and 12 with the buggy one,
     confirmed by calling row_budget.js's `planRightColumn()` directly rather
     than predicted (see task-11-report.md).
@@ -2615,23 +2701,70 @@ def test_the_amps_height_the_solver_sees_excludes_the_phantom_header_and_null_re
 
 
 @pytest.mark.skipif(shutil.which("node") is None, reason="node not available")
-def test_a_truncated_amps_block_keeps_a_marker_line():
-    """Ladder step j truncates amps to what is left and keeps at least the
-    `+N lines` marker (amps/render_curses.py:98-105: "The marker consumes
-    the last budgeted line, so `budget` rows are emitted in total."). The
-    browser renders a multi-line result in ONE `pre-line` cell (G9-9A spec
-    D6), so PluginAmps.vue clamps LINES within a cell rather than dropping
-    whole rows -- "budget-amps-truncated" gives the solver a natural amps
-    height of 10 (five two-line AMPS) and a bodyHeight of 8, which
-    `planRightColumn()` truncates to `rowBudget.amps == 4` (confirmed by
-    calling it directly, not predicted): 3 content lines plus the marker.
+def test_a_tall_amps_block_is_never_truncated():
+    """Issue #3911: the solver no longer budgets amps. "budget-amps-truncated"
+    (five two-line AMPS, a bodyHeight of 8 rows, which used to truncate it
+    to 3 content lines plus a `+N lines` marker) now renders every result
+    line, and no `rowBudget.amps` quota exists.
     """
     payload = _run_render_probe("budget-amps-truncated")
-    assert payload["rowBudget"]["amps"] == 4, f"got {payload['rowBudget']!r}"
+    assert "amps" not in payload["rowBudget"], f"got {payload['rowBudget']!r}"
     rows = payload["pluginRowGroups"]["amps"][0]
-    text = rows[-1][-1]
-    assert text.rstrip().endswith("lines"), f"got {text!r}"
-    assert text.strip() == "… +7 lines", f"got {text!r}"
+    texts = [row[-1] for row in rows]
+    assert not any("lines" in text and "+" in text for text in texts), f"got {texts!r}"
+    assert texts == [f"line{i}a\nline{i}b" for i in range(5)], f"got {texts!r}"
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="node not available")
+def test_containers_max_display_caps_the_block():
+    """`payload.max_display` (a positive int) caps the containers block in
+    payload order, whatever the viewport allows (issue #3911).
+    """
+    for scenario in ("containers-max-display", "containers-max-display-unmeasured"):
+        payload = _run_render_probe(scenario)
+        rows = _table_rows(payload, "containers", len(payload["pluginHeaderCells"]["containers"]))
+        names = [cell for row in rows for cell in row if cell.startswith("container")]
+        assert names == [f"container{i}" for i in range(5)], f"{scenario}: got {rows!r}"
+        # The TUI's truncation counter (containers/render_curses.py:288).
+        headers = payload["pluginHeaderCells"]["containers"]
+        assert "CONTAINER 5/12" in headers, f"{scenario}: got {headers!r}"
+    # The caller cap: the solver is asked for 5 containers, not 12, so the
+    # cap frees the other rows for the rest of the column.
+    tall = _run_render_probe("containers-max-display")
+    assert tall["rowBudget"]["containers"] == 5, f"got {tall['rowBudget']!r}"
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="node not available")
+def test_vms_max_display_caps_the_block():
+    """The vms twin of the containers cap, with no row budget to help."""
+    payload = _run_render_probe("vms-max-display-unmeasured")
+    names = [cell for cell in (c["text"] for c in payload["pluginTableCells"]["vms"]) if cell.startswith("vm")]
+    assert names == ["vm0", "vm1", "vm2"], f"got {names!r}"
+    # The TUI's truncation counter (vms/render_curses.py:177).
+    headers = payload["pluginHeaderCells"]["vms"]
+    assert "VM 3/10" in headers, f"got {headers!r}"
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="node not available")
+def test_an_untruncated_workload_header_shows_only_its_title():
+    """No cap, no budget cut: no counter (the TUI only adds it when cut)."""
+    payload = _run_render_probe("budget-many-containers")
+    headers = payload["pluginHeaderCells"]["containers"]
+    assert "CONTAINER" in headers, f"got {headers!r}"
+    assert not any(h.startswith("CONTAINER ") for h in headers), f"got {headers!r}"
+    vms_headers = _run_render_probe("vms")["pluginHeaderCells"]["vms"]
+    assert "VM" in vms_headers, f"got {vms_headers!r}"
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="node not available")
+def test_workloads_are_not_capped_by_the_row_budget():
+    """Issue #3911: with no alert and a tall viewport, 30 containers all render
+    (the solver no longer caps the workloads at a nominal 20).
+    """
+    payload = _run_render_probe("budget-many-containers")
+    assert payload["rowBudget"]["containers"] == 30, f"got {payload['rowBudget']!r}"
+    rows = _table_rows(payload, "containers", len(payload["pluginHeaderCells"]["containers"]))
+    assert len(rows) == 30, f"got {len(rows)} rows"
 
 
 # -------------------------------------------------------- vms TUI parity (G9-9A Task 3)
@@ -2640,24 +2773,25 @@ def test_a_truncated_amps_block_keeps_a_marker_line():
 @pytest.mark.skipif(shutil.which("node") is None, reason="node not available")
 def test_vms_renders_the_tui_columns_and_rows():
     """vms/render_curses.py:83-155. Engine shown (two engines), LOAD
-    shown (load_1min present), MEM and MAX in ONE cell, a missing value as
+    shown (load_1min present), MEM and /MAX in two cells, a missing value as
     `-` (spec divergence 5, `format.js` MISSING) -- never `_`.
     """
     payload = _run_render_probe("vms")
     assert payload["pluginHeaderCells"].get("vms") == [
         "Engine",
-        "Name",
+        "VM",
         "Status",
         "Core",
         "CPU%",
-        "MEM/MAX",
+        "MEM",
+        "/MAX",
         "LOAD 1/5/15min",
         "Release",
     ], f"got {payload['pluginHeaderCells'].get('vms')!r}"
-    rows = _table_rows(payload, "vms", 8)
+    rows = _table_rows(payload, "vms", 9)
     assert rows == [
-        ["virsh", "builder", "running", "4", "12.5%", "2.00G/4.00G", "0.5/0.7/1.2", "24.04"],
-        ["multipass", "sandbox", "stopped", "2", "-", "-/-", "0.0/0.0/0.0", "-"],
+        ["virsh", "builder", "running", "4", "12.5%", "2.00G", "/4.00G", "0.5/0.7/1.2", "24.04"],
+        ["multipass", "sandbox", "stopped", "2", "-", "-", "/-", "0.0/0.0/0.0", "-"],
     ], f"got {rows!r}"
 
 
@@ -2669,26 +2803,27 @@ def test_vms_hides_engine_and_load_when_the_data_makes_them_irrelevant():
     """
     payload = _run_render_probe("vms-one-engine")
     assert payload["pluginHeaderCells"].get("vms") == [
-        "Name",
+        "VM",
         "Status",
         "Core",
         "CPU%",
-        "MEM/MAX",
+        "MEM",
+        "/MAX",
         "Release",
     ], f"got {payload['pluginHeaderCells'].get('vms')!r}"
 
 
 @pytest.mark.skipif(shutil.which("node") is None, reason="node not available")
 def test_vms_colours_cpu_and_memory_from_levels_and_never_the_status():
-    """CPU% takes `cpu_time`'s tier, MEM/MAX takes `memory_percent`'s, and
+    """CPU% takes `cpu_time`'s tier, MEM takes `memory_percent`'s, and
     `status` keeps its own mapping -- the TUI never reads `_levels` for it
     (vms/render_curses.py `_status_role`). Tiers are observable only on
     the value <span> inside each <td> (`pluginValueClasses` holds each
     <td>'s OWN class -- see `_tier_classes` and
     `test_a_table_value_carries_its_tier_on_the_text_not_the_cell`), so this
     reads `pluginTableCells` like the fs/amps tier tests do. Row 0
-    (builder): engine=0, name=1, status=2, core=3, cpu%=4, mem/max=5,
-    load=6, release=7. `builder`'s `_levels` entry carries no `status`
+    (builder): engine=0, name=1, status=2, core=3, cpu%=4, mem=5,
+    /max=6, load=7, release=8. `builder`'s `_levels` entry carries no `status`
     field, so a `status` class here can only have come from the component's
     OWN `_STATUS_ROLE` mirror (G9-9A fix wave item 1), never from `_levels`.
     """
@@ -2705,12 +2840,12 @@ def test_vms_colours_cpu_and_memory_from_levels_and_never_the_status():
 @pytest.mark.skipif(shutil.which("node") is None, reason="node not available")
 def test_vms_gives_an_unmapped_status_no_colour():
     """`stopped` is not in vms's `_STATUS_ROLE` mirror (only running/
-    starting/restarting/delayed shutdown are), so row 1 (sandbox, cells[10])
+    starting/restarting/delayed shutdown are), so row 1 (sandbox, cells[11])
     must render with no tier class -- the TUI's `ColorRole.DEFAULT` paints
     nothing for an unclassified status, and the WebUI must match."""
     payload = _run_render_probe("vms")
     cells = payload["pluginTableCells"]["vms"]
-    assert _tier_classes(cells[10]["value"]) == set(), cells[10]
+    assert _tier_classes(cells[11]["value"]) == set(), cells[11]
 
 
 @pytest.mark.skipif(shutil.which("node") is None, reason="node not available")
@@ -2808,6 +2943,24 @@ def test_containers_shows_the_placeholder_for_every_missing_value():
     row = _table_rows(payload, "containers", 14)[1]
     assert "_" not in " ".join(row), f"got {row!r}"
     assert row[4] == "-", f"uptime must be the placeholder, got {row!r}"
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="node not available")
+def test_containers_panel_survives_a_container_with_incomplete_stats():
+    """#3782: an `unhealthy` container returning empty stats, or no `status`
+    at all, threw `toLowerCase` of undefined and the whole panel vanished.
+    Every row must still render, with the placeholder for what is missing,
+    and `unhealthy` must keep its critical colour."""
+    payload = _run_render_probe("containers-incomplete-stats")
+    # One engine only: Engine is hidden, so 13 cells per row (Pod, CONTAINER, Status, ...).
+    rows = _table_rows(payload, "containers", 13)
+    assert [row[1] for row in rows] == ["web", "seerr", "ghost"], f"got {rows!r}"
+    seerr, ghost = rows[1], rows[2]
+    assert seerr[2] == "unhealthy", f"got {seerr!r}"
+    assert seerr[4] == "-" and seerr[7:11] == ["-"] * 4, f"got {seerr!r}"
+    assert ghost[2] == "-", f"got {ghost!r}"
+    cells = payload["pluginTableCells"]["containers"]
+    assert _tier_classes(cells[13 + 2]["value"]) == {"gl-level-critical"}, cells[15]
 
 
 @pytest.mark.skipif(shutil.which("node") is None, reason="node not available")
@@ -3102,15 +3255,15 @@ def _alert_title(payload):
 
 
 def _alert_rows(payload):
-    """The rendered alert grid's <td> cells, grouped by row (6 columns:
-    glyph, TIME, DURATION, TARGET, TOP PROCESSES, LEVEL)."""
+    """The rendered alert grid's <td> cells, grouped by row (7 columns:
+    glyph, TIME, DURATION, STATE, TARGET, TOP PROCESSES, LEVEL)."""
     cells = payload["pluginTableCells"].get("alert", [])
-    return [cells[i : i + 6] for i in range(0, len(cells), 6)]
+    return [cells[i : i + 7] for i in range(0, len(cells), 7)]
 
 
 @pytest.mark.skipif(shutil.which("node") is None, reason="node not available")
 def test_the_alert_grid_renders_the_tui_columns():
-    """curses_renderer.py:1004-1062 -- glyph, TIME, DURATION, TARGET, TOP
+    """curses_renderer.py:836-873 -- glyph, TIME, DURATION, STATE, TARGET, TOP
     PROCESSES, LEVEL, in that order. This scenario carries no block-width
     fixture, so the block is "unmeasurable" (degrade.js's `fits()` reads a
     zero clientWidth as "cannot measure" and never degrades on it) and every
@@ -3118,7 +3271,7 @@ def test_the_alert_grid_renders_the_tui_columns():
     its siblings below for the width cascade itself."""
     payload = _run_render_probe("alert")
     header = payload["pluginHeaderCells"]["alert"]
-    assert header[1:] == ["TIME", "DURATION", "TARGET", "TOP PROCESSES", "LEVEL"]
+    assert header[1:] == ["TIME", "DURATION", "STATE", "TARGET", "TOP PROCESSES", "LEVEL"]
     # The glyph column's header is BLANK, like the terminal's
     # (curses_renderer.py:818): the title is a full-width line of its own
     # above the grid, not the first <th>. ALERT_INCIDENTS_FIXTURE has 3
@@ -3128,8 +3281,19 @@ def test_the_alert_grid_renders_the_tui_columns():
 
 
 @pytest.mark.skipif(shutil.which("node") is None, reason="node not available")
+def test_the_alert_title_counts_are_a_link_to_the_full_list():
+    """The row budget caps the grid, so the "N ongoing · M resolved" counts in
+    the title are a button opening an overlay with every incident. Its text is
+    the counts alone, `ALERTS` stays plain text beside it."""
+    payload = _run_render_probe("alert")
+    assert payload["pluginTitleButton"].get("alert") == "3 ongoing · 2 resolved", (
+        f"got {payload['pluginTitleButton']!r}"
+    )
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="node not available")
 def test_only_an_ongoing_incident_colours_its_level():
-    """curses_renderer.py:1056 -- a resolved incident's LEVEL goes neutral
+    """curses_renderer.py:869-872 -- a resolved incident's LEVEL goes neutral
     so colour there means "still happening"; the glyph keeps the level
     colour regardless, so the severity reached stays readable either way.
     Fixture row 0 is ongoing+prominent+critical, row 2 is resolved+warning,
@@ -3139,7 +3303,7 @@ def test_only_an_ongoing_incident_colours_its_level():
     rows = _alert_rows(payload)
     assert len(rows) == 5, f"expected the five fixture incidents, got {rows!r}"
 
-    ongoing_level = rows[0][5]
+    ongoing_level = rows[0][6]
     assert "gl-level-critical" in (ongoing_level["value"] or ""), f"got {ongoing_level!r}"
     assert "gl-prominent" in (ongoing_level["value"] or ""), (
         f"the prominent badge belongs on LEVEL in the browser: {ongoing_level!r}"
@@ -3151,7 +3315,7 @@ def test_only_an_ongoing_incident_colours_its_level():
     # hand-rolled <table> on its own code path, so it needs its own check.
     assert _tier_classes(ongoing_level["cell"]) == set(), f"got {ongoing_level!r}"
 
-    resolved_level = rows[2][5]
+    resolved_level = rows[2][6]
     assert "gl-level" not in (resolved_level["value"] or ""), (
         f"a resolved incident's LEVEL must go neutral: {resolved_level!r}"
     )
@@ -3178,10 +3342,18 @@ def test_a_resolved_incident_keeps_its_prominent_badge_without_colour():
     """
     payload = _run_render_probe("alert")
     rows = _alert_rows(payload)
-    resolved_prominent = rows[3][5]
+    resolved_prominent = rows[3][6]
     classes = (resolved_prominent["value"] or "").split()
     assert "gl-alert-resolved-prominent" in classes, f"got {resolved_prominent!r}"
     assert "gl-level-critical" not in classes, f"resolved drops the tier hue: {resolved_prominent!r}"
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="node not available")
+def test_the_alert_state_column_reads_ongoing_or_resolved():
+    """ALERT_INCIDENTS_FIXTURE has 3 ongoing (rows 0, 1, 4) and 2 resolved
+    (rows 2, 3); STATE is the 4th <td>, between DURATION and TARGET."""
+    rows = _alert_rows(_run_render_probe("alert"))
+    assert [row[3]["text"] for row in rows] == ["ongoing", "ongoing", "resolved", "resolved", "ongoing"]
 
 
 @pytest.mark.skipif(shutil.which("node") is None, reason="node not available")
@@ -3302,13 +3474,13 @@ def test_the_alert_target_column_takes_its_natural_width():
     """
     payload = _run_render_probe("alert")
     rows = _alert_rows(payload)
-    natural = max(len(row[3]["text"]) for row in rows)
+    natural = max(len(row[4]["text"]) for row in rows)
     assert natural > 12, f"the fixture no longer exercises a target past the floor: {natural}"
-    # GLYPH, TIME, DURATION, TARGET, TOP (width-less), LEVEL -- TARGET is the
-    # fourth <col>, and every <col> box carries COL_SEPARATOR on top of its
+    # GLYPH, TIME, DURATION, STATE, TARGET, TOP (width-less), LEVEL -- TARGET is the
+    # fifth <col>, and every <col> box carries COL_SEPARATOR on top of its
     # content width.
     widths = payload["pluginColWidths"]["alert"]
-    assert widths[3] == f"calc({natural + 2} * var(--gl-col))", f"got {widths!r} for a {natural}-character target"
+    assert widths[4] == f"calc({natural + 2} * var(--gl-col))", f"got {widths!r} for a {natural}-character target"
 
 
 @pytest.mark.skipif(shutil.which("node") is None, reason="node not available")
@@ -3323,8 +3495,10 @@ def test_the_alert_grid_drops_top_processes_first():
 
 
 @pytest.mark.skipif(shutil.which("node") is None, reason="node not available")
-def test_the_alert_grid_drops_level_then_duration():
+def test_the_alert_grid_drops_state_then_level_then_duration():
     headers = _run_render_probe("alert-narrow-two-notches")["pluginHeaderCells"].get("alert") or []
+    assert "STATE" not in headers and "LEVEL" in headers, f"got {headers!r}"
+    headers = _run_render_probe("alert-narrow-three-notches")["pluginHeaderCells"].get("alert") or []
     assert "LEVEL" not in headers and "DURATION" in headers, f"got {headers!r}"
     headers = _run_render_probe("alert-narrowest")["pluginHeaderCells"].get("alert") or []
     assert "DURATION" not in headers and "TARGET" in headers, f"got {headers!r}"
@@ -3334,9 +3508,11 @@ def test_the_alert_grid_drops_level_then_duration():
 def test_the_alert_block_honours_its_row_budget():
     """AppShell.refitVertical()'s row_budget.js solver (Task 4) hands this
     block a quota through `rowBudget` (provide()/inject) -- `budget-short`'s
-    cramped viewport shrinks the alert ladder below ALERT_INCIDENTS_FIXTURE's
-    5 incidents, exactly as it does for processlist's own 30 rows
-    (test_the_row_budget_caps_the_process_block).
+    cramped viewport (12 rows) shrinks the alert block below
+    ALERT_INCIDENTS_FIXTURE's 5 incidents, down to its 3 ongoing ones, as the
+    short viewport does for processlist's own 30 rows
+    (test_the_row_budget_caps_the_process_block). At 14 rows the 5 incidents
+    still fit, which would make the assertions below vacuous.
 
     Also pins the title's ongoing/resolved counts to the UNBUDGETED incident
     set: `rows` is capped to the quota, but `titleText()` must keep counting
@@ -3541,7 +3717,7 @@ def test_command_survives_the_full_processlist_cascade():
 def test_the_row_budget_caps_the_process_block():
     """AppShell.refitVertical()'s row_budget.js solver (Task 4) hands this
     block a quota through `rowBudget` (provide()/inject, AppShell.vue:114-126)
-    -- `budget-short`'s cramped viewport shrinks the ladder below the
+    -- `budget-short`'s cramped viewport shrinks the row budget below the
     fixture's 30 rows."""
     payload = _run_render_probe("budget-short")
     rows = payload["pluginRowGroups"]["processlist"][0]
@@ -3633,6 +3809,17 @@ def test_the_column_box_reserves_the_separator_inside_it():
         assert declared == f"calc({expected} * var(--gl-col))", (
             f"{key}: got {declared!r}, expected content ({content_widths[key]}) + {separator} separator = {expected}"
         )
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="node not available")
+def test_processlist_colours_only_the_matching_user_value():
+    payload = _run_render_probe("processlist-wide")
+    headers = payload["pluginColumnHeaders"]["processlist"]
+    cells = payload["pluginTableCells"]["processlist"]
+    user = headers.index("USER")
+    assert _tier_classes(cells[user]["value"]) == {"gl-level-warning"}
+    assert not _tier_classes(cells[user]["cell"])
+    assert not _tier_classes(cells[len(headers) + user]["value"])
 
 
 @pytest.mark.skipif(shutil.which("node") is None, reason="node not available")
@@ -3870,15 +4057,17 @@ def test_the_registry_holds_all_32_plugins():
 
 
 @pytest.mark.skipif(shutil.which("node") is None, reason="node not available")
-def test_a_tall_viewport_grows_the_process_block_past_its_nominal():
+def test_a_tall_viewport_grows_the_process_block_to_every_process():
+    """No nominal ceiling any more (issue #3911): with room to spare, the
+    process block absorbs every free row, up to all 30 fixture processes."""
     payload = _run_render_probe("budget-tall")
-    assert payload["rowBudget"]["processlist"] > 20, f"got {payload['rowBudget']!r}"
+    assert payload["rowBudget"]["processlist"] == 30, f"got {payload['rowBudget']!r}"
 
 
 @pytest.mark.skipif(shutil.which("node") is None, reason="node not available")
 def test_a_short_viewport_shrinks_it():
     payload = _run_render_probe("budget-short")
-    assert payload["rowBudget"]["processlist"] < 20, f"got {payload['rowBudget']!r}"
+    assert payload["rowBudget"]["processlist"] == 9, f"got {payload['rowBudget']!r}"
 
 
 @pytest.mark.skipif(shutil.which("node") is None, reason="node not available")
@@ -3903,7 +4092,7 @@ def test_a_second_tick_rebudgets_against_its_own_alert_state():
     tick 2 sees five ONGOING ones. row_budget.js's `floorAlerts` reserves
     rows for an ongoing incident out of the SAME shared pool `processlist`
     draws from, so the two ticks' correct budgets are visibly different:
-    tick 1 -> `{processlist: 9, alert: 3}`, tick 2 -> `{processlist: 3,
+    tick 1 -> `{processlist: 9, alert: 0}`, tick 2 -> `{processlist: 3,
     alert: 5}` (both hand-verified by calling `planRightColumn()` directly
     with the matching inputs).
 
@@ -3918,7 +4107,7 @@ def test_a_second_tick_rebudgets_against_its_own_alert_state():
     inside `tick()`, so tick 2 would read `this.results.alert` as it stood
     at the END of tick 1 -- still tick 1's zero-incident envelope, since
     tick 2's own fetch had not yet landed -- and produce tick 1's budget
-    again: `{processlist: 9, alert: 3}`. This test asserts the FIXED value;
+    again: `{processlist: 9, alert: 0}`. This test asserts the FIXED value;
     it was run against the reverted ordering and confirmed to fail with
     exactly that stale value (see the fix round 3 report for both outputs).
     """
@@ -3929,7 +4118,7 @@ def test_a_second_tick_rebudgets_against_its_own_alert_state():
         "processlist": 3,
         "programlist": 3,
         "alert": 5,
-    }, f"got {payload['rowBudget']!r} -- {{'processlist': 9, 'alert': 3, ...}} is tick 1's STALE value"
+    }, f"got {payload['rowBudget']!r} -- {{'processlist': 9, 'alert': 0, ...}} is tick 1's STALE value"
 
 
 @pytest.mark.skipif(shutil.which("node") is None, reason="node not available")
@@ -3978,7 +4167,7 @@ def test_a_block_with_neither_new_input_renders_its_table_unchanged():
 @pytest.mark.skipif(shutil.which("node") is None, reason="node not available")
 def test_a_workload_block_honours_its_row_quota():
     """The solver splits a shared pool between vms and containers
-    (`_split_workloads`, curses_renderer.py:923-942). Nothing consumed that
+    (`_split_workloads`, curses_renderer.py:945-964). Nothing consumed that
     split before this task, so the solver reserved rows the browser then
     overspent."""
     payload = _run_render_probe("budget-workloads-capped")
@@ -3987,8 +4176,8 @@ def test_a_workload_block_honours_its_row_quota():
 
 @pytest.mark.skipif(shutil.which("node") is None, reason="node not available")
 def test_a_zero_quota_hides_the_block_header_included():
-    """Ladder steps g and l make a block VANISH, and `cost()` charges it zero
-    rows (curses_renderer.py:1035-1044). A header row left on screen is one
+    """Step l makes a block VANISH, and `cost()` charges it zero
+    rows (curses_renderer.py:1057-1059). A header row left on screen is one
     row the solver did not budget."""
     payload = _run_render_probe("budget-processlist-zeroed")
     assert payload["rowBudget"]["processlist"] == 0
@@ -4002,15 +4191,15 @@ def test_the_vms_block_honours_its_own_row_quota_alongside_containers():
     cannot tell "the block reads its own quota" apart from "the block was
     never at risk of overflowing". `budget-workloads-both-capped` populates
     BOTH blocks (10 vms, 30 containers) under the same cramped viewport, so
-    `_split_workloads`'s max-min fairness rule (curses_renderer.py:923-942)
+    `_split_workloads`'s max-min fairness rule (curses_renderer.py:945-964)
     actually has two competing blocks to divide a pool between -- confirmed
-    against `planRightColumn()` directly: `{vms: 3, containers: 2, ...}`,
-    neither the full count nor an even half, which an even-split or
-    vms-ignored implementation could not produce by accident.
+    against `planRightColumn()` directly: `{vms: 4, containers: 3, ...}`,
+    neither the full count nor an even half (the odd row goes to vms), which
+    an even-split or vms-ignored implementation could not produce by accident.
     """
     payload = _run_render_probe("budget-workloads-both-capped")
-    assert payload["rowBudget"]["vms"] == 3, f"got {payload['rowBudget']!r}"
-    assert payload["rowBudget"]["containers"] == 2, f"got {payload['rowBudget']!r}"
+    assert payload["rowBudget"]["vms"] == 4, f"got {payload['rowBudget']!r}"
+    assert payload["rowBudget"]["containers"] == 3, f"got {payload['rowBudget']!r}"
     assert len(payload["pluginRowGroups"]["vms"][0]) == payload["rowBudget"]["vms"]
     assert len(payload["pluginRowGroups"]["containers"][0]) == payload["rowBudget"]["containers"]
 
@@ -4146,8 +4335,8 @@ def test_the_help_overlay_renders_every_bound_key():
         if "hide" in spec or "sort" in spec or spec.get("group") == "TOGGLE VIEW"
     }
     # One row per bound key (24 SHOW/HIDE + 12 TOGGLE VIEW + 8 SORT
-    # PROCESSES), plus `h` itself.
-    assert len(rendered) == len(bound) + 1 == 45
+    # PROCESSES), plus `H` and `h` itself.
+    assert len(rendered) == len(bound) + 2 == 46
 
     joined = " ".join(rendered)
     for key, desc in bound.items():
@@ -4262,38 +4451,6 @@ def test_an_untouched_toggle_still_follows_the_server():
     args = _run_render_probe("quicklook-full", "1")["effectiveArgs"]
     assert args["percpu"] is False, "`1` flipped the server's percpu=True"
     assert args["full_quicklook"] is True, "`4` was never pressed; it must still follow the server"
-
-
-@pytest.mark.skipif(shutil.which("node") is None, reason="node not available")
-def test_the_footer_offers_hotkeys_before_github():
-    """The keys are otherwise undiscoverable: nothing on the page says `h`
-    exists. The link sits before GitHub, where a reader looking for what this
-    page can do finds it before the external links."""
-    about = _run_render_probe("default")["footerAbout"]
-    assert "Hotkeys" in about, about
-    assert about.index("Hotkeys") < about.index("GitHub")
-    # It is the first thing after the version, not buried at the end.
-    assert about[1] == "Hotkeys", about
-
-
-@pytest.mark.skipif(shutil.which("node") is None, reason="node not available")
-def test_the_footer_link_opens_the_same_overlay_as_h():
-    """Both go through `toggleHelp()`, so the overlay they raise is the same
-    one. Asserted on the RENDERED rows, not just the flag.
-
-    NOTE on what this does and does not cover: the probe drives the method,
-    because its fake document dispatches no events, so it cannot see the
-    button's `@click` binding. That the button is bound to `toggleHelp` rather
-    than setting `showHelp` itself is pinned in test_webui_tokens.py
-    (`test_the_footer_hotkeys_control_is_a_button_dressed_as_a_link`). The two
-    tests together are the coverage; neither is sufficient alone.
-    """
-    by_click = _run_render_probe("default", "click:hotkeys")
-    by_key = _run_render_probe("default", "h")
-
-    assert by_click["showHelp"] is True
-    assert by_click["helpRows"] == by_key["helpRows"]
-    assert by_click["helpRows"], "vacuous: the overlay rendered no rows"
 
 
 @pytest.mark.skipif(shutil.which("node") is None, reason="node not available")
@@ -4660,9 +4817,9 @@ def test_containers_underline_the_live_process_key():
 
 @pytest.mark.skipif(shutil.which("node") is None, reason="node not available")
 def test_vms_underline_the_live_process_key():
-    """vms/render_curses.py `_HEADER_SORT_FIELD`: Name <-> name."""
+    """vms/render_curses.py `_HEADER_SORT_FIELD`: VM <-> name."""
     payload = _run_render_probe("vms-sorted-live")
-    assert _sorted_headers(payload, "vms") == ["Name"]
+    assert _sorted_headers(payload, "vms") == ["VM"]
 
 
 @pytest.mark.skipif(shutil.which("node") is None, reason="node not available")
@@ -4671,3 +4828,156 @@ def test_a_sort_key_posts_to_the_sort_route():
     locally: the sort is the server's, shared by every viewer."""
     payload = _run_render_probe("processlist", keys="m,a")
     assert payload["posts"] == ["api/5/processes/sort/memory_percent", "api/5/processes/sort/auto"]
+
+
+# ------------------------------------------------------- the LLM report
+
+
+_LLM_REPORT = (
+    "Summary: The backup job saturates the CPU.\n1. Overall health status: Degraded\n2. Root cause: the backup job."
+)
+
+
+def _llm_heading(age: str) -> str:
+    """The window's heading for the fixture's report (of another day: its date shows)."""
+    from datetime import datetime
+
+    stamp = datetime.fromisoformat("2026-01-02T10:04:05+00:00").astimezone().strftime("%Y-%m-%d %H:%M")
+    return f"Generated at {stamp}, {age} ago, by claude-haiku-4-5"
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="node not available")
+def test_the_alert_line_ends_with_the_llm_report_button():
+    """While the llm_reporter plugin is enabled (it is in /api/5/all), the
+    alert title ends with `· AI report`, beside its unchanged <h2>."""
+    payload = _run_render_probe("llm-idle")
+    assert _alert_title(payload) == "ALERTS  3 ongoing · 2 resolved", f"got {_alert_title(payload)!r}"
+    assert payload["alertLlmButton"] == "· AI report"
+    assert payload["llmWindow"] is None, "the window opens on a click only"
+    assert not any("llm_reporter" in path for path in payload["posts"]), "no request without a click"
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="node not available")
+def test_the_no_alert_line_ends_with_the_llm_report_button():
+    text = _run_render_probe("llm-idle-empty")["pluginText"]["alert"]
+    assert text.startswith("ALERT (no alert detected)"), f"got {text!r}"
+    assert text.endswith("· AI report"), f"got {text!r}"
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="node not available")
+def test_no_llm_report_button_while_the_plugin_is_disabled():
+    assert _run_render_probe("default")["alertLlmButton"] is None
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="node not available")
+def test_the_button_requests_a_report_and_opens_its_window():
+    """Inside min_interval, the server answers the previous report: the window
+    shows it with its time, age and model, and when a new one can be asked."""
+    payload = _run_render_probe("llm-idle", "click:llm")
+    assert payload["posts"] == ["api/5/llm_reporter/request"]
+    window = payload["llmWindow"]
+    assert window is not None, "the LLM report window did not open"
+    assert [line["text"] for line in window["lines"]] == [
+        _llm_heading("25 s"),
+        "A new report can be requested in 35 s.",
+    ]
+    assert "gl-header" in window["lines"][0]["className"]
+    assert window["reportText"] == _LLM_REPORT
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="node not available")
+def test_h_requests_a_report_like_the_button():
+    """The TUI's `H`, in the browser: the same request, the same window."""
+    pressed = _run_render_probe("llm-idle", "H")
+    assert pressed["posts"] == ["api/5/llm_reporter/request"]
+    assert pressed["llmWindow"] is not None, "H did not open the window"
+    assert pressed["llmWindow"] == _run_render_probe("llm-idle", "click:llm")["llmWindow"]
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="node not available")
+def test_h_closes_the_window_as_in_the_tui():
+    """Whichever opened it; closing asks for nothing."""
+    closed = _run_render_probe("llm-idle", "H,H")
+    assert closed["llmWindow"] is None
+    assert closed["posts"] == ["api/5/llm_reporter/request"]
+    assert _run_render_probe("llm-idle", "click:llm,H")["llmWindow"] is None
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="node not available")
+def test_h_does_nothing_while_the_plugin_is_disabled():
+    payload = _run_render_probe("default", "H")
+    assert payload["llmWindow"] is None
+    assert not any("llm_reporter" in path for path in payload["posts"])
+    assert payload["userHidden"] == []
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="node not available")
+def test_the_help_overlay_lists_h_as_the_tui_does():
+    """In MISCELLANEOUS, before `h`, with the TUI's description, whether or not
+    the plugin is on: like every other key, as in the TUI's help."""
+    from glances.outputs.glances_curses import Tui
+
+    expected = [f"H{Tui._HOTKEYS['H']['desc']}", "hShow / hide this help"]
+    for scenario in ("llm-idle", "default"):
+        rows = _run_render_probe(scenario, "h")["helpRows"]
+        assert rows[-2:] == expected, (scenario, rows[-2:])
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="node not available")
+def test_the_window_shows_the_request_over_an_older_payload():
+    """/api/5/all still holds the state from before the request (revision 2):
+    the request's answer (revision 3) wins, and the old report is not shown."""
+    window = _run_render_probe("llm-stale", "click:llm")["llmWindow"]
+    assert [line["text"] for line in window["lines"]] == ["Generating the report with claude-haiku-4-5…"]
+    assert window["reportText"] is None
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="node not available")
+def test_the_window_says_a_request_waits_for_the_startup():
+    window = _run_render_probe("llm-starting", "click:llm")["llmWindow"]
+    assert [line["text"] for line in window["lines"]] == ["Waiting for the end of Glances' startup…"]
+    assert window["reportText"] is None
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="node not available")
+def test_the_window_puts_the_error_first_and_keeps_the_previous_report():
+    window = _run_render_probe("llm-error", "click:llm")["llmWindow"]
+    assert [line["text"] for line in window["lines"]] == [
+        "The LLM call failed: see the Glances log.",
+        _llm_heading("2 h"),
+        "A new report can be requested in 35 s.",
+    ]
+    assert "gl-level-warning" in window["lines"][0]["className"]
+    assert window["reportText"] == _LLM_REPORT
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="node not available")
+def test_the_window_says_why_a_request_failed():
+    """A server answering an error: said first, over the state /api/5/all holds."""
+    window = _run_render_probe("llm-request-fails", "click:llm")["llmWindow"]
+    texts = [line["text"] for line in window["lines"]]
+    assert texts[0] == "The request failed: api/5/llm_reporter/request: HTTP 500"
+    assert "gl-level-warning" in window["lines"][0]["className"]
+    assert texts[1:] == [_llm_heading("25 s"), "A new report can be requested in 35 s."]
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="node not available")
+def test_outputs_left_menu_orders_and_filters_the_left_sidebar():
+    """`[outputs] left_menu` controls which left-slot plugins render and in what order."""
+    payload = _run_render_probe("left-menu-custom")
+    assert payload["slots"]["left"] == ["sensors", "diskio", "fs", "network"]
+    assert "now" in payload["slots"]["header-right"]
+    assert "ports" not in payload["pluginNames"]
+
+    # Hotkey '2' still hides and restores the configured left sidebar cleanly.
+    hidden = _run_render_probe("left-menu-custom", "2")
+    assert "left" not in hidden["slots"]
+    restored = _run_render_probe("left-menu-custom", "2,2")
+    assert restored["slots"]["left"] == ["sensors", "diskio", "fs", "network"]
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="node not available")
+def test_outputs_left_menu_omits_left_slot_when_nothing_matches():
+    payload = _run_render_probe("left-menu-empty-match")
+    assert "left" not in payload["slots"]
+    assert "processlist" in payload["slots"]["right"]

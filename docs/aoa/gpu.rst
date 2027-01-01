@@ -9,16 +9,26 @@ For the moment, following GPU are supported:
 - NVidia Jetson / Tegra integrated GPU (NVML reports the device but not its
   telemetry, so usage and temperature are read from Tegra sysfs)
 - AMD (only on Linux Operating system with kernel 5.14 or higher)
-- Intel (only on Linux Operating system)
+- Intel (only on Linux Operating system; drivers: i915, xe)
 - ARM (only on Linux Operating system with kernel 6.0 or higher;
   drivers: msm/Adreno, Panfrost, Panthor, v3d, Lima, Etnaviv)
 
 The GPU stats are shown as a percentage of value and for the configured
 refresh time. It displays:
 
-- GPU usage (NVidia, AMD and ARM) or frequency (Intel)
-- memory consumption (NVidia, AMD, and ARM when exposed by fdinfo)
-- temperature (if available)
+- GPU usage (NVidia, AMD, ARM and Intel) or frequency (Intel fallback on the
+  first sample, or when ``/proc/*/fdinfo`` cannot be fully read, for example
+  without permission to inspect other users' processes)
+- memory consumption (NVidia, AMD, ARM and Intel when exposed by fdinfo)
+- temperature (if available, and not already displayed by the sensors
+  plugin)
+
+.. note::
+    For Intel, discrete GPUs are measured against the size of their
+    prefetchable PCI memory aperture, which equals the video memory only when
+    resizable BAR is enabled. Without it, the memory is not shown once the
+    resident memory exceeds the aperture. Integrated GPUs are measured
+    against the system memory. The ``xe`` driver is untested.
 
 .. note::
     For ``panthor`` and ``panfrost``, per-engine sampling
@@ -41,6 +51,31 @@ per-GPU view and the mean view (above):
 .. note::
     You can also start Glances with the ``--meangpu`` option to display
     the mean view by default.
+
+The temperature of AMD and Intel cards is read from hwmon, so the
+:ref:`sensors <sensors>` plugin already displays it: the GPU plugin does not
+repeat it. NVIDIA (NVML, Tegra) and ARM cards keep their temperature in the GPU
+plugin. To hide it for every card:
+
+.. code-block:: ini
+
+    [gpu]
+    hide_temperature=True
+
+or to show it for every card, AMD and Intel included:
+
+.. code-block:: ini
+
+    [gpu]
+    hide_temperature=False
+
+The temperature stays available in the API and in the exports, and its
+thresholds still apply.
+
+.. note::
+    Reading the temperature of a discrete Intel GPU wakes it up. When the card
+    can suspend (runtime power management), its temperature is read every 30
+    seconds at most, and is not available while the card is suspended.
 
 You can change the threshold limits in the configuration file:
 

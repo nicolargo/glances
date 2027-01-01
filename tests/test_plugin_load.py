@@ -110,6 +110,17 @@ async def test_update_swallows_loadavg_oserror(store, config):
     assert "min1" not in payload
 
 
+async def test_update_swallows_loadavg_runtimeerror(store, config):
+    """psutil raises RuntimeError on Windows when the performance counters are disabled (#2045)."""
+    plugin = PluginModel(store, config)
+    error = RuntimeError("PdhAddEnglishCounterW failed. Performance counters may be disabled.")
+    with patch("glances.plugins.load.model.psutil.getloadavg", side_effect=error):
+        await plugin.update()
+    payload = store.get("load")
+    assert payload is not None
+    assert "min1" not in payload
+
+
 # ---------------------------------------------------------- _levels (per-core normalization)
 
 

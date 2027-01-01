@@ -73,7 +73,7 @@ def parse_columns(text: str) -> list[Column]:
     """`system:hr_name,sensors:value:Ambient` -> columns. A malformed entry is skipped with a warning."""
     columns = []
     for raw in text.split(","):
-        parts = [p.strip() for p in raw.split(":")]
+        parts = [p.strip() for p in raw.split(":", 2)]  # the key may contain a ":" (`C:\`, `eth0:1`)
         if len(parts) not in (2, 3) or not all(parts):
             logger.warning("[%s] columns: %r is not plugin:field[:key], skipped", SECTION, raw.strip())
             continue
@@ -101,8 +101,10 @@ class ServerEntry:
 
     @property
     def key(self) -> str:
-        """The poller's key for its connection, and so its credentials: per source,
-        so a discovered server announcing a static one's address never shares its password."""
+        """The poller's key for its connection, and so its credentials.
+
+        Per source, so a discovered server announcing a static one's address never shares its password.
+        """
         return f"{self.source}:{self.target}"
 
     def as_dict(self) -> dict[str, Any]:
@@ -169,10 +171,20 @@ class ServersPoller:
     servers away from them, CVE-2026-32634), or what the user typed.
     """
 
-    def __init__(self, servers: list[ServerEntry], config: Any, columns: list[Column]) -> None:
+    def __init__(
+        self,
+        servers: list[ServerEntry],
+        config: Any,
+        columns: list[Column],
+        username: str = "glances",
+        verify: bool | str = True,
+    ) -> None:
         self.servers = servers
         self.columns = columns
         self._config = config
+        # `-u` and `[client] ssl_verify`, as the client that opens a server uses them.
+        self._username = username
+        self._verify = verify
         self._timeout = float(config.get("client", "timeout", DEFAULT_TIMEOUT))
         self._connections: dict[str, RemoteConnection] = {}
         self._passwords: dict[str, str] = {}
@@ -197,7 +209,14 @@ class ServersPoller:
         conn = self._connections.get(server.key)
         if conn is None:
             base_url = parse_target(server.target)[0]
-            conn = RemoteConnection(base_url, password=self.password_for(server), timeout=self._timeout)
+            conn = RemoteConnection(
+                base_url,
+                username=self._username,
+                password=self.password_for(server),
+                timeout=self._timeout,
+                verify=self._verify,
+                follow_redirects=server.source == "static",
+            )
             self._connections[server.key] = conn
         return conn
 
@@ -229,6 +248,10 @@ class ServersPoller:
             logger.debug("Browser: %s is offline (%s)", server.target, e)
             server.status = OFFLINE
             return
+        except Exception as e:  # noqa: BLE001 -- one server's payload (`_levels: [1]`) must not end the round
+            logger.warning("Browser: %s answered something unexpected (%s: %s)", server.target, e.__class__.__name__, e)
+            server.status = UNKNOWN
+            return
         server.columns = cells
         server.status = ONLINE
 
@@ -257,7 +280,7 @@ class ServersPoller:
         self._stop.set()
 
 
-def build_poller(config: Any) -> ServersPoller:
+def build_poller(config: Any, username: str = "glances", verify: bool | str = True) -> ServersPoller:
     """The static list of `[serverlist]` and its `columns`, ready to `start()`."""
     columns = parse_columns(str(config.get(SECTION, "columns", "") or DEFAULT_COLUMNS))
-    return ServersPoller(load_static_servers(config), config, columns)
+    return ServersPoller(load_static_servers(config), config, columns, username, verify)

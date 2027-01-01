@@ -17,7 +17,7 @@ reads here is what a time-series database receives.
   value`` per item (all items unless a key is given); ``all`` prints every
   plugin (v4 ``getAll``).
 - ``--stdout-json cpu,mem`` prints one JSON object per refresh, keyed by plugin.
-- ``--stdout-csv cpu,mem.used`` prints a header line on the first refresh,
+- ``--stdout-csv cpu,mem.used`` prints a header line once both have collected,
   then one data line per refresh. A collection's columns are locked at
   header time: an item that disappears prints ``N/A``, one that appears later
   has no column (v4 parity).
@@ -29,17 +29,26 @@ so ``main.serve`` runs it in the TUI's place.
 
 from __future__ import annotations
 
+import csv
+import io
 import json
 import logging
 import sys
 import threading
+import time
 from collections.abc import Callable
 from typing import Any
+
+from glances.globals import CONTROL_CHARS_TO_QUESTION_MARK
 
 logger = logging.getLogger(__name__)
 
 _NA = "N/A"
-_SEP = ","
+
+# Seconds the CSV header waits for the first collection of the selected plugins.
+# Longer than the TUI's start-up window: a plugin missing from the header has
+# no column for the whole run.
+_FIRST_COLLECTION_TIMEOUT = 30.0
 
 
 def parse_selection(spec: str) -> list[tuple[str, str | None, str | None]]:
@@ -63,6 +72,19 @@ def parse_selection(spec: str) -> list[tuple[str, str | None, str | None]]:
 
 def _item_key(item: dict[str, Any], pk: str | None) -> str:
     return str(item.get(pk)) if pk else "?"
+
+
+def _csv_line(cells: list[str]) -> str:
+    """Join the cells like the CSV export does.
+
+    A cell holding a comma, a double quote or a line break is quoted, any other one is left as is.
+
+    The writer keeps its default line terminator, stripped afterwards: with
+    an empty one, Python 3.10 leaves a line break in a cell unquoted.
+    """
+    out = io.StringIO()
+    csv.writer(out).writerow(cells)
+    return out.getvalue().removesuffix("\r\n")
 
 
 def render_plain(
@@ -119,27 +141,42 @@ class CsvRenderer:
 
     def __init__(self, selection: list[tuple[str, str | None]]) -> None:
         self.selection = selection
-        self._header_done = False
+        self._layout: list[tuple[str, str | None, int]] | None = None
         self._keys: dict[str, list[str]] = {}
         self._fields: dict[str, dict[str, list[str]]] = {}
+        self._dict_keys: dict[str, list[str]] = {}
 
     def render(self, exports: dict[str, Any], primary_keys: dict[str, str | None]) -> str:
         cells: list[str] = []
-        for plugin, attribute in self.selection:
-            if plugin not in exports:
-                continue
-            stat = exports[plugin]
-            if self._header_done:
-                cells.extend(self._data(plugin, attribute, stat, primary_keys.get(plugin)))
-            else:
-                cells.extend(self._header(plugin, attribute, stat, primary_keys.get(plugin)))
-        self._header_done = True
-        return _SEP.join(cells)
+        if self._layout is None:
+            self._layout = []
+            for plugin, attribute in self.selection:
+                if plugin not in exports:
+                    continue
+                header = self._header(plugin, attribute, exports[plugin], primary_keys.get(plugin))
+                self._layout.append((plugin, attribute, len(header)))
+                cells.extend(header)
+        else:
+            for plugin, attribute, width in self._layout:
+                if plugin in exports:
+                    cells.extend(self._data(plugin, attribute, exports[plugin], primary_keys.get(plugin)))
+                else:
+                    # A failed export must not shift later values into this plugin's columns.
+                    cells.extend([_NA] * width)
+        return _csv_line(cells)
 
     def _header(self, plugin: str, attribute: str | None, stat: Any, pk: str | None) -> list[str]:
         if attribute is not None:
+            if isinstance(stat, dict):
+                return [f"{plugin}.{attribute}"]
+            if isinstance(stat, list):
+                items = [i for i in stat if isinstance(i, dict)]
+                self._keys[plugin] = [_item_key(i, pk) for i in items]
+                self._fields[plugin] = {_item_key(i, pk): list(i) for i in items}
+                return [f"{plugin}.{_item_key(i, pk)}.{attribute}" for i in items]
             return [f"{plugin}.{attribute}"]
         if isinstance(stat, dict):
+            self._dict_keys[plugin] = list(stat)
             return [f"{plugin}.{k}" for k in stat]
         if isinstance(stat, list):
             items = [i for i in stat if isinstance(i, dict)]
@@ -150,9 +187,14 @@ class CsvRenderer:
 
     def _data(self, plugin: str, attribute: str | None, stat: Any, pk: str | None) -> list[str]:
         if attribute is not None:
+            if isinstance(stat, dict):
+                return [str(stat.get(attribute, _NA))]
+            if isinstance(stat, list):
+                current = {_item_key(i, pk): i for i in stat if isinstance(i, dict)}
+                return [str(current.get(ident, {}).get(attribute, _NA)) for ident in self._keys.get(plugin, [])]
             return [str(stat.get(attribute, _NA)) if isinstance(stat, dict) else _NA]
         if isinstance(stat, dict):
-            return [str(v) for v in stat.values()]
+            return [str(stat.get(k, _NA)) for k in self._dict_keys.get(plugin, [])]
         if isinstance(stat, list):
             current = {_item_key(i, pk): i for i in stat if isinstance(i, dict)}
             return [
@@ -223,22 +265,43 @@ class Stdout(threading.Thread):
                 errors[name] = str(exc)
         return out, errors
 
+    def _emit(self, line: str) -> None:
+        # A value drawn from the stats (a process name, a mount point) may
+        # carry terminal control sequences: neutralised as the TUI does
+        # (security audit 2026-10-17, B-15).
+        self._write(line.translate(CONTROL_CHARS_TO_QUESTION_MARK))
+
     def output_once(self) -> None:
         """Print one refresh worth of output."""
         exports, errors = self._exports()
         if self._plain is not None:
             for line in render_plain(self._plain, exports, self._primary_keys):
-                self._write(line)
+                self._emit(line)
         elif self._json is not None:
-            self._write(render_json(self._json, exports, errors))
+            self._emit(render_json(self._json, exports, errors))
         elif self._csv is not None:
-            self._write(self._csv.render(exports, self._primary_keys))
+            self._emit(self._csv.render(exports, self._primary_keys))
+
+    def _late_plugins(self) -> list[str]:
+        """The selected plugins whose first collection is not over yet.
+
+        One that found nothing (no GPU, no container) has published an empty
+        list: it is not late.
+        """
+        return sorted(n for n in self._wanted() if n in self._plugins and not self._plugins[n].get_stats())
 
     def run(self) -> None:
         printed = 0
-        # The first print waits one refresh, so every plugin has collected
-        # at least once (v4 prints after its initial update).
+        deadline = time.monotonic() + _FIRST_COLLECTION_TIMEOUT
+        # The first print waits one refresh, enough for most plugins to
+        # collect once (v4 prints after its initial update).
         while not self._stop_event.wait(self._refresh):
+            # The other formats show a slower plugin at a later refresh, but
+            # the CSV header is printed only once.
+            if self._csv is not None and printed == 0 and (late := self._late_plugins()):
+                if time.monotonic() < deadline:
+                    continue
+                logger.warning("stdout: CSV header printed without waiting any longer for %s", ", ".join(late))
             self.output_once()
             printed += 1
             if self._stop_after is not None and printed >= self._stop_after:

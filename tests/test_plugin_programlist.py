@@ -16,6 +16,7 @@ import pytest
 
 from glances.config import GlancesConfig
 from glances.plugins.programlist.model import PluginModel
+from glances.processes import glances_processes
 from glances.stats_store import StatsStore
 
 
@@ -116,6 +117,46 @@ async def test_update_surfaces_engine_programs(store, config):
     assert names == ["bash", "python3"]
     # The engine must be asked for the aggregated programs view.
     mocked.assert_called_once_with(as_programs=True)
+
+
+@pytest.mark.parametrize(
+    "sort_key, small, big",
+    [
+        ("cpu_percent", 30.0, 50.0),
+        ("memory_percent", 30.0, 50.0),
+        ("cpu_times", {"user": 30.0, "system": 0.0}, {"user": 50.0, "system": 0.0}),
+        ("io_counters", [30, 0, 0, 0, 1], [50, 0, 0, 0, 1]),
+    ],
+)
+async def test_programs_are_sorted_on_their_total(store, config, monkeypatch, sort_key, small, big):
+    """Two browser processes at 30 are a program at 60: it comes before a single process at 50."""
+    processes = [
+        _program(name="database", pid=1, **{sort_key: big}),
+        _program(name="browser", pid=2, **{sort_key: small}),
+        _program(name="browser", pid=3, **{sort_key: small}),
+    ]
+    monkeypatch.setattr(glances_processes, "processlist", processes)
+    monkeypatch.setattr(glances_processes, "_sort_key", sort_key)
+
+    await PluginModel(store, config).update()
+
+    assert [p["name"] for p in store.get("programlist")["data"]] == ["browser", "database"]
+
+
+@pytest.mark.parametrize("sort_key, values", [("cpu_num", (0, 1, 2)), ("username", ("alice", "bob", "carol"))])
+async def test_engine_order_is_kept_when_the_sort_key_has_no_total(store, config, monkeypatch, sort_key, values):
+    """A program has no CPU core, and its user is `_` when its processes have several ones."""
+    processes = [
+        _program(name="database", pid=1, memory_percent=50.0, **{sort_key: values[0]}),
+        _program(name="browser", pid=2, **{sort_key: values[1]}),
+        _program(name="browser", pid=3, **{sort_key: values[2]}),
+    ]
+    monkeypatch.setattr(glances_processes, "processlist", processes)
+    monkeypatch.setattr(glances_processes, "_sort_key", sort_key)
+
+    await PluginModel(store, config).update()
+
+    assert [p["name"] for p in store.get("programlist")["data"]] == ["database", "browser"]
 
 
 async def test_update_returns_copy_so_engine_state_isolated(store, config):
@@ -219,3 +260,26 @@ async def test_the_core_count_is_published_for_irix_mode(store, config):
     with patch("glances.plugins.programlist.model.glances_processes.get_list", return_value=[_program()]):
         await plugin.update()
     assert store.get("programlist")["cpucore"] == (psutil.cpu_count(logical=True) or 1)
+
+
+# ------------------------------------ `[processlist] disable_virtual_memory`
+
+
+async def _api_payload(plugin, store):
+    with patch("glances.plugins.programlist.model.glances_processes.get_list", return_value=[_program(**{})]):
+        await plugin.update()
+    return plugin.get_api_payload()
+
+
+async def test_disable_virtual_memory_defaults_to_false(store, config):
+    # `config` isolates ~/.config/glances: a developer's own conf cannot leak in.
+    payload = await _api_payload(PluginModel(store, config), store)
+    assert payload["disable_virtual_memory"] is False
+
+
+async def test_disable_virtual_memory_reaches_the_api_payload(tmp_path, monkeypatch, store):
+    config = _config_with(tmp_path, monkeypatch, "[processlist]\ndisable_virtual_memory=True\n")
+    payload = await _api_payload(PluginModel(store, config), store)
+    assert payload["disable_virtual_memory"] is True
+    # Display only: the collected data still carries the virtual size.
+    assert payload["data"][0]["memory_info"]

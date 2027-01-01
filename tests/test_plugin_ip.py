@@ -163,7 +163,8 @@ def test_ssrf_unresolvable_fails_closed(monkeypatch):
         raise socket.gaierror("name not known")
 
     monkeypatch.setattr(socket, "getaddrinfo", _raise)
-    assert _public_api_allowed("http://unresolvable.example.com/json", False) is False
+    with pytest.raises(socket.gaierror):
+        _public_api_allowed("http://unresolvable.example.com/json", False)
 
 
 # ------------------------------------------------------------- public IP fetch
@@ -342,6 +343,32 @@ def test_fetch_ignores_a_non_object_response(tmp_path, monkeypatch, body, cache)
     assert p._fetch_public_ip_info() == cache
 
 
+@pytest.mark.parametrize("cache", [{"ip": "1.2.3.4"}, {}])
+def test_fetch_keeps_the_public_ip_when_dns_fails(tmp_path, monkeypatch, caplog, cache):
+    """A DNS outage is a network error: keep the last good public info, send
+    no request and do not report the address as forbidden."""
+    config = _cfg_with(
+        tmp_path,
+        monkeypatch,
+        "[ip]\npublic_disabled=False\npublic_api=http://example.com/json\npublic_field=ip\n",
+    )
+    p = PluginModel(StatsStore(), config)
+
+    def _no_dns(*a, **k):
+        raise socket.gaierror(socket.EAI_AGAIN, "Temporary failure in name resolution")
+
+    def _open_spy(*a, **k):
+        raise AssertionError("no request may be issued for an unresolved host")
+
+    monkeypatch.setattr(socket, "getaddrinfo", _no_dns)
+    monkeypatch.setattr(p._opener, "open", _open_spy)
+    p._public_cache = cache
+
+    with caplog.at_level("WARNING"):
+        assert p._fetch_public_ip_info() == cache
+    assert "forbidden" not in caplog.text
+
+
 def test_hide_public_info_flag_parses():
     parser = build_parser()
     assert parser.parse_args([]).hide_public_info is False
@@ -474,6 +501,33 @@ def test_redirect_same_origin_keeps_credentials(tmp_path, monkeypatch):
     assert [s["auth"] for s in srv.seen] == ["Basic YWxpY2U6c2VjcmV0"] * 2
 
 
+def test_redirect_to_a_non_http_scheme_is_refused(tmp_path, monkeypatch):
+    """B-14: `302 Location: ftp://10.0.0.5/` reached the private network through
+    urllib's default FTP handler, which the guarded HTTP handlers do not cover."""
+    with socket.socket() as ftp:
+        ftp.bind(("127.0.0.1", 0))
+        ftp.listen(1)
+        ftp.settimeout(0.5)
+        with _server(redirect_to=f"ftp://127.0.0.1:{ftp.getsockname()[1]}/") as public:
+            monkeypatch.setattr("glances.plugins.ip.model._public_api_allowed", lambda url, allow: True)
+            monkeypatch.setattr("glances.plugins.ip.model._address_allowed", lambda ip: True)
+            p = _fetch_plugin(tmp_path, monkeypatch, f"http://127.0.0.1:{public.server_address[1]}/")
+            result = p._fetch_public_ip_info()
+        with pytest.raises(TimeoutError):
+            ftp.accept()
+    assert public.seen, "the allowed server must have been queried"
+    assert result == {}
+
+
+@pytest.mark.parametrize("allow_internal", ["false", "true"])
+def test_opener_speaks_http_only(tmp_path, monkeypatch, allow_internal):
+    body = "[ip]\npublic_disabled=False\npublic_api=http://example.com/json\npublic_field=ip\n"
+    body += f"public_api_allow_internal={allow_internal}\n"
+    p = PluginModel(StatsStore(), _cfg_with(tmp_path, monkeypatch, body))
+    names = {type(h).__name__ for h in p._opener.handlers}
+    assert not names & {"FTPHandler", "FileHandler", "DataHandler"}, names
+
+
 def test_proxy_connection_is_exempt_from_address_policy(tmp_path, monkeypatch):
     """An operator-configured proxy usually sits on a private address; the
     connection to it is trusted (the URL pre-check still gates the target)."""
@@ -503,3 +557,15 @@ def test_allow_internal_skips_connect_guard(tmp_path, monkeypatch):
         p = PluginModel(StatsStore(), _cfg_with(tmp_path, monkeypatch, body))
         result = p._fetch_public_ip_info()
     assert result == {"ip": "1.2.3.4"}
+
+
+def test_hide_public_info_also_hides_the_public_info_text():
+    """GHSA-vg43-q6xr-hp92: `public_info_human` is rendered from the same document as
+    the address; with a `{ip}` template it repeats what `--hide-public-info` masks."""
+    from glances.plugins.ip.render_curses import render
+
+    payload = {"address": "192.168.1.2", "public_address": "203.0.113.9", "public_info_human": "FR/Paris 203.0.113.9"}
+    shown = " ".join(c.text for r in render(payload) for c in r.cells)
+    assert "203.0.113.9" in shown and "Paris" in shown
+    hidden = " ".join(c.text for r in render(payload, view={"hide_public_info": True}) for c in r.cells)
+    assert "203.0.113.9" not in hidden and "Paris" not in hidden

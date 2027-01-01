@@ -177,15 +177,13 @@ def test_cli_path_does_not_merge_with_other_files(env: Path) -> None:
     assert config.get("memswap", "careful", "absent") == "absent"
 
 
-def test_missing_cli_path_falls_back_to_defaults_only(env: Path, caplog: pytest.LogCaptureFixture) -> None:
-    """A non-existent ``-C`` path logs a WARNING and uses DEFAULTS only —
-    does NOT silently fall back to the search path."""
-    write(xdg_path(env), "[global]\nrefresh_time = 7\n")  # exists but must be ignored
-    with caplog.at_level("WARNING"):
-        config = GlancesConfig(cli_config_path=str(env / "nonexistent.conf"))
-    # Default value, not the XDG one.
-    assert config.get("global", "refresh_time", 999) == 2
-    assert any("does not exist" in r.message for r in caplog.records)
+def test_missing_cli_path_is_fatal(env: Path) -> None:
+    """A non-existent ``-C`` path stops Glances (security audit 2026-10-17, A10):
+    it used to log a WARNING and start with DEFAULTS only, so a typo in a unit
+    file served the API without the password that file carried."""
+    write(xdg_path(env), "[global]\nrefresh_time = 7\n")  # exists but must not be read either
+    with pytest.raises(ConfigFileError, match="does not exist"):
+        GlancesConfig(cli_config_path=str(env / "nonexistent.conf"))
 
 
 def test_missing_files_silently_skipped(env: Path) -> None:
@@ -222,6 +220,13 @@ def test_unparsable_cli_file_raises(env: Path) -> None:
     write(cli_file, "[outputs]\npassword = secret\n[outputs]\n")
     with pytest.raises(ConfigFileError, match="cli.conf"):
         GlancesConfig(cli_config_path=str(cli_file))
+
+
+def test_file_with_byte_order_mark_is_read(env: Path) -> None:
+    path = xdg_path(env)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_bytes(b"\xef\xbb\xbf[outputs]\r\npassword = secret\r\n")
+    assert GlancesConfig().get_value("outputs", "password") == "secret"
 
 
 def test_non_utf8_file_raises(env: Path) -> None:
@@ -266,6 +271,17 @@ def test_env_overlay_key_with_underscores(env: Path, monkeypatch: pytest.MonkeyP
     # Section names have no '_' by convention; keys may have any number.
     monkeypatch.setenv("GLANCES_MEM__CRITICAL_ACTION", "echo critical")
     assert GlancesConfig().get("mem", "critical_action", "") == "echo critical"
+
+
+def test_env_overlay_still_applies_to_mixed_case_items(env: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    # An env var name cannot carry the case: it overrides the file's key
+    # whatever its case, and reaches a mixed-case item through the fallback.
+    write(etc_path(env), "[folders]\n/home/user/Videos_size_critical_action = from-file\n")
+    monkeypatch.setenv("GLANCES_FOLDERS__/HOME/USER/VIDEOS_SIZE_CRITICAL_ACTION", "from-env")
+    monkeypatch.setenv("GLANCES_FOLDERS__/HOME/USER/MUSIC_SIZE_WARNING_ACTION", "music-env")
+    config = GlancesConfig()
+    assert config.get_value("folders", "/home/user/Videos_size_critical_action") == "from-env"
+    assert config.get_value("folders", "/home/user/Music_size_warning_action") == "music-env"
 
 
 def test_env_var_without_separator_ignored(env: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -334,6 +350,86 @@ def test_get_missing_option_returns_default(typed_config: GlancesConfig) -> None
 
 def test_get_value_alias(typed_config: GlancesConfig) -> None:
     assert typed_config.get_value("test", "int_val", 0) == typed_config.get("test", "int_val", 0)
+
+
+def test_option_names_are_case_insensitive(env: Path) -> None:
+    # A key written with upper-case letters (built from a mixed-case item
+    # name) must match, and a lookup whose case differs still finds it when
+    # there is no exact match, as with v4's ConfigParser.get().
+    write(
+        etc_path(env),
+        """
+        [folders]
+        /home/user/Videos_size_critical_action = notify
+        [test]
+        Int_Val = 42
+        Flag = yes
+    """,
+    )
+    config = GlancesConfig()
+    assert config.get("test", "Int_Val", 0) == 42
+    assert config.get_value("folders", "/home/user/Videos_size_critical_action") == "notify"
+    assert config.get_float_value("test", "INT_VAL") == 42.0
+    assert config.get_bool_value("test", "Flag", False) is True
+
+
+def test_option_names_differing_only_by_case_are_two_options(env: Path) -> None:
+    # `/srv/Data` and `/srv/data` are two folders: the file loads (it used to
+    # be rejected as a duplicate option) and each key keeps its own value.
+    write(
+        etc_path(env),
+        """
+        [folders]
+        /srv/Data_size_critical_action = data-upper
+        /srv/data_size_critical_action = data-lower
+    """,
+    )
+    config = GlancesConfig()
+    assert config.get_value("folders", "/srv/Data_size_critical_action") == "data-upper"
+    assert config.get_value("folders", "/srv/data_size_critical_action") == "data-lower"
+
+
+def test_lower_case_key_still_matches_a_mixed_case_item(env: Path) -> None:
+    # The form the folders docs used to ask for keeps working for `~/Videos`.
+    write(etc_path(env), "[folders]\n/home/user/videos_size_critical_action = legacy\n")
+    config = GlancesConfig()
+    assert config.get_value("folders", "/home/user/Videos_size_critical_action") == "legacy"
+
+
+@pytest.mark.parametrize("delimiter", ["=", " = ", ": "])
+def test_option_name_may_start_with_a_windows_drive(env: Path, delimiter: str) -> None:
+    # `C:\` is a mount point: its ':' belongs to the name, it is not the delimiter.
+    keys = {"C:\\_percent_careful": "40", "C:\\_percent_warning": "60", "D:\\_percent_careful": "50"}
+    write(etc_path(env), "[fs]\n" + "".join(f"{key}{delimiter}{value}\n" for key, value in keys.items()))
+    assert dict(GlancesConfig().items("fs")) == keys
+
+
+def test_a_colon_is_still_a_delimiter(env: Path) -> None:
+    write(etc_path(env), "[test]\nname: a\nc: D:\\data\nd:C:\\data\ne:\\data\n")
+    assert dict(GlancesConfig().items("test")) == {"name": "a", "c": "D:\\data", "d": "C:\\data", "e": "\\data"}
+
+
+def test_ambiguous_case_fallback_returns_the_default_and_warns_once(
+    env: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    # Neither stored key matches `/srv/DATA` exactly: don't guess between them.
+    write(
+        etc_path(env),
+        """
+        [fs]
+        /srv/Data_percent_critical = 80
+        /srv/data_percent_critical = 90
+    """,
+    )
+    config = GlancesConfig()
+    with caplog.at_level("WARNING"):
+        for _ in range(2):
+            assert config.get("fs", "/srv/DATA_percent_critical", -1.0) == -1.0
+            assert config.get_value("fs", "/srv/DATA_percent_critical") is None
+            assert config.get_float_value("fs", "/srv/DATA_percent_critical", -1.0) == -1.0
+    warnings = [r for r in caplog.records if r.levelname == "WARNING"]
+    assert len(warnings) == 1
+    assert "/srv/DATA_percent_critical" in warnings[0].getMessage()
 
 
 def test_default_native_type_passes_through(env: Path) -> None:
@@ -567,8 +663,25 @@ def test_public_view_serves_only_the_webui_keys(env: Path) -> None:
     public = GlancesConfig().as_dict_public()
     assert public == {
         "global": {"refresh": "3"},
-        "outputs": {"theme": "white", "max_processes_display": "25", "api_doc": "false"},
+        "outputs": {"max_processes_display": "25", "api_doc": "false"},
     }
+
+
+def test_public_view_resolves_option_names_like_get(env: Path) -> None:
+    """`Refresh=` is the refresh Glances runs with: the WebUI gets it, under the allowlisted name."""
+    write(
+        etc_path(env),
+        """
+        [global]
+        Refresh = 5
+
+        [outputs]
+        Max_Processes_Display = 25
+        Cors_Origins = https://ok.example
+    """,
+    )
+    public = GlancesConfig().as_dict_public()
+    assert public == {"global": {"refresh": "5"}, "outputs": {"api_doc": True, "max_processes_display": "25"}}
 
 
 def test_public_view_never_serves_a_key_outside_the_allowlist(env: Path) -> None:
@@ -577,6 +690,19 @@ def test_public_view_never_serves_a_key_outside_the_allowlist(env: Path) -> None
     assert set(public) <= set(GlancesConfig.PUBLIC_OPTIONS)
     for section, options in public.items():
         assert set(options) <= GlancesConfig.PUBLIC_OPTIONS[section]
+
+
+def test_public_view_exposes_outputs_left_menu(env: Path) -> None:
+    """`[outputs] left_menu` reaches `/api/5/config` for the WebUI, case-insensitively."""
+    write(
+        etc_path(env),
+        """
+        [outputs]
+        Left_Menu = sensors, diskio, fs, network
+    """,
+    )
+    public = GlancesConfig().as_dict_public()
+    assert public["outputs"]["left_menu"] == "sensors, diskio, fs, network"
 
 
 # ============================================================================
@@ -594,6 +720,16 @@ def test_reload_picks_up_changes(env: Path) -> None:
 
     config.reload()
     assert config.get("global", "refresh_time", 0) == 11
+
+
+def test_reload_picks_up_a_change_of_case(env: Path) -> None:
+    write(etc_path(env), "[cpu]\nCRITICAL = 90\n")
+    config = GlancesConfig()
+    assert config.get("cpu", "critical", 0) == 90
+
+    write(etc_path(env), "[cpu]\nCritical = 80\n")
+    config.reload()
+    assert config.get("cpu", "critical", 0) == 80
 
 
 def test_reload_preserves_cli_override(env: Path) -> None:
@@ -801,3 +937,70 @@ def test_shipped_conf_documents_the_api_doc_gate():
     outputs_section = text.split("[outputs]", 1)[1].split("\n[", 1)[0]
     assert "#api_doc=" in outputs_section, "api_doc must be documented, commented out"
     assert "\napi_doc=" not in outputs_section, "api_doc must NOT be active by default"
+
+
+# ============================================================================
+# Files trusted by root (security audit 2026-10-17, B-9)
+# ============================================================================
+
+
+def test_untrusted_user_config_is_skipped_as_root(env: Path, monkeypatch: pytest.MonkeyPatch, caplog) -> None:
+    """Under `sudo -E`, the XDG file is the invoking user's: its `*_action`
+    commands would run as root. It is skipped, the system file is used."""
+    import glances.config as config_module
+
+    write(etc_path(env), "[global]\nrefresh_time = 5\n")
+    write(xdg_path(env), "[global]\nrefresh_time = 7\n")
+    monkeypatch.setattr(config_module, "trusted_by_root", lambda path: path != xdg_path(env))
+    with caplog.at_level("WARNING"):
+        cfg = GlancesConfig()
+    assert cfg.get("global", "refresh_time", 999) == 5
+    assert cfg.loaded_sources == [etc_path(env)]
+    assert str(xdg_path(env)) in caplog.text
+
+
+def test_cli_and_system_config_skip_the_ownership_rule(env: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    import glances.config as config_module
+
+    monkeypatch.setattr(config_module, "trusted_by_root", lambda path: False)
+    write(etc_path(env), "[global]\nrefresh_time = 5\n")
+    assert GlancesConfig().get("global", "refresh_time", 999) == 5
+    custom = env / "custom.conf"
+    write(custom, "[global]\nrefresh_time = 3\n")
+    assert GlancesConfig(cli_config_path=str(custom)).get("global", "refresh_time", 999) == 3
+
+
+class TestTrustedByRoot:
+    """`glances.globals.trusted_by_root`: the owner and mode rule itself."""
+
+    def test_not_root_trusts_everything(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+        from glances.globals import trusted_by_root
+
+        monkeypatch.setattr(os, "geteuid", lambda: 1000, raising=False)
+        path = tmp_path / "f"
+        path.write_text("")
+        path.chmod(0o666)
+        assert trusted_by_root(path) is True
+
+    @pytest.mark.skipif(os.name != "posix" or os.geteuid() != 0, reason="needs root to chown")
+    def test_root_refuses_a_file_owned_by_another_user(self, tmp_path: Path) -> None:
+        from glances.globals import trusted_by_root
+
+        path = tmp_path / "f"
+        path.write_text("")
+        path.chmod(0o600)
+        assert trusted_by_root(path) is True
+        os.chown(path, 65534, 65534)
+        assert trusted_by_root(path) is False
+
+    @pytest.mark.skipif(os.name != "posix" or os.geteuid() != 0, reason="needs root")
+    def test_root_refuses_a_file_writable_by_others(self, tmp_path: Path) -> None:
+        from glances.globals import trusted_by_root
+
+        path = tmp_path / "f"
+        path.write_text("")
+        path.chmod(0o666)
+        assert trusted_by_root(path) is False
+        path.chmod(0o644)
+        assert trusted_by_root(path) is True
+        assert trusted_by_root(tmp_path / "missing") is False

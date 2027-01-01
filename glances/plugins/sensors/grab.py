@@ -22,7 +22,6 @@ from glances.logger import logger
 sensors_definition = {
     'cpu_temp': {'type': 'temperature_core', 'unit': 'C'},
     'fan_speed': {'type': 'fan_speed', 'unit': 'R'},
-    'hdd_temp': {'type': 'temperature_hdd', 'unit': 'C'},
     'battery': {'type': 'battery', 'unit': '%'},
 }
 
@@ -64,6 +63,7 @@ class GlancesGrabSensors:
 
         # Temperatures sensors
         ret = []
+        seen_labels = set()
         data = self.__fetch_data()
         for chip_name, chip in data.items():
             label_index = 1
@@ -72,7 +72,10 @@ class GlancesGrabSensors:
                 # Sensor name
                 if feature.label == '':
                     sensors_current['label'] = chip_name + ' ' + str(chip_name_index)
-                elif feature.label in [i['label'] for i in ret]:
+                elif feature.label in seen_labels:
+                    # Another chip may already use this numbered label
+                    while f"{feature.label} {label_index}" in seen_labels:
+                        label_index += 1
                     sensors_current['label'] = feature.label + ' ' + str(label_index)
                     label_index += 1
                 else:
@@ -86,4 +89,5 @@ class GlancesGrabSensors:
                 sensors_current['critical'] = int(system_critical) if system_critical is not None else None
                 # Add sensor to the list
                 ret.append(sensors_current)
+                seen_labels.add(sensors_current['label'])
         return ret

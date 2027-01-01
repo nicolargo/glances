@@ -198,6 +198,17 @@ async def test_max_name_size_exposed_in_metadata(store, tmp_path, monkeypatch):
     assert "sort_key" not in payload
 
 
+@pytest.mark.parametrize(
+    ("line", "expected"),
+    [("max_display=12\n", 12), ("", 0), ("max_display=abc\n", 0), ("max_display=-4\n", 0)],
+)
+def test_max_display_exposed_in_metadata(store, tmp_path, monkeypatch, line, expected):
+    config = _cfg_with(tmp_path, monkeypatch, "[vms]\ndisable=False\n" + line)
+    p = PluginModel(store, config)
+    p._add_metadata()
+    assert p._metadata["max_display"] == expected
+
+
 # ---------------------------------------------------------- cpu_time rate
 
 
@@ -223,6 +234,25 @@ async def test_cpu_time_rate_derived(store, tmp_path, monkeypatch):
     await p.update()
     item = next(i for i in p.get_stats()["data"] if i["name"] == "vm-b")
     assert item["cpu_time"] == 1000.0  # (3000 - 1000) / 2.0
+
+
+@pytest.mark.asyncio
+async def test_sorted_on_the_cpu_rate_not_the_counter(store, tmp_path, monkeypatch):
+    """An old idle VM has the biggest CPU counter, but the busy one comes first."""
+    import glances.plugins.plugin.base as base_module
+    from glances.processes import glances_processes
+
+    config = _cfg_with(tmp_path, monkeypatch, "[vms]\ndisable=False\n")
+    p = PluginModel(store, config)
+    monkeypatch.setattr(glances_processes, "_sort_key", "cpu_percent")
+
+    for now, old_idle, new_busy in ((100.0, 900000, 1000), (102.0, 900002, 1160)):
+        monkeypatch.setattr(base_module.time, "monotonic", lambda now=now: now)
+        rows = [{"name": "old-idle", "cpu_time": old_idle}, {"name": "new-busy", "cpu_time": new_busy}]
+        p.watchers = {"virsh": _FakeEngine("9.0", rows)}
+        await p.update()
+
+    assert [(i["name"], i["cpu_time"]) for i in p.get_stats()["data"]] == [("new-busy", 80.0), ("old-idle", 1.0)]
 
 
 @pytest.mark.asyncio

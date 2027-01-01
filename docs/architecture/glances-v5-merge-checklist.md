@@ -85,8 +85,8 @@ exécuter le jour de la bascule.
   `docs/config.rst` relus pour la v5.
 - [x] `conf/glances.conf` et `docker-compose/glances.conf` : plus aucune clé
   v4 ignorée par la v5.
-- [ ] `glances-v5-v4-parity-inventory.md` (2026-09-10) recompté : il affiche
-  encore 153 `❌ absent`, dont beaucoup livrés depuis.
+- [x] `glances-v5-v4-parity-inventory.md` recompté le 2026-11-15 : 306 `✅`, 14 `⚠️`,
+  12 `❌`, 27 `🚫` sur 359 lignes (les `✅` d'origine n'ont pas été rouverts).
 
 ## 5. Restes dans le code
 
@@ -99,4 +99,7 @@ exécuter le jour de la bascule.
 - [ ] CI verte sur la tête de `develop-v5`, `make pre-commit` propre.
 - [x] Créer `support/glancesv4` depuis `develop`.
 - [ ] Fusionner `develop-v5 → develop`, arrêter le weekly merge.
+- [ ] §8 du document d'architecture et `.claude/skills/SKILL-security.md`
+  synchronisés avec les avis publiés (chaque GHSA/CVE de `NEWS.rst` a sa ligne
+  et son verdict v5) — à refaire à chaque release (audit 2026-10-17, A8).
 - [ ] Publier `5.0.0b1` depuis `develop`.

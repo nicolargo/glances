@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import os
 
 import pytest
@@ -33,7 +34,7 @@ def fields():
     return {
         "pid": {"unit": "number", "primary_key": True},
         "name": {"unit": "string"},
-        "username": {"unit": "string"},
+        "username": {"unit": "string", "watched": True, "threshold_type": "categorical"},
         "status": {"unit": "string", "watched": True, "threshold_type": "categorical"},
         "nice": {"unit": "number", "watched": True, "threshold_type": "categorical"},
         "num_threads": {"unit": "number"},
@@ -121,6 +122,13 @@ def test_render_cpu_cell_inherits_level_color(payload, fields):
     assert rows[1].cells[CPU_COL].prominent is False
 
 
+def test_render_levels_keyed_by_string_after_json_still_colour(payload, fields):
+    """Through REST the `_levels` keys are strings: a remote TUI must colour too."""
+    rows = render(json.loads(json.dumps(payload)), fields)
+    assert rows[1].cells[CPU_COL].color == ColorRole.WARNING
+    assert rows[2].cells[CPU_COL].color == ColorRole.OK
+
+
 def test_render_mem_cell_inherits_level_color(payload, fields):
     rows = render(payload, fields)
     assert rows[1].cells[MEM_COL].color == ColorRole.OK
@@ -145,6 +153,14 @@ def test_render_res_column_shows_human_bytes(payload, fields):
     rows = render(payload, fields)
     # rss = 32 MiB → "32.0M"
     assert "M" in rows[1].cells[RES_COL].text
+
+
+@pytest.mark.parametrize("size", [102370, 104847114])
+def test_render_memory_columns_keep_their_width_just_below_100(size, fields):
+    payload = {"data": [_proc(pid=1, memory_info={"rss": size, "vms": size})], "_levels": {}}
+    rows = render(payload, fields)
+    assert len(rows[1].cells[VIRT_COL].text) == len(rows[0].cells[VIRT_COL].text)
+    assert len(rows[1].cells[RES_COL].text) == len(rows[0].cells[RES_COL].text)
 
 
 def test_render_memory_info_missing_renders_question(fields):
@@ -294,6 +310,17 @@ def test_render_sort_by_cpu_num_underlines_the_cpu_column(payload, fields):
 
 
 # ---------------------------------------------------------- categorical colour
+
+
+def test_render_username_colours_only_the_matching_process(fields):
+    payload = {
+        "data": [_proc(pid=1, username="administrator"), _proc(pid=2, username="administrative")],
+        "_levels": {1: {"username": {"level": "warning", "prominent": False}}},
+    }
+    rows = render(payload, fields)
+    assert rows[1].cells[USER_COL].text == rows[2].cells[USER_COL].text == "administr+"
+    assert rows[1].cells[USER_COL].color == ColorRole.WARNING
+    assert rows[2].cells[USER_COL].color == ColorRole.DEFAULT
 
 
 def test_render_status_cell_inherits_categorical_level(fields):
@@ -1056,6 +1083,28 @@ def test_the_offset_scrolls_the_arguments_only(payload, fields):
     assert "cript.py" in text
 
 
+def _painted_command(rows, index=1):
+    """The command column as the painter lays it out: one space between
+    cells, none before a ``glue`` cell."""
+    from glances.plugins.processlist.render_curses import _FIXED_COL_KEYS
+
+    out = ""
+    for i, cell in enumerate(rows[index].cells[len(_FIXED_COL_KEYS) :]):
+        out += cell.text if (i == 0 or cell.glue) else " " + cell.text
+    return out
+
+
+def test_each_offset_step_moves_the_arguments_by_one_column(fields):
+    """The first RIGHT press must visibly scroll. v4 swaps its leading
+    space for the `…` (`processlist/__init__.py:566-567`), so the arguments
+    move one column per step from the very first one. v5's painter supplies
+    that space as a separator, so a `…` that is not glued replaced the first
+    argument character instead and nothing moved until the second press."""
+    payload = {"data": [_proc(pid=1, cmdline=["python3", "abcdef"])], "_levels": {}}
+    painted = [_painted_command(render(payload, fields, view={"command_offset": n})) for n in range(3)]
+    assert painted == ["python3 abcdef", "python3…bcdef", "python3…cdef"]
+
+
 def test_a_scrolled_row_keeps_its_marker_when_the_arguments_run_out(payload, fields):
     """Losing the column silently would leave a user with no clue that the
     text is off to the left."""
@@ -1163,3 +1212,58 @@ def test_programlist_says_cpu_per_c_from_ten_cores_up():
     assert rows[1].cells[0].text.strip() == "20.0"
     payload["cpucore"] = 12
     assert render(payload, {}, view={"load_irix": True})[0].cells[0].text.strip() == "CPU%/C"
+
+
+# ------------------------------------ `[processlist] disable_virtual_memory`
+
+
+def _no_virt(payload):
+    return {**payload, "disable_virtual_memory": True}
+
+
+def test_disable_virtual_memory_false_is_byte_identical(payload, fields):
+    # The key's default is False: an explicit False must paint what an absent
+    # key paints, with and without a width.
+    explicit = {**payload, "disable_virtual_memory": False}
+    assert render(explicit, fields) == render(payload, fields)
+    assert render(explicit, fields, view={"right_width": 79}) == render(payload, fields, view={"right_width": 79})
+
+
+def test_disable_virtual_memory_removes_virt_keeps_res(payload, fields):
+    rows = render(_no_virt(payload), fields)
+    assert not _has_col(rows, "VIRT")
+    assert _has_col(rows, "RES")
+    # 120 MiB is the VIRT value of every fixture row; RES holds 32 MiB.
+    assert all("120M" not in c.text for r in rows for c in r.cells)
+    assert any("32.0M" in c.text for r in rows[1:] for c in r.cells)
+
+
+def test_disable_virtual_memory_keeps_header_and_rows_aligned(payload, fields):
+    rows = render(_no_virt(payload), fields)
+    full = render(payload, fields)
+    assert len(rows[0].cells) == len(full[0].cells) - 1
+    # Fixed columns: the header and every data row paint the same widths.
+    fixed = CMD_START - 1
+    header_widths = [len(c.text) for c in rows[0].cells[:fixed]]
+    assert all([len(c.text) for c in r.cells[:fixed]] == header_widths for r in rows[1:])
+    # Every column after VIRT moved one cell left, with its own content.
+    assert [c.text for c in rows[1].cells[VIRT_COL:]] == [c.text for c in full[1].cells[VIRT_COL + 1 :]]
+
+
+def test_disable_virtual_memory_frees_width_for_the_cascade(payload, fields):
+    # At 79 the plain table must drop CPU and VIRT; without VIRT the width it
+    # frees keeps the CPU core column (one column fewer dropped by the cascade).
+    plain = render(payload, fields, view={"right_width": 79})
+    hidden = render(_no_virt(payload), fields, view={"right_width": 79})
+    assert not _has_col(plain, "CPU") and not _has_col(plain, "VIRT")
+    assert _has_col(hidden, "CPU") and not _has_col(hidden, "VIRT")
+
+
+def test_disable_virtual_memory_summary_rows_follow_the_header(payload, fields):
+    view = {"filter_summary": _SUMMARY, "right_width": 400}
+    rows = render(_no_virt(payload), fields, view=view)
+    # The summary row paints the header's fixed columns, same widths, and never
+    # the VIRT total (32 MiB -> "32.0M").
+    fixed = CMD_START - 1
+    assert [len(c.text) for c in rows[-1].cells[:fixed]] == [len(c.text) for c in rows[0].cells[:fixed]]
+    assert "32.0M" not in _flat(rows)[-1]

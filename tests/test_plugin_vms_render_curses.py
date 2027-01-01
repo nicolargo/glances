@@ -48,7 +48,7 @@ def test_header_and_row_no_title():
     rows = render(_payload([_vm()]))
     assert "VMs" not in _flat([rows[0]])  # first row is the header, not a "VMs …" title
     header = _flat([rows[0]])
-    assert "Name" in header
+    assert "VM" in header
     assert "Status" in header
     assert "Core" in header
     assert "CPU%" in header
@@ -119,7 +119,7 @@ def test_name_truncated_to_max_name_size():
 def test_sort_underline_name():
     rows = render(_payload([_vm()]), view={"sort_key": "name"})
     header = rows[0].cells
-    name_cell = next(c for c in header if c.text.strip() == "Name")
+    name_cell = next(c for c in header if c.text.strip() == "VM")
     cpu_cell = next(c for c in header if c.text.strip() == "CPU%")
     assert name_cell.underline is True
     assert cpu_cell.underline is False
@@ -129,7 +129,7 @@ def test_sort_underline_cpu():
     rows = render(_payload([_vm()]), view={"sort_key": "cpu_percent"})
     header = rows[0].cells
     cpu_cell = next(c for c in header if c.text.strip() == "CPU%")
-    name_cell = next(c for c in header if c.text.strip() == "Name")
+    name_cell = next(c for c in header if c.text.strip() == "VM")
     assert cpu_cell.underline is True
     assert name_cell.underline is False
 
@@ -137,7 +137,7 @@ def test_sort_underline_cpu():
 def test_sort_underline_mem():
     rows = render(_payload([_vm()]), view={"sort_key": "memory_percent"})
     header = rows[0].cells
-    mem_cell = next(c for c in header if "MEM" in c.text and "MAX" in c.text)
+    mem_cell = next(c for c in header if c.text.strip() == "MEM")
     assert mem_cell.underline is True
 
 
@@ -158,7 +158,7 @@ def test_row_budget_truncates_the_vm_list():
 
 def test_truncated_list_shows_a_counter_in_the_name_header():
     rows = render(_payload(_many_vms(12)), {}, view={"row_budget": {"vms": 3}})
-    assert "Name 3/12" in _flat([rows[0]])
+    assert "VM 3/12" in _flat([rows[0]])
 
 
 def test_untruncated_list_keeps_the_bare_header_label():
@@ -205,8 +205,10 @@ def test_mem_cell_coloured_from_levels():
     payload = _payload([_vm(memory_usage=3000, memory_total=5000)])
     payload["_levels"] = {"vm-a": {"memory_percent": {"level": "warning", "prominent": False}}}
     rows = render(payload)
-    mem_cell = next(c for c in rows[1].cells if "/" in c.text)
-    assert mem_cell.color == ColorRole.WARNING
+    cells = rows[1].cells
+    max_idx = next(i for i, c in enumerate(cells) if c.text.startswith("/"))
+    assert cells[max_idx - 1].color == ColorRole.WARNING  # MEM cell
+    assert cells[max_idx].color == ColorRole.DEFAULT  # /MAX is never coloured
 
 
 def test_load_cell_coloured_from_levels():
@@ -234,3 +236,39 @@ def test_status_cell_colour_untouched_by_levels():
     rows = render(payload)
     status_cell = [c for c in rows[1].cells if "running" in c.text][0]
     assert status_cell.color == ColorRole.OK
+
+
+def _capped(n, cap):
+    return {**_payload(_many_vms(n)), "max_display": cap}
+
+
+def test_max_display_caps_rows_and_shows_counter():
+    rows = render(_capped(12, 7), {})
+    assert len(rows) == 1 + 7
+    assert "VM 7/12" in _flat([rows[0]])
+
+
+def test_max_display_and_smaller_budget_takes_the_budget():
+    rows = render(_capped(12, 7), {}, view={"row_budget": {"vms": 3}})
+    assert len(rows) == 1 + 3
+    assert "VM 3/12" in _flat([rows[0]])
+
+
+def test_max_display_zero_means_no_cap():
+    rows = render(_capped(12, 0), {})
+    assert len(rows) == 1 + 12
+    assert "/" not in _flat([rows[0]]).split("Status")[0]
+
+
+def test_max_display_above_count_means_no_cap():
+    rows = render(_capped(12, 30), {})
+    assert len(rows) == 1 + 12
+    assert "/" not in _flat([rows[0]]).split("Status")[0]
+
+
+def test_max_display_bool_is_ignored():
+    assert len(render(_capped(12, True), {})) == 1 + 12
+
+
+def test_zero_budget_still_hides_with_max_display():
+    assert render(_capped(12, 7), {}, view={"row_budget": {"vms": 0}}) == []

@@ -41,8 +41,8 @@ import socket
 import time
 from collections import Counter, deque
 from collections.abc import Callable, Iterable
-from dataclasses import dataclass
-from datetime import datetime, timezone
+from dataclasses import dataclass, field
+from datetime import UTC, datetime
 from typing import Any
 
 from glances.actions.action_base import GlancesActionBase
@@ -69,6 +69,8 @@ _DEFAULT_WARMUP_CYCLES = 3
 # it never enters the alert history or the footer list. Mirrors v4, whose
 # logs record WARNING/CRITICAL only.
 _ALERTABLE_LEVELS = frozenset({"warning", "critical"})
+# The levels of the alert state machine, by severity.
+_LEVELS = ("ok", "warning", "critical")
 
 # Top-process capture depth: sample the N highest processes each cycle, keep
 # the M most frequently sampled names. v4 values, deliberately hard-coded —
@@ -102,8 +104,9 @@ class _AlertState:
     """Per-(plugin, key, field) hysteresis state."""
 
     committed_level: str = "ok"
-    pending_level: str | None = None
-    pending_since: float | None = None
+    # When each level between the committed one (excluded) and the last observed
+    # one (included) was reached. Empty when no transition is pending.
+    pending_since: dict[str, float] = field(default_factory=dict)
     # ISO-8601 UTC instant of the transition that took this tuple OUT of
     # ``ok``; ``None`` while it is ``ok``. Not moved by an escalation — a
     # ``warning -> critical`` is the same incident. ``_history`` is a bounded
@@ -300,9 +303,9 @@ class GlancesAlerts:
         return result
 
     def is_initializing(self) -> bool:
-        """Return ``True`` only while the alert engine *cannot have produced any
-        event yet* — i.e. no plugin has finished its warmup window. Concretely,
-        ``True`` iff either:
+        """Return ``True`` only while the alert engine *cannot have produced any event yet*.
+
+        That is: no plugin has finished its warmup window. Concretely, ``True`` iff either:
 
         - **No ingestion has happened.** Scheduler has not yet completed
           a first tick (``_plugin_cycles`` empty).
@@ -396,7 +399,7 @@ class GlancesAlerts:
             # ~5800 config reads/cycle. We still need ``has_committed``
             # book-keeping and the steady-state repeat-action dispatch
             # below, so we set the flag and fall through.
-            if observed_level == state.committed_level and state.pending_level is None:
+            if observed_level == state.committed_level and not state.pending_since:
                 state.has_committed = True
                 transition = None
             else:
@@ -481,7 +484,8 @@ class GlancesAlerts:
 
         No-op when no engine is wired or the user has selected a manual sort
         key (``auto_sort`` False). ``set_sort_key(key, auto=True)`` keeps
-        auto-sort enabled — only the manual hotkeys turn it off."""
+        auto-sort enabled — only the manual hotkeys turn it off.
+        """
         engine = self._process_engine
         if engine is None or not getattr(engine, "auto_sort", False):
             return
@@ -639,9 +643,8 @@ class GlancesAlerts:
         candidates.append("min_duration_seconds")
 
         for cand in candidates:
-            raw = self.config.get(plugin_name, cand, -1.0)
             try:
-                fv = float(raw)
+                fv = float(self.config.get(plugin_name, cand, -1.0))
             except (TypeError, ValueError):
                 continue
             if fv >= 0:
@@ -665,7 +668,7 @@ class GlancesAlerts:
         for state_key in plugin_keys - observed:
             state = self._state[state_key]
             _, key, field_name = state_key
-            if state.committed_level != "ok" or state.pending_level is not None:
+            if state.committed_level != "ok" or state.pending_since:
                 min_duration = self._min_duration_for(plugin_name, key, field_name, "ok")
                 transition = self._reconcile(state, "ok", min_duration)
                 if transition is not None and state.logged:
@@ -683,7 +686,7 @@ class GlancesAlerts:
                     )
                     state.committed_since = None
                     self._release_top(state)
-            if state.committed_level == "ok" and state.pending_level is None:
+            if state.committed_level == "ok" and not state.pending_since:
                 del self._state[state_key]
                 plugin_keys.discard(state_key)
 
@@ -708,8 +711,9 @@ class GlancesAlerts:
         # Collection — levels is keyed by pk_value.
         pk = plugin._primary_key
         items_by_pk: dict[Any, dict[str, Any]] = {}
+        items = payload.get("data", [])
         if pk:
-            for item in payload.get("data", []):
+            for item in items:
                 if isinstance(item, dict):
                     pk_value = item.get(pk)
                     if pk_value is not None:
@@ -718,12 +722,13 @@ class GlancesAlerts:
         for pk_value, fields_entry in levels.items():
             if not isinstance(fields_entry, dict):
                 continue
-            item = items_by_pk.get(pk_value, {})
             for field_name, entry in fields_entry.items():
                 level = entry.get("level") if isinstance(entry, dict) else None
                 if not isinstance(level, str):
                     continue
                 prominent = bool(entry.get("prominent", True))
+                position = plugin.level_positions.get((str(pk_value), field_name))
+                item = items_by_pk.get(pk_value, {}) if position is None else items[position]
                 yield (str(pk_value), field_name, _alert_level(level), item.get(field_name), prominent)
 
     # ------------------------------------------------------------ hysteresis
@@ -735,41 +740,29 @@ class GlancesAlerts:
             # transition AND record that we have now seen at least one
             # observation. Later transitions out of this state will be real
             # changes (``is_initial=False``).
-            state.pending_level = None
-            state.pending_since = None
+            state.pending_since = {}
             state.has_committed = True
             return None
 
-        # No hysteresis configured — commit immediately. Useful for tests
-        # and for users who explicitly disable debouncing.
-        if min_duration <= 0:
-            previous = state.committed_level
-            is_initial = not state.has_committed
-            state.committed_level = observed
-            state.pending_level = None
-            state.pending_since = None
-            state.has_committed = True
-            return _Transition(previous=previous, new=observed, is_initial=is_initial)
+        # ``min_duration <= 0``: no hysteresis configured, commit immediately.
+        # Useful for tests and for users who explicitly disable debouncing.
+        if min_duration > 0:
+            now = self._now()
+            # Each level has its own window, which goes on as long as the stat
+            # stays at this level or beyond: a stat moving between warning and
+            # critical is above warning all the time.
+            committed, new = _LEVELS.index(state.committed_level), _LEVELS.index(observed)
+            reached = _LEVELS[committed + 1 : new + 1] if new > committed else _LEVELS[new:committed]
+            state.pending_since = {level: state.pending_since.get(level, now) for level in reached}
+            if now - state.pending_since[observed] < min_duration:
+                return None
 
-        now = self._now()
-        if state.pending_level == observed:
-            # Still pending the same candidate — check the elapsed window.
-            assert state.pending_since is not None
-            if now - state.pending_since >= min_duration:
-                previous = state.committed_level
-                is_initial = not state.has_committed
-                state.committed_level = observed
-                state.pending_level = None
-                state.pending_since = None
-                state.has_committed = True
-                return _Transition(previous=previous, new=observed, is_initial=is_initial)
-            return None
-
-        # Either no pending candidate, or the candidate just changed — start
-        # a fresh debounce window from this cycle.
-        state.pending_level = observed
-        state.pending_since = now
-        return None
+        previous = state.committed_level
+        is_initial = not state.has_committed
+        state.committed_level = observed
+        state.pending_since = {}
+        state.has_committed = True
+        return _Transition(previous=previous, new=observed, is_initial=is_initial)
 
     # ------------------------------------------------------------ event build
 
@@ -786,7 +779,7 @@ class GlancesAlerts:
         is_initial: bool = False,
     ) -> dict[str, Any]:
         return {
-            "ts": datetime.now(timezone.utc).isoformat(),
+            "ts": datetime.now(UTC).isoformat(),
             "plugin": plugin_name,
             "key": key,
             "field": field_name,
@@ -812,20 +805,23 @@ class GlancesAlerts:
         """Lookup config keys, build context, schedule action.execute() coroutines."""
         if not self.actions:
             return
-        context = self._build_context(plugin, key, level)
+        context = self._build_context(plugin, key, field_name, level)
         for action_name, action in self.actions.items():
             action_value = self._lookup_action_value(plugin.plugin_name, key, field_name, level, action_name, repeat)
             if not action_value:
                 continue
             self._schedule_action(action, plugin.plugin_name, key, field_name, level, context, action_value, repeat)
 
-    def _build_context(self, plugin: GlancesPluginBase, key: str | None, level: str) -> dict[str, Any]:
+    def _build_context(self, plugin: GlancesPluginBase, key: str | None, field_name: str, level: str) -> dict[str, Any]:
         """Mustache rendering context: `plugin.get_export()` + built-in variables."""
         export = plugin.get_export()
         if plugin.IS_COLLECTION and key is not None:
             pk = plugin._primary_key
             base: dict[str, Any] = {}
-            if pk:
+            position = plugin.level_positions.get((key, field_name))
+            if position is not None:
+                base = dict(export[position])
+            elif pk:
                 for item in export if isinstance(export, list) else []:
                     if isinstance(item, dict) and str(item.get(pk)) == key:
                         base = dict(item)
@@ -837,7 +833,7 @@ class GlancesAlerts:
             "_glances_hostname": self._hostname,
             "_glances_plugin": plugin.plugin_name,
             "_glances_level": level,
-            "_glances_timestamp": datetime.now(timezone.utc).isoformat(),
+            "_glances_timestamp": datetime.now(UTC).isoformat(),
         }
 
     def _lookup_action_value(

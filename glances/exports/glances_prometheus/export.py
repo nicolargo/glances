@@ -48,6 +48,7 @@ class Export(GlancesExportBase):
 
     export_name = "prometheus"
 
+    _PRESERVE_BOOLEANS = True
     METRIC_SEPARATOR = "_"
 
     def __init__(self, config: GlancesConfig, args: argparse.Namespace | None = None) -> None:
@@ -68,6 +69,8 @@ class Export(GlancesExportBase):
         # Metric name -> Gauge. Gauges are created once and reused: creating
         # the same metric name twice raises in prometheus_client.
         self._metric_dict: dict[str, Any] = {}
+        # Labelled series written during the current cycle: (metric name, label values).
+        self._series: set[tuple[str, tuple[str, ...]]] = set()
         # Plugin name -> primary key field name (None for scalar plugins).
         # Refreshed every cycle by update(), like v4.
         self.keys_name: dict[str, str | None] = {}
@@ -86,9 +89,16 @@ class Export(GlancesExportBase):
         logger.info("Start Prometheus exporter on %s:%s", self.host, self.port)
 
     def update(self, plugins: list[GlancesPluginBase]) -> None:
-        """Refresh the primary-key map, then run the standard export cycle."""
+        """Refresh the primary-key map, then run the standard export cycle.
+
+        A series not written during this cycle (container stopped, disk
+        unplugged...) is removed: its gauge would keep the last value forever.
+        """
         self.keys_name = {plugin.plugin_name: getattr(plugin, "_primary_key", None) for plugin in plugins}
+        previous, self._series = self._series, set()
         super().update(plugins)
+        for metric_name, label_values in previous - self._series:
+            self._metric_dict[metric_name].remove(*label_values)
 
     def export(self, name: str, columns: list[str], points: list[Any]) -> None:
         """Write one plugin's numeric fields to their gauges."""
@@ -100,35 +110,43 @@ class Export(GlancesExportBase):
         data = {str(k): float(v) for k, v in zip(columns, points) if isinstance(v, Number)}
 
         for metric, value in data.items():
-            labels = self.labels
+            parsed_labels = self.parse_tags(self.labels)
             metric_name = self.prefix + self.METRIC_SEPARATOR + name + self.METRIC_SEPARATOR
+            primary_key = self.keys_name.get(name)
             try:
-                # ValueError when the metric has no dot OR more than one: v4
-                # relies on that to route both plain fields and multi-dot names
-                # to the un-labelled branch. A `"." in metric` test would not
-                # behave the same for a name such as `/media/data.percent`.
-                obj, stat = metric.split(".")
+                if primary_key is not None:
+                    # A collection item is exported as `<item key>.<field>`:
+                    # the item key itself may hold dots (VLAN `eth0.100`,
+                    # mount point `/mnt/v1.2`), field names never do.
+                    obj, stat = metric.rsplit(".", 1)
+                else:
+                    # ValueError when the metric has no dot OR more than one:
+                    # v4 relies on that to route both plain fields and
+                    # multi-dot names to the un-labelled branch.
+                    obj, stat = metric.split(".")
             except ValueError:
                 metric_name += metric
             else:
                 metric_name += stat
-                labels += f",{self.keys_name.get(name)}:{obj}"
+                # The item's key is ONE label value, set as a dict entry. v4
+                # appended `,<key>:<value>` to the `k:v,k:v` string and parsed
+                # it again: `eth0,src:spoofed` overwrote a configured label and
+                # `a,b` made the labels malformed (security audit 2026-10-17, B-20).
+                parsed_labels[str(primary_key)] = obj
 
             # Prometheus is very sensitive to metric names.
             # See: https://prometheus.io/docs/practices/naming/
-            for c in " .-/:[]":
+            for c in " .-/:[]\\":
                 metric_name = metric_name.replace(c, self.METRIC_SEPARATOR)
 
-            parsed_labels = self.parse_tags(labels)
             if metric_name not in self._metric_dict:
                 self._metric_dict[metric_name] = Gauge(metric_name, "", labelnames=list(parsed_labels.keys()))
             gauge = self._metric_dict[metric_name]
             if parsed_labels:
                 # Add the labels (see issue #1255)
                 gauge.labels(**parsed_labels).set(value)
+                self._series.add((metric_name, tuple(parsed_labels.values())))
             else:
-                # parse_tags() returns {} on malformed input -- reachable when a
-                # primary key value contains a comma, which breaks the
-                # `k:v,k:v` label syntax. The gauge then carries no label
+                # No configured label and no key: the gauge carries no label
                 # names, and calling labels() on it would raise.
                 gauge.set(value)

@@ -22,7 +22,7 @@ decodes them) so that a password holding `@`, `:` or `/` still works.
 from __future__ import annotations
 
 import sys
-from datetime import datetime
+from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Any
 from urllib.parse import quote
 
@@ -87,7 +87,7 @@ class Export(GlancesExportBase):
     def export(self, name: str, columns: list[str], points: list[Any]) -> None:
         data = dict(zip(columns, points))
         data["type"] = name
-        data["time"] = datetime.now().isoformat()[:-3] + "Z"
+        data["time"] = datetime.now(UTC).isoformat(timespec="milliseconds").replace("+00:00", "Z")
         try:
             self.client.save(data)
         except Exception as e:

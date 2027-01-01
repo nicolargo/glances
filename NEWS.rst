@@ -2,11 +2,135 @@
                                 Glances ChangeLog
 ==============================================================================
 
-===============
-Version 5.0.0b1
-===============
+=============
+Version 5.0.1
+=============
 
-First beta of Glances version 5, a complete rewrite of Glances:
+Bugs corrected:
+
+* Docker images: listen on ``0.0.0.0``, as documented, the shipped configuration file
+  left them on ``127.0.0.1`` (already fixed in 5.0.0.1) #3903
+* The ``show`` and ``hide`` patterns match the whole name again, as in Glances 4:
+  ``hide=docker.*,lo`` no longer hides ``wlo1``. A 5.0.0 configuration which relies on
+  a partial match (``hide=veth``) must be changed (``hide=veth.*``) #3914
+* The total CPU usage (cpu, percpu and quicklook plugins) no longer counts the time
+  spent waiting for I/O, as in htop and top. On Linux, the values are lower than in
+  5.0.0 on a host with a high iowait, which keeps its own field and alert #3997 #4001
+* Processlist: one process whose stats can not be read no longer empties the list #3935
+* Processlist: ``--hide-kernel-threads`` no longer hides all the processes of root #3972
+* Processlist: match the process filters against the whole command line, not only the
+  executable #3971
+* Processlist: match the ``key:regexp`` filters on numeric fields (``pid:1234``) #3890
+* Processlist: honour the ``key:regexp`` entries in ``[processlist] export`` and
+  ``--export-process-filter`` #3933
+* Processlist: keep the user name sort when a process has no user name #3924
+* Processlist: keep the memory and I/O columns aligned just below 100 units #3984
+* Containers: keep the list when the first Podman stats sample is not available yet #3893
+* Containers: keep the list when a Podman container has no image #3974
+* Containers: compute the Podman I/O and network rates between two samples, the I/O
+  columns showed the total since the start of the container #3978
+* Containers: compute the Docker and LXD rates between two samples #3998
+* Containers: count the disk I/O of all the block devices of a Docker container #4000
+* Containers: handle a zero Docker system CPU delta #3942
+* Containers: handle the Docker image timeouts and an empty health state #3927
+* Containers: column names in ``[containers] disable_stats`` are now case-insensitive, so
+  ``disable_stats=Command`` hides the Command column in both the TUI and WebUI #3011
+* VMs: keep the virsh list when a disk path contains ``=`` #3988
+* Quicklook: count the reclaimable ZFS ARC as available memory, like the mem plugin #3947
+* Quicklook: keep the panel when psutil can not read the CPU frequency (Apple M5) #3915
+* Quicklook and load: handle the Windows performance counters being disabled #3975
+* GPU: do not count the idle frequency of an Intel GPU as load #3967
+* GPU: compute the VideoCore (v3d) memory usage over the system memory (Raspberry Pi 5) #3943
+* GPU: colour only the memory value, not the ``mem`` label #3929
+* NPU: find the Intel NPU when another vendor's accelerator is listed first #3937
+* Sensors: keep the plugin working without ``/sys/class/power_supply`` (Synology DSM) #3905
+* Sensors: keep the labels unique when several chips share one #3991
+* Sensors: query the battery only once per update #3926
+* Folders: count a symbolic link itself, not its target, in the folder size #3940
+* Fs: skip the short lines of the ZFS stats files #3925
+* Ports: check the TCP ports of IPv6 hosts #3964
+* Ports: report a host name that does not resolve as offline #3973
+* Ports: skip a default route without a gateway (WireGuard, PPP) #3962
+* AMPs: do not split a regex or a command at its commas #3969
+* AMPs: show the error when a command cannot start #3960
+* AMPs: sum the CPU and memory when a process stat is missing #3961
+* Actions and AMPs: do not interpret an operator (``&&``, ``|``, ``>``) written within
+  quotes #3993
+* TUI: the ``l`` key hides the alerts again #3922
+* TUI: keep the precision of large integers #3948
+* WebUI: show the host name in the browser tab title #3951
+* WebUI: fix the API link when Glances is served under a URL prefix #3916
+* CSV export: append to the existing file after a restart, instead of starting a new
+  one #3992
+* CSV export: start a new line when the last one of the existing file is not ended #3980
+* Stdout CSV: keep the columns aligned when the export of a plugin fails #3945
+* DuckDB and TimescaleDB exports: align the rows of the collection plugins with their
+  columns, and accept the non-primitive types #3895
+* CouchDB, Cassandra and DuckDB exports: store UTC times. On a host which is not in UTC,
+  the new points are shifted from the older ones by the UTC offset #3976 #3989
+* InfluxDB exports: keep the fields of a VLAN out of its parent interface #3819
+* Prometheus export: remove the series of the items that are gone #3990
+* Name the missing module and the ``glances[server]`` extra when the server
+  dependencies are not installed #3899
+* Whitespace handling when splitting a string with a maximum number of items #3889 #3985
+
+Enhancements:
+
+* Containers and VMs: all the items are displayed, as in Glances 4, the process list gives
+  way first. The new ``max_display`` key (``[containers]`` and ``[vms]``) limits
+  their number in the TUI and WebUI #3911
+* ``[outputs] left_menu`` is back: choose the plugins of the left sidebar, and their order,
+  in the TUI and WebUI #3910
+* ``[outputs] frame_ancestors``: list the origins allowed to embed the WebUI in a frame
+  (Organizr, Homepage...). Framing is still refused by default #3958
+* Disk I/O: ``[diskio] alias`` accepts a filesystem UUID on Linux
+  (``alias=UUID/ABCD-1234:Backup``) #2750
+* Processlist: highlight process owners with ``[processlist] username_warning`` and
+  ``username_critical`` #3983
+* TUI: ``Ctrl-U`` clears the process filter input #3966
+
+Security patches:
+
+* An unauthenticated client using many source addresses could queue password checks without
+  end, blocking new logins and exhausting the server memory. At most 32 checks are now
+  pending: past that, a new login gets a ``503`` answer, and a client already logged in is
+  still served - GHSA-r8cv-8799-x5hw
+* The command line of an AMP, with its inline credentials, was disclosed through
+  ``/api/5/amps`` when the command timed out or could not start - GHSA-h4jw-v5r2-v63f
+* Do not use orjson any more (unpatched vulnerabilities), nor ujson: JSON is handled by the
+  Python standard library #3934
+* Update the pinned MCP SDK (CVE-2026-59951, CVE-2026-116684, CVE-2026-116685,
+  CVE-2026-116686 and CVE-2026-115563) #3957
+
+Continuous integration and documentation:
+
+* Open a pull request with the latest Python and JavaScript dependencies #3901
+* Migrate the remaining core helper tests to pytest #3220
+* Skip the Docker container tests when the Docker dependencies are missing #3928
+* Document the login of a Docker server through a ``.env`` file #3658
+* Fix the ``fs-critical.py`` example of the actions documentation #3970
+* Fix typos #3904
+* Align the Claude Code rules and skills with Glances 5 #3919 #3959
+
+And finally a big thank to all the contributors:
+Luis Figueroa (LuisFigueroaG), adityajai119 (adityajai119), XXXXXQ-0206 (XXXXXQ-0206),
+Trần Hoài Phú (TranHoaiPhu), NginxL (NginxL), Jay Pokale (JayPokale), HyunJI
+(stella-h-choi), Faris Basha TM (farisbasha), Swastik Tripathi (SwastikTripathi),
+gavloz-dev (gavloz-dev), Dennis Havermans (dennishavermans), Dhruv Patel (DHRUV6029),
+Leo (luxiaoyu070), Sohan Bhat (sohan-bhat), Samuel (SamuelIVX), Vishvjeet Jakhar
+(VJakharDev), Chorispora (Chorispora), Kushal Dhakla (searchformyusername), Andrew
+Stellman (andrewstellman), Santhi Prakash (santhiprakash), Belal Embaby (Bembaby),
+plushieslolll (plushieslolll), Turkish (TurkishTM), Iain (NotAFlightRisk), Meer Khurram
+(imeerkhurram), bujishx (bujishx), mdemrc (mdemrc), Enes Uygur (Enesuygurs), Artur
+(arturict), goddaehee (goddaehee), BASIL K AJI (basil-k-aji-dev), Karthik Reddy
+(karthikodes),
+Parth Rathod (PaRth0566) and Akshay Ram (ar-ramchandra).
+
+=============
+Version 5.0.0
+=============
+
+Glances version 5 is a complete refactoring of Glances:
 
 * an asyncio collection scheduler: each plugin is collected on its own refresh
   rate into a shared stats store, read by the TUI, the REST API, the exporters
@@ -14,20 +138,15 @@ First beta of Glances version 5, a complete rewrite of Glances:
 * a REST API served by FastAPI under ``/api/5``, with a new data model
 * a new curses TUI and a new Vue 3 WebUI
 * a new exporter base shared by all the export modules
-* a new alerts engine
+* a new alerts engine with an optional health IA report.
 
 Glances version 4 continues on the ``support/glancesv4`` branch, which
-receives the 4.5.x bugfix and security releases.
-
-As a beta, 5.0.0b1 is published on PyPI and as versioned Docker image tags
-only: a pre-release never moves the Docker ``latest`` and ``latest-full`` tags.
+receives the 4.5.x security releases.
 
 **BREAKING CHANGES:**
 
 Command line:
 
-* The ``glances`` command runs Glances 5 (the ``glances-v5`` command used during
-  the development of version 5 is gone)
 * The XML-RPC server and client are removed (no more port 61209). ``-s/--server``
   now runs the REST API and WebUI server on port 61208 (``-w/--webserver`` is kept
   as an alias), and ``-c/--client`` connects the TUI to a Glances 5 server through
@@ -84,6 +203,18 @@ Configuration file:
   (CVE-2026-33641)
 * The graph export writes by default in ``$XDG_DATA_HOME/glances/graphs``
   (``~/.local/share/glances/graphs``), not in the shared temporary folder
+* Option names keep their case (``/srv/Data`` and ``/srv/data`` are two
+  mount points); a lower-case key still matches a mixed-case item
+
+Exports:
+
+* MQTT and Prometheus: a collection item whose key holds a dot (VLAN
+  ``eth0.100``, mount point ``/mnt/v1.2``) stays one item. MQTT publishes
+  ``<plugin>/eth0_100/rx`` (Glances 4: ``<plugin>/eth0/100/rx``) and no longer
+  nests it in its parent interface; Prometheus exports
+  ``glances_network_rx{interface_name="eth0.100"}``
+* OpenTSDB metric names are reduced to ``[A-Za-z0-9_./-]`` (a mount point with
+  a space stopped the export of the rest of the plugin)
 
 TUI:
 
@@ -92,6 +223,10 @@ TUI:
 * Process management: ``F4`` opens the process filter (Glances 4: ``ENTER``) and
   ``ENTER`` pins the selected process for its extended stats (Glances 4: ``e``)
 * The trend arrows next to MEM, SWAP and LOAD are removed
+* The TIME column of the alerts shows the date and the time
+  (``YY-MM-DD HH:MM:SS``)
+* The vms ``Name`` column is renamed ``VM``, and its columns are aligned with
+  the containers block
 * The containers block has no ``CONTAINERS N (served by …)`` title row any more:
   the ``CONTAINER`` column header is the title
 
@@ -113,20 +248,210 @@ REST API:
   read the key from ``/api/5/config``
 * Without a password, ``/api/5/config`` only returns the keys the WebUI uses; the
   full (redacted) configuration needs a password
+* ``[outputs] theme`` is no longer served by ``/api/5/config`` (it can be a file
+  path): the WebUI reads it from the new ``/api/5/theme`` endpoint
 * A server bound on a loopback address only accepts the ``localhost``,
   ``127.0.0.1`` and ``[::1]`` Host headers (DNS rebinding protection): a reverse
   proxy on the same host which forwards its own Host header must be listed in
   ``[outputs] webui_allowed_hosts``
 
+Security (post-cutover audit of 2026-10-17):
+
+* ClickHouse export: the table name is quoted in the ``INSERT`` statement too (a
+  plugin name published by a remote server reached it raw under ``-c --export``),
+  and a remote server's plugin names must look like plugin names
+* ``X-Forwarded-For`` is ignored unless the new ``[outputs] forwarded_allow_ips``
+  lists the proxies: a local client could rotate it to escape the
+  failed-authentication limit. The ``Server`` header is no longer sent
+* The password checks run at most two at a time, and filling the rate-limit
+  table no longer frees a locked-out address
+* ``[outputs] jwt_secret_key`` must be at least 32 characters (the shipped example
+  value is refused); tokens need ``exp`` and ``iat`` and must name the configured
+  user; ``jwt_expire_minutes`` is capped to a day
+* InfluxDB 1.x and 2.x exports verify the server's TLS certificate (it was
+  never checked); the new optional ``[influxdb]``/``[influxdb2] ssl_verify``
+  key accepts ``false`` or a CA bundle path
+* Zeroconf: an announcement pointing at a loopback, link-local, multicast,
+  unspecified, broadcast or reserved address is ignored, as is one using the
+  name or alias of a ``[serverlist]`` server; at most 256 discovered servers
+  are followed. The TUI and Web UI browsers list a discovered server as
+  ``<name> (zeroconf <address>)``, and the password prompt names the address
+  and warns before sending it over clear HTTP
+* ``-c`` and ``--browser``: a server's answer is read in a stream, cut at 32 MiB
+  (100 KiB of gzip inflated to 200 MiB in memory) and within one deadline (a
+  body dripped byte by byte never timed out); a body that is not JSON, too
+  deep, or a token that is not one, is reported instead of stopping the
+  client, and one server's malformed ``_levels`` no longer ends the browser's
+  polling round for the servers after it
+* Exporters: Graphite and StatsD metric paths are filtered to
+  ``[A-Za-z0-9_.-]`` (a newline in a monitored name wrote a second metric);
+  a Prometheus item key is one label value, never re-parsed (``eth0,src:x``
+  overwrote a label, ``a,b`` lost the plugin's cycle); a URL's credentials
+  and query string are removed from an exported configuration value before
+  it is split on ``,``; the RabbitMQ user and password are percent-encoded
+  in the AMQP URL; NATS and restful never log a URL's credentials; a CSV
+  text cell that reads as a spreadsheet formula (``=``, ``+``, ``-``, ``@``,
+  tab, CR) is prefixed with ``'``
+* A ``-C`` path that does not exist stops Glances instead of starting with the
+  defaults (and without the password that file carried)
+* ``/openapi.json`` is served only when ``api_doc`` is on
+* An on-alert or AMP command whose pipeline cannot start no longer leaves a
+  process behind; the commands read nothing from the terminal
+* ``--hide-public-info`` also hides the public IP information text, which a
+  ``{ip}`` template repeats (GHSA-vg43-q6xr-hp92)
+* A wrong user name takes as long to refuse as a wrong password (the password
+  check always runs); ``/api/5/token`` decodes Basic credentials as UTF-8, like
+  the WebUI, so a non-ASCII password works with ``glances -c`` too; a malformed
+  ``[outputs] password`` value logs a CRITICAL and refuses every login instead
+  of answering 500
+* Every response carries ``X-Content-Type-Options: nosniff``,
+  ``X-Frame-Options: DENY`` and ``Referrer-Policy: same-origin``; a POST (sort,
+  pin) coming from another web site (``Sec-Fetch-Site: cross-site``, or an
+  ``Origin`` which is neither the server nor one of ``cors_origins``) is refused
+  with 403
+* ``glances --set-password`` prints ``pbkdf2_sha256$600000$<salt>$<hex>``
+  (PBKDF2-SHA256, 600 000 iterations, a 32-byte key): the server no longer does
+  four times the work of an attacker testing a candidate. The ``<salt>$<hex>``
+  hashes written by the 5.0.0 betas are still accepted
+* Without a password, ``/api/5/args`` only returns the flags the WebUI reads
+  (``--fahrenheit``, ``--percpu``, ``--hide-public-info``...); the whole
+  (redacted) argument list, export file paths and process filter included,
+  needs a password
+* An on-alert command's redirection target is written without following a
+  symbolic link, a ``{{mustache}}`` value in it may only pick a file name (no
+  ``/``, ``..`` or NUL), and ``>>`` (append) is accepted
+* Running as root, a user configuration file, a log folder or a ``LOG_CFG``
+  file not owned by root or writable by others is ignored (``sudo -E`` keeps
+  the invoking user's ``HOME``); the log file is never opened through a link
+* ``ip`` plugin: the public API client speaks http(s) only, a redirect to
+  another scheme (``ftp://``, ``file:``) is refused instead of reaching the
+  private network through urllib's default handlers
+* Central browser: a server discovered by Zeroconf can no longer redirect the
+  poller, nor the client opened from the browser, to another address
+  (GHSA-jrpw-qg6j-vqv3). ``-c`` and ``[serverlist]`` servers still follow
+  redirects (a reverse proxy may send one)
+* ``--stdout``, ``--stdout-csv`` and ``--fetch`` replace the terminal control
+  characters of a stat value by ``?`` as the TUI does; ``--fetch-template`` is
+  rendered in a Jinja2 sandbox; ``--issue`` also redacts the container names
+  and commands, the ports URLs, VM names, SSIDs, mount points, AMP results and
+  the credentials of URLs quoted in the logged warnings
+* ``folders``: the size walk is iterative (a thousand nested folders, which
+  any user able to ``mkdir`` under a watched folder can plant, disabled the
+  plugin); the default Podman socket is ``/run/podman/podman.sock`` as root
+  and ``$XDG_RUNTIME_DIR/podman/podman.sock`` otherwise, no longer uid 1000's
+* Importing Glances no longer pushes the package's ``amps/``, ``plugins/`` and
+  ``exports/`` folders onto ``sys.path`` (``import cpu`` resolved inside
+  Glances); the unused ``system_exec`` helper and the ``uninstall.sh`` script
+  (it needed the removed ``setup.py``; use ``pip uninstall glances``) are gone
+
+Enhancements:
+
+* AI health report, on request: the ``H`` key (TUI and WebUI), the "AI report"
+  button of the WebUI alerts or ``POST /api/5/llm_reporter/request``. An LLM
+  describes the current metrics, their trends, the alert incidents and the top
+  processes. Opt-in through the new ``[llm_reporter]`` section (LiteLLM,
+  Anthropic, OpenAI or a local Ollama)
+* WebUI user themes: ``[outputs] theme`` also accepts the path of a CSS file
+  (see ``conf/sample_theme.css``)
+* WebUI: the history curves are coloured by threshold level, and the CPU total
+  has its history
+* Alerts: a STATE column (ongoing / resolved); an ongoing incident shows its
+  current level, its glyph the peak level
+* ``/api/5/all/msgpack``: all the stats in one MessagePack answer
+* ``[outputs] url_prefix``: serve Glances under a path, for a reverse proxy
+  which forwards it unchanged (``/status`` and ``/healthz`` move under the
+  prefix too). A proxy which strips the prefix needs no setting: the WebUI uses
+  relative URLs
+* ``[outputs] webui_root_path``: serve the WebUI from another folder, for a
+  distribution which does not ship it
+* ``[containers] no_stats``: do not collect the stats of the matching Docker
+  containers at all (#3703)
+* ``[processlist] disable_virtual_memory`` hides the VIRT column
+* ``[vms] virsh_extra_option`` passes options to ``virsh`` (for example
+  ``-c qemu:///system``)
+* GPU: real Intel GPU load from the fdinfo engine counters, Intel GPU memory
+  usage from the fdinfo resident memory (a discrete card over its PCI memory
+  aperture, so only with resizable BAR; an integrated one over the system
+  memory), Intel temperature from hwmon, ARM GPU temperature from the SoC
+  thermal zone when there is no hwmon, and each card's temperature in the
+  multi-GPU view. A temperature already shown by the sensors plugin (AMD,
+  Intel) is not repeated; ``[gpu] hide_temperature=True`` hides it for every
+  card, ``hide_temperature=False`` shows it for every card
+* Containers: the Podman engine reports the healthcheck status (starting,
+  healthy, unhealthy) as the container status, like the Docker engine
+* psutil 8 is supported, as is Python 3.15
+
 Special notes for package maintainers:
 
-* Minimal Python version is still 3.10
+* Minimal Python version is now 3.11 (Python 3.10 is end-of-life)
 * Core dependencies are psutil, requests, jinja2, shtab (all but Windows) and
   windows-curses (Windows only): defusedxml and packaging are no longer needed
 * The ``snmp`` and ``sparklines`` extras are removed
+* New ``server`` extra (``browser``, ``mcp`` and ``web``): everything the
+  server mode needs. The standalone TUI starts without the ``web`` extra
+* New optional extras for the AI report: ``llm-litellm`` (litellm, tenacity),
+  ``llm-anthropic``, ``llm-openai`` and ``llm-ollama``
 * The Docker images run ``python -m glances`` with
   ``/etc/glances/glances.conf`` (copied from ``docker-compose/glances.conf``) and
   expose port 61208 only
+
+And finally a big thank to all the contributors:
+Luis Figueroa (LuisFigueroaG), Shahnawaz106 (Shahnawaz106), RazCrimson (RazCrimson),
+Daniel Yakubu (dyakubu), xu91102 (xu91102), Raphael Erik Hviding (TheSkyentist),
+Param Tanna (ParamTanna), snowyukitty (snowyukitty), joyhsia (joyhsia),
+anasdahani220 (anasdahani220), XXXXXQ-0206 (XXXXXQ-0206),
+Shashwat Pratap Singh (Shrinet82), Santhi Prakash (santhiprakash),
+Ryan Chou (ryanchou1994), Meer Khurram (imeerkhurram),
+Jonatha Costa (JonathaCosta10), sgreadly (sgreadly), flyingnobita (flyingnobita),
+cf3901646 (cf3901646), OrangeJuice (Juice-de-Orange), Lucas Barros (lbarrosby),
+Iain (NotAFlightRisk), Enes Uygur (Enesuygurs), Carsten Haerle (chaerle),
+Faris Basha TM (farisbasha) and adityajai119 (adityajai119).
+
+==============
+Version 4.5.10
+==============
+
+Security patches:
+
+* Root-run on-alert redirection follows a symlink or a rendered ``../``, allowing a local user
+ to overwrite arbitrary files - GHSA-wh8x-whrq-q6rr
+* Central Browser: a Zeroconf announcement steers the HTTP poller to internal addresses (unval
+idated address in 4.x, redirects followed) - GHSA-jrpw-qg6j-vqv3
+
+Bugs corrected:
+
+* MQTT export: the paho network thread dies on an early CONNACK, silently stopping the export
+#3843
+
+Continuous integration and documentation:
+
+* Docker: a release tag only moves the latest images when no newer major version is released
+* Snap: build from the support/glancesv4 branch
+
+Thanks to all the contributors for this version: A special thanks to Santhi Prakash.
+
+=============
+Version 4.5.9
+=============
+
+Cyber:
+
+* Replace python-jose (with CVE) by PyJWT
+* Update all dependencies
+
+This version will be the last one for Glances 4.x.
+
+You can test Glances 5.0.0 beta with:
+
+.. code-block:: console
+
+    python3 -m venv ~/.venv-glances5
+    source ~/.venv-glances5/bin/activate
+    pip install --pre --index-url https://test.pypi.org/simple/ \
+        --extra-index-url https://pypi.org/simple/ 'glances[web]>=5.0.0b1'
+    glances --version
+
+Or run the ``nicolargo/glances:dev`` Docker image (built from this branch).
 
 =============
 Version 4.5.8
@@ -157,6 +482,9 @@ Bugs corrected:
 
 Enhancements:
 
+* WebUI: user themes. ``[outputs] theme`` also takes ``white`` (alias of ``light``)
+  and the path of a CSS file which sets the ``--gl-*`` colour and font tokens, see
+  ``conf/sample_theme.css``
 * WebUI: make the container table sortable by status #3763
 * Processlist: only build curses rows for the processes that fit on screen (performance) #3762
 
@@ -246,7 +574,7 @@ Security patches:
 
 * Credentials leaked through the published plugin limits (REST, XML-RPC, MCP and exports) - GHSA-TODO
 * Unauthenticated credential disclosure via the ports plugin - GHSA-2jqf-3j6f-683p
-* Plugin config secrets disclosed unauthenticated via the limits endpoints (incomplete fix of GHSA-2jqf-3j6f-683p)
+* Plugin config secrets disclosed unauthenticated via the limits endpoints (incomplete fix of GHSA-2jqf-3j6f-683p) - GHSA-5344-6x9j-2w33
 * SQL Injection leading to Data Exfiltration via OOB (Out-of-Band) in Glances ClickHouse Export Module - GHSA-2hvx-g9v6-w29h
 * Argument Injection in On-Alert Action Commands via Unescaped Quote Characters in secure.py's Command Tokenizer - GHSA-56xw-p9qm-r437
 

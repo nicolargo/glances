@@ -6,9 +6,7 @@
 # SPDX-License-Identifier: LGPL-3.0-only
 #
 
-r"""
-Default AMP
-=========
+r"""Default AMP.
 
 Monitor a process by executing a command line. This is the default AMP's behavior
 if no AMP script is found.
@@ -57,16 +55,26 @@ class Amp(GlancesAmp):
         if res is None:
             # Set the default message if command return None
             # Default sum of CPU and MEM for the matching regex
+            # A stat psutil could not read is None (e.g. macOS system processes)
             self.set_result(
                 'CPU: {:.1f}% | MEM: {:.1f}%'.format(
-                    sum([p['cpu_percent'] for p in process_list]), sum([p['memory_percent'] for p in process_list])
+                    sum([p['cpu_percent'] or 0 for p in process_list]),
+                    sum([p['memory_percent'] or 0 for p in process_list]),
                 )
             )
             return self.result()
         # Run command(s)
         # Comma separated commands can be executed
         try:
-            self.set_result(secure_popen(res, allow_operators=self.allow_operators(), timeout=self.timeout()).rstrip())
+            output = secure_popen(res, allow_operators=self.allow_operators(), timeout=self.timeout())
+            # one_line joins the lines: keep them apart, as the systemd and systemv AMPs do
+            self.set_result(output.rstrip(), separator=' ')
+        except OSError as e:
+            # secure_popen() raises the OSError of a command it cannot start.
+            # str(e) would name the file, i.e. a part of the command line, which
+            # may hold a credential: the result is public (GHSA-h4jw-v5r2-v63f).
+            logger.debug(f'{self.NAME}: Error while executing command ({e})')
+            self.set_result(f'[Errno {e.errno}] {e.strerror}')
         except Exception as e:
-            self.set_result(e.output)
+            self.set_result(str(e))
         return self.result()

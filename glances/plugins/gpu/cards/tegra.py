@@ -6,8 +6,7 @@
 # SPDX-License-Identifier: LGPL-3.0-only
 #
 
-"""
-Tegra (NVIDIA Jetson) sysfs fallback for Glances' NVIDIA GPU card.
+"""Tegra (NVIDIA Jetson) sysfs fallback for Glances' NVIDIA GPU card.
 
 On NVIDIA Jetson (Tegra) platforms the integrated GPU *is* enumerated by NVML
 (the ``nvidia-l4t-nvml`` library): ``nvmlDeviceGetName`` returns a name such as
@@ -68,8 +67,7 @@ def read_file(*path_segments: str) -> str | None:
 
 
 def is_tegra(name: str | None = None, gpu_device_folder: str = GPU_DEVICE_FOLDER) -> bool:
-    """
-    Return True if this looks like a Tegra (Jetson) integrated GPU.
+    """Return True if this looks like a Tegra (Jetson) integrated GPU.
 
     Detection is based on the NVML device name (``nvgpu`` appears in names such
     as ``Orin (nvgpu)``) and falls back to the presence of the Tegra GPU sysfs
@@ -81,8 +79,7 @@ def is_tegra(name: str | None = None, gpu_device_folder: str = GPU_DEVICE_FOLDER
 
 
 def get_proc(gpu_device_folder: str = GPU_DEVICE_FOLDER) -> int | None:
-    """
-    Return the GPU utilization in % from the Tegra ``load`` node.
+    """Return the GPU utilization in % from the Tegra ``load`` node.
 
     The node is expressed in per-mille (0..1000); divide by 10 to get a percent.
     """

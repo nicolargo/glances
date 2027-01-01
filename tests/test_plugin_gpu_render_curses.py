@@ -10,6 +10,7 @@
 
 from __future__ import annotations
 
+from glances.outputs.curses_renderer import ColorRole
 from glances.plugins.gpu.model import PluginModel
 from glances.plugins.gpu.render_curses import render
 
@@ -97,11 +98,11 @@ def test_none_values_render_na():
 def test_multi_mode_none_values_render_na():
     # #3631: an unavailable metric must be displayed as N/A, not hidden — hiding
     # it drops a cell and misaligns the rows of heterogeneous cards.
-    cards = [_card("nvidia0", "Tesla", proc=30, mem=40), _card("intel0", "Intel", proc=None, mem=None)]
+    cards = [_card("nvidia0", "Tesla", proc=30, mem=40), _card("intel0", "Intel", proc=None, mem=None, temp=None)]
     rows = render(_payload(cards), FIELDS)
     assert "N/A" in _flat(rows)
-    # Every card row carries the same cell count: name + proc + mem.
-    assert [len(r.cells) for r in rows[1:]] == [3, 3]
+    # Every card row carries the same cell count: name + proc + "mem" + mem + temperature.
+    assert [len(r.cells) for r in rows[1:]] == [5, 5]
 
 
 def test_multi_mode_mem_column_hidden_when_no_card_reports_it():
@@ -111,7 +112,51 @@ def test_multi_mode_mem_column_hidden_when_no_card_reports_it():
     rows = render(_payload(cards), FIELDS)
     flat = _flat(rows)
     assert "mem" not in flat
-    assert [len(r.cells) for r in rows[1:]] == [2, 2]
+    # name + proc + temperature.
+    assert [len(r.cells) for r in rows[1:]] == [3, 3]
+
+
+def test_multi_mode_shows_each_card_temperature():
+    cards = [_card("nvidia0", "Tesla", temp=74), _card("nvidia1", "Tesla", temp=52)]
+    rows = render(_payload(cards), FIELDS)
+    assert rows[1].cells[-1].text.strip() == "74C"
+    assert rows[2].cells[-1].text.strip() == "52C"
+
+
+def test_multi_mode_temperature_takes_its_own_level_colour():
+    cards = [_card("nvidia0", "Tesla", temp=74), _card("nvidia1", "Tesla", temp=52)]
+    levels = {"nvidia0": {"temperature": {"level": "warning"}}}
+    rows = render(_payload(cards, levels), FIELDS)
+    assert rows[1].cells[-1].color == ColorRole.WARNING
+    assert rows[2].cells[-1].color == ColorRole.DEFAULT
+
+
+def test_multi_mode_mem_level_colours_the_value_not_the_label():
+    # Like every other plugin, the alert level decorates the value only: the
+    # "mem" label stays in the default colour.
+    cards = [_card("nvidia0", "Tesla", mem=95), _card("nvidia1", "Tesla", mem=10)]
+    levels = {"nvidia0": {"mem": {"level": "critical"}}}
+    rows = render(_payload(cards, levels), FIELDS)
+    label, value = rows[1].cells[2], rows[1].cells[3]
+    assert label.text == "mem"
+    assert label.color == ColorRole.DEFAULT
+    assert value.text.strip() == "95%"
+    assert value.color == ColorRole.CRITICAL
+
+
+def test_multi_mode_fahrenheit_temperature():
+    cards = [_card("nvidia0", "Tesla", temp=100), _card("nvidia1", "Tesla", temp=50)]
+    rows = render(_payload(cards), FIELDS, view={"fahrenheit": True})
+    assert rows[1].cells[-1].text.strip() == "212F"
+    assert rows[2].cells[-1].text.strip() == "122F"
+
+
+def test_multi_mode_temperature_column_hidden_when_no_card_reports_it():
+    cards = [_card("arm0", "Mali", temp=None), _card("arm1", "Mali", temp=None)]
+    rows = render(_payload(cards), FIELDS)
+    assert "N/A" not in _flat(rows)
+    # name + proc + "mem" + mem.
+    assert [len(r.cells) for r in rows[1:]] == [4, 4]
 
 
 def test_schema_declares_the_tui_short_names():
@@ -129,3 +174,75 @@ def test_schema_declares_the_tui_short_names():
     assert fields["proc"]["short_name"] == "proc"
     assert fields["mem"]["short_name"] == "mem"
     assert fields["temperature"]["short_name"] == "temperature"
+
+
+def _painted(row):
+    # The painter separates adjacent cells with exactly one space
+    # (curses_renderer.row_width), so this is the on-screen line.
+    return " ".join(c.text for c in row.cells)
+
+
+def test_multi_mode_cells_carry_no_leading_space():
+    # The painter already inserts one space between cells: a leading space in
+    # the cell text doubled every gap and widened the top-row block.
+    cards = [
+        _card("intel0", "UHD Graphics", proc=11, mem=None, temp=None),
+        _card("intel1", "Arc A370M", proc=0, mem=None, temp=52),
+    ]
+    rows = render(_payload(cards), FIELDS)
+    assert _painted(rows[1]) == "UHD Graph  11%  N/A"
+    assert _painted(rows[2]) == "Arc A370M   0%  52C"
+
+
+def test_multi_mode_name_column_fits_the_longest_name():
+    # Short names shrink the column; rows stay aligned whatever the lengths
+    # (the old fixed `{:<7}` misaligned an 8- or 9-character name).
+    cards = [_card("a", "Tesla", proc=5, temp=40), _card("b", "Radeon", proc=50, temp=60)]
+    rows = render(_payload(cards), FIELDS)
+    assert _painted(rows[1]) == "Tesla    5% mem  40%  40C"
+    assert _painted(rows[2]) == "Radeon  50% mem  40%  60C"
+    cards = [_card("a", "GT 1030X", proc=5), _card("b", "Arc A370M", proc=5)]
+    lines = [_painted(r) for r in render(_payload(cards), FIELDS)[1:]]
+    assert len({len(line) for line in lines}) == 1
+
+
+def test_summary_label_column_fits_the_longest_label():
+    rows = render(_payload([_card()]), FIELDS)
+    assert [_painted(r) for r in rows[1:]] == ["proc         30%", "mem          40%", "temperature  55C"]
+    cards = [_card("a", "Tesla", proc=20), _card("b", "Tesla", proc=40)]
+    rows = render(_payload(cards), FIELDS, view={"meangpu": True})
+    assert [_painted(r) for r in rows[1:]] == ["proc mean  30%", "mem mean   40%", "temp mean  55C"]
+
+
+def test_summary_drops_temperature_row_when_card_hides_it():
+    card = _card()
+    card["hide_temperature"] = True
+    rows = render(_payload([card]), FIELDS)
+    assert [_painted(r) for r in rows[1:]] == ["proc  30%", "mem   40%"]
+
+
+def test_summary_keeps_temperature_row_when_one_card_shows_it():
+    hidden = _card("intel0", "Arc", temp=50)
+    hidden["hide_temperature"] = True
+    rows = render(_payload([hidden, _card("nvidia0", "RTX", temp=70)]), FIELDS, view={"meangpu": True})
+    assert _painted(rows[-1]) == "temp mean  60C"
+
+
+def test_multi_mode_drops_temperature_column_when_every_card_hides_it():
+    cards = [
+        _card("intel0", "UHD Graphics", proc=11, mem=None, temp=None),
+        _card("intel1", "Arc A370M", proc=0, mem=None, temp=52),
+    ]
+    for card in cards:
+        card["hide_temperature"] = True
+    rows = render(_payload(cards), FIELDS)
+    assert [_painted(r) for r in rows[1:]] == ["UHD Graph  11%", "Arc A370M   0%"]
+
+
+def test_multi_mode_keeps_temperature_column_for_a_card_that_shows_it():
+    hidden = _card("intel0", "Arc", mem=None, temp=50)
+    hidden["hide_temperature"] = True
+    rows = render(_payload([hidden, _card("nvidia0", "RTX", mem=None, temp=70)]), FIELDS)
+    # Column kept for the NVIDIA card; the hidden card's cell keeps its value
+    # so the rows stay aligned.
+    assert [_painted(r) for r in rows[1:]] == ["Arc  30%  50C", "RTX  30%  70C"]

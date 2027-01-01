@@ -77,13 +77,14 @@ def _role_for(payload: dict[str, Any], key: str) -> ColorRole:
 
 
 def _prominent_for(payload: dict[str, Any], key: str) -> bool:
-    """Whether the field's `_levels` entry asks for the prominent
-    (reverse-video badge) treatment — same entry `_role_for` reads its level
-    from. Dormant today: every bar-selectable field ships `prominent: False`
-    in the schema (G9-8 smoke fix 2, the Web UI's filled badge was rejected
-    after a smoke test), but a payload is still free to set it, and ignoring
-    it here would silently stop honouring a future `True` — see `folders`
-    and `ports`, which read the same key the same way."""
+    """Whether the field's `_levels` entry asks for the prominent treatment.
+
+    That is the reverse-video badge; same entry `_role_for` reads its level from. Dormant today: every
+    bar-selectable field ships `prominent: False` in the schema (G9-8 smoke fix 2, the Web UI's filled
+    badge was rejected after a smoke test), but a payload is still free to set it, and ignoring it here
+    would silently stop honouring a future `True` — see `folders` and `ports`, which read the same key
+    the same way.
+    """
     entry = payload.get("_levels", {}).get(key)
     return bool(entry.get("prominent")) if isinstance(entry, dict) else False
 
@@ -145,8 +146,10 @@ def _header_row(payload: dict[str, Any], freq_only: bool = False) -> Row | None:
 
 
 def _painter_width(row: Row) -> int:
-    """Width the painter draws a row at: total text + one separator before
-    every non-glue cell after the first (mirrors the TUI painter)."""
+    """Width the painter draws a row at.
+
+    Total text + one separator before every non-glue cell after the first (mirrors the TUI painter).
+    """
     return sum(len(c.text) for c in row.cells) + sum(1 for i, c in enumerate(row.cells) if i > 0 and not c.glue)
 
 

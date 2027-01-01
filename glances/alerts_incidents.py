@@ -22,7 +22,7 @@ block (`glances/outputs/curses_renderer.py`) and the
 
 from __future__ import annotations
 
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from typing import Any
 
 
@@ -65,7 +65,7 @@ def incident_duration(incident: dict[str, Any], now: datetime | None = None) -> 
     except (ValueError, TypeError):
         return None
     if begin.tzinfo is None:
-        begin = begin.replace(tzinfo=timezone.utc)
+        begin = begin.replace(tzinfo=UTC)
 
     end_raw = incident.get("end")
     end: datetime | None = None
@@ -75,9 +75,9 @@ def incident_duration(incident: dict[str, Any], now: datetime | None = None) -> 
         except (ValueError, TypeError):
             end = None
         if end is not None and end.tzinfo is None:
-            end = end.replace(tzinfo=timezone.utc)
+            end = end.replace(tzinfo=UTC)
     if end is None:
-        end = now or datetime.now(tz=timezone.utc)
+        end = now or datetime.now(tz=UTC)
 
     elapsed = (end - begin).total_seconds()
     if elapsed < 0:
@@ -86,10 +86,8 @@ def incident_duration(incident: dict[str, Any], now: datetime | None = None) -> 
     return f">{text}" if incident.get("partial") else text
 
 
-# Severity ranking, used to keep an incident's level monotonic: once an
-# incident has reached `critical` it keeps reporting `critical` even if it
-# later de-escalates. v4 parity — `GlancesEvent.update()` assigns `state`
-# only on CRITICAL (design §2.6).
+# Severity ranking, used to track an incident's `peak_level`. `level` is the
+# current level while the incident is ongoing and the peak once resolved.
 _LEVEL_ORDER: dict[str, int] = {"ok": 0, "careful": 1, "warning": 2, "critical": 3}
 
 
@@ -140,6 +138,8 @@ def derive_incidents(
             if closed is not None:
                 closed["end"] = ts
                 closed["ongoing"] = False
+                # A resolved row has no "current" level left: show its peak.
+                closed["level"] = closed["peak_level"]
             continue
         incident = open_by_tuple.get(state_key)
         if incident is None:
@@ -155,6 +155,7 @@ def derive_incidents(
                 "key": state_key[1],
                 "field": state_key[2],
                 "level": level,
+                "peak_level": level,
                 "begin": ts,
                 "end": None,
                 "ongoing": True,
@@ -166,8 +167,9 @@ def derive_incidents(
             open_by_tuple[state_key] = incident
             incidents.append(incident)
             continue
-        if _LEVEL_ORDER.get(level, 0) > _LEVEL_ORDER.get(incident["level"], 0):
-            incident["level"] = level
+        incident["level"] = level
+        if _LEVEL_ORDER.get(level, 0) > _LEVEL_ORDER.get(incident["peak_level"], 0):
+            incident["peak_level"] = level
         incident["prominent"] = incident["prominent"] or bool(evt.get("prominent", False))
 
     if ongoing is not None:
@@ -177,8 +179,12 @@ def derive_incidents(
                 # The engine says recovered but no `→ ok` event survives.
                 # Trust the engine and close the incident with an unknown end.
                 incident["ongoing"] = False
-            elif _LEVEL_ORDER.get(committed, 0) > _LEVEL_ORDER.get(incident["level"], 0):
+            else:
+                # An ongoing incident reports where it is now, not the peak it
+                # once reached (a critical -> warning de-escalation shows WARNING).
                 incident["level"] = committed
+                if _LEVEL_ORDER.get(committed, 0) > _LEVEL_ORDER.get(incident["peak_level"], 0):
+                    incident["peak_level"] = committed
         # Tuples the engine reports active but the history no longer covers at
         # all. Without this the block would silently drop a live alert.
         for state_key, committed in ongoing.items():
@@ -190,6 +196,7 @@ def derive_incidents(
                     "key": state_key[1],
                     "field": state_key[2],
                     "level": committed,
+                    "peak_level": committed,
                     "begin": None,
                     "end": None,
                     "ongoing": True,
@@ -233,3 +240,30 @@ def derive_incidents(
     incidents.sort(key=lambda i: i["begin"] or "", reverse=True)
     incidents.sort(key=lambda i: 0 if i["ongoing"] else 1)
     return incidents
+
+
+def incidents_payload(alerts: Any) -> dict[str, Any]:
+    """The ``{is_initializing, incidents}`` envelope of one alert engine.
+
+    What ``/api/5/alert/incidents`` and the MCP ``glances://alerts/incidents``
+    resource both serve, built once here so the two cannot drift. ``alerts``
+    is a ``GlancesAlerts``; only its read accessors are called.
+
+    Each incident carries a ``duration`` (`incident_duration()`): the
+    ``>``-prefixed-when-``partial`` string the curses block shows, computed
+    server-side so no client grows a second, prefix-dropping implementation.
+    ``None`` means unknown, not missing. ``derive_incidents()`` builds every
+    dict fresh, so adding the key mutates nothing the engine owns.
+
+    ``is_initializing`` tells warm-up from an all-clear: an empty
+    ``incidents`` list during warm-up is not a healthy system.
+    """
+    incidents = derive_incidents(
+        alerts.get_history(),
+        ongoing=alerts.get_ongoing(),
+        ongoing_since=alerts.get_ongoing_since(),
+        ongoing_top=alerts.get_ongoing_top(),
+    )
+    for incident in incidents:
+        incident["duration"] = incident_duration(incident)
+    return {"is_initializing": alerts.is_initializing(), "incidents": incidents}

@@ -20,6 +20,8 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import os
+import re
 from typing import Any, ClassVar
 
 from glances.plugins.containers.engines import ContainerEngineMonitor
@@ -32,7 +34,18 @@ from glances.processes import sort_stats as sort_stats_processes
 
 logger = logging.getLogger(__name__)
 
-_DEFAULT_PODMAN_SOCK = "unix:///run/user/1000/podman/podman.sock"
+
+def _default_podman_sock() -> str:
+    """The system socket as root, the user's own one otherwise.
+
+    The former default was uid 1000's socket whoever runs Glances: root then
+    trusted the JSON of an unprivileged user (security audit 2026-10-17).
+    """
+    uid = os.geteuid() if hasattr(os, "geteuid") else 0
+    if uid == 0:
+        return "unix:///run/podman/podman.sock"
+    runtime_dir = os.environ.get("XDG_RUNTIME_DIR") or f"/run/user/{uid}"
+    return f"unix://{runtime_dir}/podman/podman.sock"
 
 
 class PluginModel(GlancesPluginBase[list]):
@@ -130,16 +143,18 @@ class PluginModel(GlancesPluginBase[list]):
                 logger.debug("containers plugin - LXD engine monitor disabled via configuration")
 
         # Static config surfaced to the renderer via metadata each cycle.
-        raw_disable = self.config.get(self.plugin_name, "disable_stats", "")
-        self._disable_stats: list[str] = (
-            [s.strip() for s in raw_disable.split(",") if s.strip()]
-            if isinstance(raw_disable, str)
-            else list(raw_disable or [])
-        )
+        raw_disable = self.config.get(self.plugin_name, "disable_stats", [])
+        if isinstance(raw_disable, str):
+            raw_disable = raw_disable.split(",")
+        self._disable_stats: list[str] = [s.strip().lower() for s in raw_disable or [] if s.strip()]
         try:
             self._max_name_size = int(self.config.get(self.plugin_name, "max_name_size", 20))
         except (TypeError, ValueError):
             self._max_name_size = 20
+        try:
+            self._max_display = max(0, int(self.config.get(self.plugin_name, "max_display", 0)))
+        except (TypeError, ValueError):
+            self._max_display = 0
 
     def _try_add_monitor(self, factory) -> None:
         try:
@@ -164,12 +179,11 @@ class PluginModel(GlancesPluginBase[list]):
         sock = self.config.get(self.plugin_name, "podman_sock", "")
         if isinstance(sock, (list, tuple)):
             sock = sock[0] if sock else ""
-        return str(sock) if sock else _DEFAULT_PODMAN_SOCK
+        return str(sock) if sock else _default_podman_sock()
 
     def _poll_interval(self) -> float:
-        val = self.config.get(self.plugin_name, "refresh", -1.0)
         try:
-            val = float(val)
+            val = float(self.config.get(self.plugin_name, "refresh", -1.0))
         except (TypeError, ValueError):
             val = -1.0
         return val if val > 0 else 2.0
@@ -186,10 +200,14 @@ class PluginModel(GlancesPluginBase[list]):
         ``name`` primary key — not re-implemented here.
         """
         all_tag = self._all_tag()
+        no_stats = self._compile_filter("no_stats", flags=re.IGNORECASE)
         items: list[dict[str, Any]] = []
         for monitor in self.monitors:
             try:
-                _version, containers = monitor.update(all_tag=all_tag)
+                if no_stats and isinstance(monitor, DockerEngineMonitor):
+                    _version, containers = monitor.update(all_tag=all_tag, no_stats=no_stats)
+                else:
+                    _version, containers = monitor.update(all_tag=all_tag)
             except Exception as e:
                 logger.warning("containers: monitor update failed: %s", e)
                 continue
@@ -204,8 +222,9 @@ class PluginModel(GlancesPluginBase[list]):
 
     @staticmethod
     def _reconcile_memory(container: dict[str, Any]) -> None:
-        """Compute the three memory surfaces from the engine's nested
-        ``memory`` dict (design §6.1, three-surface decision):
+        """Compute the three memory surfaces from the engine's nested ``memory`` dict.
+
+        Design §6.1, three-surface decision:
 
         - ``memory_usage``          — LEFT UNTOUCHED (v4 export value set by
           the engine's ``generate_stats``). Feeds export / REST.
@@ -225,15 +244,17 @@ class PluginModel(GlancesPluginBase[list]):
 
     @staticmethod
     def _sort(stats: list[dict[str, Any]]) -> list[dict[str, Any]]:
-        """Faithful reimplementation of v4 ``sort_docker_stats`` — sort by the
-        process engine's active sort key so containers track the process sort.
+        """Faithful reimplementation of v4 ``sort_docker_stats``.
+
+        Sorts by the process engine's active sort key so containers track the process sort.
 
         ``glances_processes.sort_key`` is read fresh every cycle (dynamic
         default preserved: ``auto`` resolves to cpu/mem per load before the
         getter returns — never hardcode a static key). The map resolves the
         dynamically-selected key to a container column; the fallback tuple is
         only the column mapping for genuinely unmapped keys, not a static
-        sort key."""
+        sort key.
+        """
         sort_by, sort_by_secondary = {
             "memory_percent": ("memory_usage", "cpu_percent"),
             "name": ("name", "cpu_percent"),
@@ -263,6 +284,8 @@ class PluginModel(GlancesPluginBase[list]):
         # Static [containers] config the renderer needs (it has no config access).
         self._metadata["disable_stats"] = self._disable_stats
         self._metadata["max_name_size"] = self._max_name_size
+        # Display cap only (0 = all): the stats themselves are never truncated.
+        self._metadata["max_display"] = self._max_display
 
     def stop(self) -> None:
         for monitor in self.monitors:

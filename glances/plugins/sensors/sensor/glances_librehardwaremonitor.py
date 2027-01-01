@@ -34,7 +34,6 @@ logger = logging.getLogger(__name__)
 # Sensor types of the sensors plugin (mirror the model.py constants)
 _TEMP_CORE = "temperature_core"
 _FAN_SPEED = "fan_speed"
-_TEMP_HDD = "temperature_hdd"
 
 # NVMe drives expose their thresholds as pseudo temperature sensors: they are
 # not readings but the warning/critical values of the drive temperatures
@@ -46,7 +45,7 @@ EXCLUDED_SENSORS = ('Distance to TjMax',)
 
 # The lib appends the type to the sensor names ("CPU Package Temperature",
 # "Fan #1 Speed"): redundant with the unit displayed by Glances
-NAME_SUFFIXES = {_TEMP_CORE: ' Temperature', _TEMP_HDD: ' Temperature', _FAN_SPEED: ' Speed'}
+NAME_SUFFIXES = {_TEMP_CORE: ' Temperature', _FAN_SPEED: ' Speed'}
 
 
 def is_available() -> bool:
@@ -110,13 +109,13 @@ class GlancesGrabLHM:
             if s.type == SensorType.TEMPERATURE and s.name in THRESHOLD_SENSORS:
                 thresholds.setdefault(s.device_id, {})[THRESHOLD_SENSORS[s.name]] = float(s.value)
 
-        ret: dict[str, list[dict[str, Any]]] = {_TEMP_CORE: [], _TEMP_HDD: [], _FAN_SPEED: []}
+        ret: dict[str, list[dict[str, Any]]] = {_TEMP_CORE: [], _FAN_SPEED: []}
         labels: set[str] = set()
         for s in sensors:
             if s.type == SensorType.TEMPERATURE:
                 if s.name in THRESHOLD_SENSORS or any(e in s.name for e in EXCLUDED_SENSORS):
                     continue
-                sensor_type = _TEMP_HDD if s.device_type == 'HDD' else _TEMP_CORE
+                sensor_type = _TEMP_CORE
                 unit = 'C'
             elif s.type == SensorType.FAN:
                 sensor_type = _FAN_SPEED
@@ -126,16 +125,19 @@ class GlancesGrabLHM:
             # Sensor name first so that the labels stay distinguishable when
             # truncated in the TUI (hardware names can be very long)
             name = s.name.removesuffix(NAME_SUFFIXES[sensor_type])
-            label = f"{name} ({s.device_name})" if s.device_name else name
+            # Some drives pad their model name with spaces
+            device_name = (s.device_name or '').strip()
+            label = f"{name} ({device_name})" if device_name else name
             # The label is the primary key of the sensors plugin: keep it unique
-            # (e.g. two identical drives)
+            # (e.g. two identical drives). The index is not the last character,
+            # otherwise the mean option would fold the drives in one row
             index = 2
             unique_label = label
             while unique_label in labels:
-                unique_label = f"{label} {index}"
+                unique_label = f"{name} ({device_name} #{index})" if device_name else f"{name} (#{index})"
                 index += 1
             labels.add(unique_label)
-            device_thresholds = thresholds.get(s.device_id, {}) if sensor_type == _TEMP_HDD else {}
+            device_thresholds = thresholds.get(s.device_id, {}) if sensor_type == _TEMP_CORE else {}
             ret[sensor_type].append(
                 {
                     'label': unique_label,

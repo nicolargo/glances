@@ -63,26 +63,33 @@ venv-clean: ## Remove the virtualenv
 
 venv-dev: ## Create the virtualenv with dev dependencies
 	$(UV_RUN) sync --dev --all-extras
+	$(UV_RUN) run python -m playwright install chromium
 	$(UV_RUN) run pre-commit install --hook-type pre-commit
+
+venv-dev-upgrade: ## Upgrade the virtualenv with dev dependencies
+	$(UV_RUN) sync --upgrade --dev --all-extras
+	$(UV_RUN) run python -m playwright install chromium
 
 # ===================================================================
 # Requirements
 #
-# Note: the --no-hashes option should be used because pip (in CI) has
-# issues with hashes.
+# The files carry hashes: pip then refuses an artefact that does not match
+# the lock (security audit 2026-10-17, S-4). Regenerate the four files in one
+# run (`make requirements`) so the minimal and full images ship the same
+# versions; uv.lock is committed for that reason.
 # ===================================================================
 
 requirements-min: ## Generate the requirements.txt files (minimal dependencies)
-	$(UV_RUN) export --no-emit-workspace --no-hashes --no-group dev --output-file requirements.txt
+	$(UV_RUN) export --no-emit-workspace --no-group dev --output-file requirements.txt
 
 requirements-all: ## Generate the all-requirements.txt files (all dependencies)
-	$(UV_RUN) export --no-emit-workspace --no-hashes --all-extras --no-group dev --output-file all-requirements.txt
+	$(UV_RUN) export --no-emit-workspace --all-extras --no-group dev --output-file all-requirements.txt
 
 requirements-docker: ## Generate the docker-requirements.txt files (Docker specific dependencies)
-	$(UV_RUN) export --no-emit-workspace --no-hashes --no-group dev --extra containers --extra web --extra mcp --output-file docker-requirements.txt
+	$(UV_RUN) export --no-emit-workspace --no-group dev --extra containers --extra web --extra mcp --output-file docker-requirements.txt
 
 requirements-dev: ## Generate the dev-requirements.txt files (dev dependencies)
-	$(UV_RUN) export --no-hashes --only-dev --output-file dev-requirements.txt
+	$(UV_RUN) export --only-dev --output-file dev-requirements.txt
 
 requirements: requirements-min requirements-all requirements-dev requirements-docker  ## Generate all the requirements files
 
@@ -159,11 +166,16 @@ lint-readme: ## Lint the main README.rst file
 	$(UV_RUN) run rstcheck README.rst
 	$(UV_RUN) run rstcheck README-pypi.rst
 
+check-dist: ## Build the sdist/wheel and check they render on PyPI (twine check --strict)
+	rm -rf dist/
+	$(UV_RUN) build
+	$(UV_RUN) tool run twine check --strict dist/*
+
 codespell: ## Run codespell to fix common misspellings in text files
 	$(UV_RUN) run codespell -S .git,./docs/_build,./Glances.egg-info,./venv*,./glances/outputs,*.svg -L hart,bu,te,statics -w
 
 semgrep: ## Run semgrep to find bugs and enforce code standards
-	$(UV_RUN) run semgrep scan --config=auto
+	$(UV_RUN) tool run semgrep scan --config=auto
 
 profiling-%: SLEEP = 3
 profiling-%: TIMES = 30
@@ -253,16 +265,16 @@ install: ## Open a Web Browser to the installation procedure
 webui webui%: DIR = glances/outputs/static/
 
 webui: ## Build the Web UI
-	cd $(DIR) && npm ci && npm run build
+	cd $(DIR) && npm ci && npm run build && npm audit --omit=dev
 
 webui-audit: ## Audit the Web UI
-	cd $(DIR) && npm audit
+	cd $(DIR) && npm audit --omit=dev
 
 webui-audit-fix: ## Fix audit the Web UI
-	cd $(DIR) && npm ci && { npm audit fix || true; } && npm run build
+	cd $(DIR) && npm ci && { npm audit fix --omit=dev || true; } && npm ci && npm run build && npm audit --omit=dev
 
 webui-update: ## Update JS dependencies
-	cd $(DIR) && npm update --save && npm ci && npm run build
+	cd $(DIR) && npm update --save && npm ci && npm run build && npm audit --omit=dev
 
 # ===================================================================
 # Packaging
@@ -346,25 +358,23 @@ run-docker-ubuntu-dev: ## Start Glances Ubuntu Docker dev in console mode
 generate-ssl: ## Generate local and sel signed SSL certificates for dev (need mkcert)
 	mkcert glances.local localhost 120.0.0.1 0.0.0.0
 
-run-webserver: ## Start Glances in Web server mode
-	$(UV_RUN) run python -m glances -C $(CONF) -w
+run-server: ## Start Glances in server mode
+	$(UV_RUN) run python -m glances -C $(CONF) -s
 
-run-webserver-mcp: ## Start Glances in Web server mode with MCP
-	$(UV_RUN) run python -m glances -C $(CONF) -w --enable-mcp
+run-mcp: ## Start Glances in server mode with MCP
+	$(UV_RUN) run python -m glances -C $(CONF) -s --enable-mcp
 
-run-webserver-local-conf: ## Start Glances in Web server mode with the system conf file
-	$(UV_RUN) run python -m glances -w
+run-server-local-conf: ## Start Glances in server mode with the system conf file
+	$(UV_RUN) run python -m glances -s
 
-run-webserver-mcp-local-conf: ## Start Glances in Web server mode with MCP and the system conf file
-	$(UV_RUN) run python -m glances -w --enable-mcp
+run-server-mcp-local-conf: ## Start Glances in server mode with MCP and the system conf file
+	$(UV_RUN) run python -m glances -s --enable-mcp
 
-run-webserver-local-conf-hide-public: ## Start Glances in Web server mode with the system conf file and hide public info
-	$(UV_RUN) run python -m glances -w --hide-public-info
+run-server-local-conf-hide-public: ## Start Glances in Web server mode with the system conf file and hide public info
+	$(UV_RUN) run python -m glances -s --hide-public-info
 
-run-webui: run-webserver  ## Start Glances in Web server mode
-
-run-restapiserver: ## Start Glances in REST API server mode
-	$(UV_RUN) run python -m glances -C $(CONF) -w --disable-webui
+run--server-no-webui: ## Start Glances in REST API server mode
+	$(UV_RUN) run python -m glances -C $(CONF) -s --disable-webui
 
 run-client: ## Start Glances in client mode
 	$(UV_RUN) run python -m glances -C $(CONF) -c localhost
@@ -373,7 +383,7 @@ run-browser: ## Start Glances in browser mode
 	$(UV_RUN) run python -m glances -C $(CONF) --browser
 
 run-web-browser: ## Start Web Central Browser
-	$(UV_RUN) run python -m glances -C $(CONF) -w --browser
+	$(UV_RUN) run python -m glances -C $(CONF) -s --browser
 
 run-issue: ## Start Glances in issue mode
 	$(UV_RUN) run python -m glances -C $(CONF) --issue

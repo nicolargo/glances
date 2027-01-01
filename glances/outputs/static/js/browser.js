@@ -20,7 +20,10 @@ export function statusClass(status) {
 	return level ? levelClass({ level }) : "";
 }
 
+// A discovered server says so, with the address it was seen at: anyone on
+// the LAN can announce under any name (security audit 2026-10-17, A7).
 export function displayName(server) {
+	if (server.source === "zeroconf") return `${server.alias || "?"} (zeroconf ${server.name})`;
 	return server.alias || server.name;
 }
 
@@ -59,7 +62,8 @@ export function columnLabels(servers) {
 // `sensors:value:Ambient` -> ["SENSORS", "VALUE AMBIENT"]: the TUI's two
 // header rows (plugin, then field and key).
 export function headerRows(label) {
-	const [plugin, field, key] = label.split(":");
+	const [plugin, field, ...rest] = label.split(":");
+	const key = rest.join(":"); // It may contain a ":" (a Windows drive, `eth0:1`)
 	return [plugin.toUpperCase(), (key ? `${field} ${key}` : field || "").toUpperCase()];
 }
 

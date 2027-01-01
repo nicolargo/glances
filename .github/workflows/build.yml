@@ -27,6 +27,13 @@ jobs:
           --user
       - name: Build a binary wheel and a source tarball
         run: python3 -m build
+      - name: Check the distribution packages render on PyPI
+        run: >-
+          python3 -m
+          pip install
+          twine
+          --user
+          && python3 -m twine check --strict dist/*
       - name: Store the distribution packages
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
@@ -56,7 +63,7 @@ jobs:
         uses: pypa/gh-action-pypi-publish@cef221092ed1bacb1cc03d23a2d87d1d172e277b # release/v1
         with:
           skip-existing: true
-          attestations: false
+          attestations: false  # PEP 740 attestations fail in a reusable workflow (pypa/gh-action-pypi-publish#166)
           print-hash: true
 
   pypi_test:
@@ -68,7 +75,7 @@ jobs:
     timeout-minutes: 5
     environment:
       name: testpypi
-      url: https://pypi.org/p/glances
+      url: https://test.pypi.org/p/glances
     permissions:
       attestations: write
       id-token: write
@@ -83,4 +90,4 @@ jobs:
         with:
           repository-url: https://test.pypi.org/legacy/
           skip-existing: true
-          attestations: false
+          attestations: false  # PEP 740 attestations fail in a reusable workflow (pypa/gh-action-pypi-publish#166)

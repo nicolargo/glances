@@ -41,6 +41,7 @@ from glances.config import GlancesConfig
 from glances.globals import split_esc
 from glances.history import HistoryStore
 from glances.plugins.plugin.thresholds import (
+    LEVELS,
     compute_level,
     compute_level_categorical,
     read_thresholds,
@@ -216,7 +217,8 @@ class GlancesPluginBase(Generic[T], ABC):
         Classmethod on purpose: ``main.discover_plugins()`` calls it
         BEFORE instantiating the plugin, so that a disabled plugin never
         pays its construction cost (``ports`` builds its scan list and
-        starts a scanner thread in ``__init__``)."""
+        starts a scanner thread in ``__init__``).
+        """
         return bool(config.get(cls.plugin_name, "disable", cls.DISABLED_BY_DEFAULT))
 
     # ----------------------------------------------------------- construction
@@ -291,8 +293,8 @@ class GlancesPluginBase(Generic[T], ABC):
         # are read from the plugin's config section (`[<plugin_name>]`). The
         # filter applies to collection plugins only; on scalar plugins these
         # lists stay empty.
-        self._show_patterns: list[re.Pattern[str]] = self._compile_filter("show")
-        self._hide_patterns: list[re.Pattern[str]] = self._compile_filter("hide")
+        self._show_patterns: list[re.Pattern[str]] = self._compile_filter("show", flags=re.IGNORECASE)
+        self._hide_patterns: list[re.Pattern[str]] = self._compile_filter("hide", flags=re.IGNORECASE)
 
         # Generic `alias` (design §5.5, v4 `plugin/model.py:1075-1081`):
         # `[<plugin_name>] alias=<key>:<Name>,...`, lower-keyed, matched
@@ -322,6 +324,9 @@ class GlancesPluginBase(Generic[T], ABC):
         self._raw_previous: dict[str, Any] | None = None
         self._metadata: dict[str, Any] = {}
         self._levels: dict[str, Any] = {}
+        # Position in the stats of the item a level comes from, only for the
+        # items which share their primary key: {(str(pk_value), field): position}.
+        self.level_positions: dict[tuple[str, str], int] = {}
         self._last_update_ts: float | None = None
         self._cycle_ts: float | None = None
 
@@ -426,7 +431,7 @@ class GlancesPluginBase(Generic[T], ABC):
             )
         return pks[0]
 
-    def _compile_filter(self, key: str, section: str | None = None) -> list[re.Pattern[str]]:
+    def _compile_filter(self, key: str, section: str | None = None, flags: int = 0) -> list[re.Pattern[str]]:
         """Read `[<section>] <key>=pat1,pat2` and compile each entry as a regex.
 
         Used by collection plugins to filter items by their primary-key value
@@ -441,7 +446,7 @@ class GlancesPluginBase(Generic[T], ABC):
         compiled: list[re.Pattern[str]] = []
         for pattern in raw or []:
             try:
-                compiled.append(re.compile(pattern))
+                compiled.append(re.compile(pattern, flags))
             except re.error as e:
                 logger.warning("Plugin %s: invalid %s regex %r (%s) — ignored", self.plugin_name, key, pattern, e)
         return compiled
@@ -525,9 +530,11 @@ class GlancesPluginBase(Generic[T], ABC):
     def _filter_collection(self, items: list[dict[str, Any]]) -> list[dict[str, Any]]:
         """Drop items whose primary-key value does not pass show/hide filters.
 
-        Pattern matching uses `re.search` (substring-friendly). When `show`
-        is set, only matching items pass. `hide` is then applied to drop
-        matches. Both are optional and independent.
+        A pattern must match the whole value (`re.fullmatch`), ignoring case,
+        like v4 (`plugin/model.py:1062,1077`): `hide=lo` drops `lo` but not
+        `wlo1`, `show=/` keeps the root mount point only. When `show` is set,
+        only matching items pass. `hide` is then applied to drop matches. Both
+        are optional and independent.
 
         A configured alias (design §5.5) is matched too — v4 parity,
         `plugin/model.py:1044,1059`. `_alias_map` is looked up directly
@@ -545,9 +552,9 @@ class GlancesPluginBase(Generic[T], ABC):
             if alias_value is not None:
                 candidates.append(alias_value)
             candidates.extend(str(item[f]) for f in self.FILTER_EXTRA_FIELDS if item.get(f) is not None)
-            if self._show_patterns and not any(p.search(c) for p in self._show_patterns for c in candidates):
+            if self._show_patterns and not any(p.fullmatch(c) for p in self._show_patterns for c in candidates):
                 continue
-            if self._hide_patterns and any(p.search(c) for p in self._hide_patterns for c in candidates):
+            if self._hide_patterns and any(p.fullmatch(c) for p in self._hide_patterns for c in candidates):
                 continue
             kept.append(item)
         return kept
@@ -825,6 +832,7 @@ class GlancesPluginBase(Generic[T], ABC):
         — indexed by the primary-key value of each item.
         """
         self._levels = {}
+        self.level_positions = {}
 
         if not self.IS_COLLECTION:
             if not isinstance(self._stats, dict):
@@ -846,22 +854,36 @@ class GlancesPluginBase(Generic[T], ABC):
         plugin_thresholds = self._precompute_plugin_thresholds()
         fields_with_pk_overrides = self._scan_pk_override_fields()
 
-        for item in self._stats:
+        seen: set[str] = set()
+        shared: set[str] = set()
+        positions: dict[tuple[str, str], int] = {}
+        for position, item in enumerate(self._stats):
             if not isinstance(item, dict):
                 continue
             pk_value = item.get(self._primary_key)
             if pk_value is None:
                 continue
+            key = str(pk_value)
+            (shared if key in seen else seen).add(key)
             entry: dict[str, Any] = {}
             self._compute_levels_for_item(
                 item,
                 entry,
-                pk_value=str(pk_value),
+                pk_value=key,
                 plugin_thresholds=plugin_thresholds,
                 fields_with_pk_overrides=fields_with_pk_overrides,
             )
-            if entry:
-                self._levels[pk_value] = entry
+            if not entry:
+                continue
+            # Items can share the key, e.g. containers of the same name on two
+            # hosts: keep the most severe level of each field.
+            levels = self._levels.setdefault(pk_value, {})
+            for field_name, new in entry.items():
+                old = levels.get(field_name)
+                if old is None or LEVELS.index(new["level"]) > LEVELS.index(old["level"]):
+                    levels[field_name] = new
+                    positions[key, field_name] = position
+        self.level_positions = {source: position for source, position in positions.items() if source[0] in shared}
 
     # --------------------------------------------------- threshold precompute
 
@@ -908,8 +930,9 @@ class GlancesPluginBase(Generic[T], ABC):
         return out
 
     def _scan_pk_override_fields(self) -> set[str]:
-        """Return the set of watched field names that have **at least one**
-        ``<pk>_<field>_<level>`` key configured in the plugin's section.
+        """Return the set of watched field names that have a per-pk override.
+
+        That is, **at least one** ``<pk>_<field>_<level>`` key configured in the plugin's section.
 
         Used to short-circuit the per-item ``read_thresholds*`` re-read
         when no operator has configured per-pk overrides — the common
@@ -927,14 +950,17 @@ class GlancesPluginBase(Generic[T], ABC):
         except AttributeError:
             return out  # config object without introspection API → skip optim
         for key in section_keys:
+            # Option names keep their case (`/srv/Data_percent_CRITICAL`),
+            # and the per-item lookup matches them case-insensitively too.
+            key = key.lower()
             for field_name, schema in self._watched_fields:
                 tkey = self._threshold_key(field_name, schema)
-                # Pattern: `<pk>_<tkey>_<level>` — `<pk>` must be non-empty
-                # and must NOT be ``<tkey>_`` (that's the plain
-                # `<tkey>_<level>` key, already handled by precompute).
+                # Pattern: `<pk>_<tkey>_<level>` -- `<pk>` must be non-empty.
+                # The plain `<tkey>_<level>` key can't end with the suffix,
+                # and `<pk>` may itself start with `<tkey>_` (e.g. `cpu_worker`).
                 for level in levels:
                     suffix = f"_{tkey}_{level}"
-                    if key.endswith(suffix) and not key.startswith(f"{tkey}_"):
+                    if key.endswith(suffix):
                         # `<pk>` is whatever precedes `_<tkey>_<level>` —
                         # must be non-empty.
                         prefix_len = len(key) - len(suffix)
@@ -1196,8 +1222,9 @@ class GlancesPluginBase(Generic[T], ABC):
         )
 
     def _remove_parameters(self) -> None:
-        """Filter out fields not declared in `fields_description` and strip
-        internal keys (`_*`). Implemented in the base class — never override.
+        """Filter out fields not declared in `fields_description` and strip internal keys (`_*`).
+
+        Implemented in the base class — never override.
         """
         allowed = self._allowed_field_names
 

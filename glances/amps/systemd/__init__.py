@@ -6,9 +6,7 @@
 # SPDX-License-Identifier: LGPL-3.0-only
 #
 
-r"""
-Systemd AMP
-===========
+r"""Systemd AMP.
 
 Monitor the state of the systemd system and service (unit) manager.
 
@@ -62,13 +60,20 @@ class Amp(GlancesAmp):
             res = check_output(self.get('systemctl_cmd').split(), timeout=self.timeout())
         except (OSError, CalledProcessError, TimeoutExpired) as e:
             logger.debug(f'{self.NAME}: Error while executing systemctl ({e})')
+            # The result is public: do not add the error to it, it may hold the command
+            self.set_result('Systemd status unavailable')
         else:
             status = {}
             # For each line
-            for r in to_ascii(res).split('\n')[1:-8]:
+            for r in to_ascii(res).split('\n'):
                 # Split per space .*
                 column = r.split()
-                if len(column) > 3:
+                # Without --plain, a status mark can come before the unit name
+                if column and '.' not in column[0]:
+                    column = column[1:]
+                # A unit name always ends with its type (.service, .mount...), unlike the first
+                # word of the header and footer, whose size depends on the systemd version
+                if len(column) > 3 and '.' in column[0]:
                     # load column
                     for c in range(1, 3):
                         try:

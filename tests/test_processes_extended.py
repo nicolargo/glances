@@ -236,8 +236,9 @@ def test_a_new_pin_starts_from_fresh_min_max_mean(monkeypatch):
 
 
 def test_the_pinned_process_carries_its_command_line(monkeypatch):
-    """`cmdline` is merged into the process after the extended grab; the
-    pinned process must still carry it, as it titles the block."""
+    """`cmdline` is merged into the process before the extended grab, in the
+    pre-sort metadata pass; the pinned process must still carry it, as it
+    titles the block."""
     import os
 
     pid = os.getpid()
@@ -267,3 +268,20 @@ def test_extended_stats_survive_a_platform_without_an_optional_psutil_attribute(
     result = engine.set_extended_stats({"pid": os.getpid()})
     assert result["extended_stats"] is True
     assert missing not in result
+
+
+def test_extended_stats_keep_the_num_ctx_switches_key_without_a_deprecation_warning():
+    """psutil 8.0 deprecates `num_ctx_switches()` in favor of `ctx_switches()`:
+    the engine asks for the new name when psutil has it, and still publishes
+    the `num_ctx_switches` key."""
+    import os
+    import warnings
+
+    engine = GlancesProcesses()
+    engine.extended_process = {}
+    with warnings.catch_warnings():
+        warnings.simplefilter("error", DeprecationWarning)
+        result = engine.set_extended_stats({"pid": os.getpid()})
+    assert result["extended_stats"] is True
+    assert "num_ctx_switches" in result
+    assert "ctx_switches" not in result

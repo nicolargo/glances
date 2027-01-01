@@ -10,6 +10,7 @@
 
 import os
 import re
+import shlex
 from functools import cache
 from subprocess import TimeoutExpired
 from subprocess import run as subprocess_run
@@ -17,7 +18,6 @@ from typing import Any
 
 from glances.globals import nativestr
 from glances.plugins.vms.engines import VmsExtension
-from glances.secure import secure_popen
 
 # Check if virsh binary exist
 # TODO: make this path configurable from the Glances configuration file
@@ -32,6 +32,9 @@ VIRSH_INFO_OPTIONS = 'list --all'
 VIRSH_DOMAIN_STATS_ARGS = ('domstats', '--nowait')
 VIRSH_DOMAIN_TITLE_ARGS = ('desc', '--title')
 VIRSH_TIMEOUT_SECONDS = 10
+# virsh translates its output, VM states included. UTF-8 is kept for the VM names, and
+# LANGUAGE is cleared because it still selects a translation under C.UTF-8.
+VIRSH_LOCALE = {'LC_ALL': 'C.UTF-8', 'LANGUAGE': ''}
 import_virsh_error_tag = not os.path.exists(VIRSH_PATH) or not os.access(VIRSH_PATH, os.X_OK)
 
 
@@ -43,7 +46,9 @@ def _run_virsh(args):
     Returns the decoded stdout on success, empty string on any failure.
     """
     try:
-        result = subprocess_run(args, capture_output=True, timeout=VIRSH_TIMEOUT_SECONDS)
+        result = subprocess_run(
+            args, capture_output=True, timeout=VIRSH_TIMEOUT_SECONDS, env={**os.environ, **VIRSH_LOCALE}
+        )
     except (OSError, TimeoutExpired):
         return ''
     if result.returncode != 0:
@@ -56,8 +61,13 @@ class VmExtension(VmsExtension):
 
     CONTAINER_ACTIVE_STATUS = ['running']
 
-    def __init__(self):
+    def __init__(self, extra_option=''):
         self.ext_name = "Virsh (Vm)"
+        # Extra options inserted after the virsh binary (ex: "-c qemu:///system")
+        self.extra_args = shlex.split(extra_option or '')
+
+    def _virsh_cmd(self, *args):
+        return [VIRSH_PATH, *self.extra_args, *args]
 
     @cache
     def update_version(self):
@@ -66,7 +76,7 @@ class VmExtension(VmsExtension):
         # Using library: libvirt 10.0.0
         # Using API: QEMU 10.0.0
         # Running hypervisor: QEMU 8.2.2
-        ret_cmd = secure_popen(f'{VIRSH_PATH} {VIRSH_VERSION_OPTIONS}')
+        ret_cmd = _run_virsh(self._virsh_cmd(VIRSH_VERSION_OPTIONS))
         try:
             ret = ret_cmd.splitlines()[3].split(':')[1].lstrip()
         except IndexError:
@@ -79,17 +89,16 @@ class VmExtension(VmsExtension):
         # ----------------------------------
         #  4    win11             paused
         #  -    Kali_Linux_2024   shut off
-        ret_cmd = secure_popen(f'{VIRSH_PATH} {VIRSH_INFO_OPTIONS}')
-
-        try:
-            # Ignore first two lines (header) and the last one (empty)
-            lines = ret_cmd.splitlines()[2:-1]
-        except IndexError:
-            return {}
+        ret_cmd = _run_virsh(self._virsh_cmd(*VIRSH_INFO_OPTIONS.split()))
 
         ret = {}
-        for line in lines:
-            domain = re.split(r'\s{2,}', line)
+        for line in ret_cmd.splitlines()[2:]:
+            stripped = line.strip()
+            if not stripped:
+                continue
+            domain = re.split(r'\s{2,}', stripped)
+            if len(domain) < 3:
+                continue
             ret[domain[1]] = {
                 'id': domain[0],
                 'state': domain[2],
@@ -206,7 +215,7 @@ class VmExtension(VmsExtension):
         #   vm.mmu_flooded.sum=0
         #   vm.mmu_pte_write.sum=0
         #   vm.remote_tlb_flush_requests.sum=609455
-        ret_cmd = _run_virsh([VIRSH_PATH, *VIRSH_DOMAIN_STATS_ARGS, domain])
+        ret_cmd = _run_virsh(self._virsh_cmd(*VIRSH_DOMAIN_STATS_ARGS, domain))
 
         try:
             # Ignore first line (domain name already know) and last line (empty)
@@ -216,7 +225,8 @@ class VmExtension(VmsExtension):
 
         ret = {}
         for line in lines:
-            k, v = re.split(r'\s*=\s*', line.lstrip())
+            # A value can contain '=' too (ex: a disk path)
+            k, v = re.split(r'\s*=\s*', line.lstrip(), maxsplit=1)
             ret[k] = v
 
         return ret
@@ -225,7 +235,7 @@ class VmExtension(VmsExtension):
     def update_title(self, domain):
         # ❯ virsh desc --title Kali_Linux_2024
         # Kali Linux 2024
-        ret_cmd = _run_virsh([VIRSH_PATH, *VIRSH_DOMAIN_TITLE_ARGS, domain])
+        ret_cmd = _run_virsh(self._virsh_cmd(*VIRSH_DOMAIN_TITLE_ARGS, domain))
 
         return ret_cmd.rstrip()
 

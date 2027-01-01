@@ -226,7 +226,11 @@ def _by_label(rows):
 
 def test_core_temperatures():
     rows = _by_label(_parse()['temperature_core'])
-    assert set(rows) == {'CPU Package (Intel Core i5-12400)', 'SYSTIN (MSI PRO B660M-A)'}
+    assert set(rows) == {
+        'CPU Package (Intel Core i5-12400)',
+        'SYSTIN (MSI PRO B660M-A)',
+        'Temperature (Crucial P3 1TB)',
+    }
     assert rows['CPU Package (Intel Core i5-12400)'] == {
         'label': 'CPU Package (Intel Core i5-12400)',
         'unit': 'C',
@@ -254,16 +258,14 @@ def test_pseudo_and_empty_sensors_are_excluded():
 
 
 def test_disk_temperatures_carry_the_nvme_thresholds():
-    rows = _parse()['temperature_hdd']
-    assert rows == [
-        {
-            'label': 'Temperature (Crucial P3 1TB)',
-            'unit': 'C',
-            'value': 43.0,
-            'warning': 83.0,
-            'critical': 87.0,
-        }
-    ]
+    rows = _by_label(_parse()['temperature_core'])
+    assert rows['Temperature (Crucial P3 1TB)'] == {
+        'label': 'Temperature (Crucial P3 1TB)',
+        'unit': 'C',
+        'value': 43.0,
+        'warning': 83.0,
+        'critical': 87.0,
+    }
 
 
 def test_fans():
@@ -274,7 +276,8 @@ def test_fans():
 
 
 def test_labels_are_unique():
-    """The label is the primary key of the sensors plugin: two identical drives must not collide."""
+    """The label is the primary key of the sensors plugin: two identical drives must not collide,
+    nor be folded in one row by the mean option (enabled in the default glances.conf)."""
     data = copy.deepcopy(DATA_JSON_SAMPLE)
     devices = data['Children'][0]['Children']
     disk = copy.deepcopy(devices[-1])
@@ -283,8 +286,17 @@ def test_labels_are_unique():
         for sensor in category['Children']:
             sensor['SensorId'] = sensor['SensorId'].replace('/nvme/0/', '/nvme/1/')
     devices.append(disk)
-    labels = [r['label'] for r in _parse(data)['temperature_hdd']]
-    assert labels == ['Temperature (Crucial P3 1TB)', 'Temperature (Crucial P3 1TB) 2']
+    disks = [r for r in _parse(data)['temperature_core'] if 'Crucial' in r['label']]
+    labels = ['Temperature (Crucial P3 1TB)', 'Temperature (Crucial P3 1TB #2)']
+    assert [r['label'] for r in disks] == labels
+    assert [r['label'] for r in PluginModel._fold_group(disks)] == labels
+
+
+def test_padded_device_name_is_stripped():
+    """Some drives pad their model name ('KINGSTON SA400S37240G ')."""
+    data = copy.deepcopy(DATA_JSON_SAMPLE)
+    data['Children'][0]['Children'][-1]['Text'] = 'KINGSTON SA400S37240G '
+    assert 'Temperature (KINGSTON SA400S37240G)' in _by_label(_parse(data)['temperature_core'])
 
 
 # ------------------------------------------------------------------ fetch
@@ -305,7 +317,7 @@ async def test_get_returns_rows_grouped_by_type():
     grab = GlancesGrabLHM()
     grab.client = _FakeClient(LibreHardwareMonitorParser().parse_data(DATA_JSON_SAMPLE))
     rows = await grab.get()
-    assert set(rows) == {'temperature_core', 'temperature_hdd', 'fan_speed'}
+    assert set(rows) == {'temperature_core', 'fan_speed'}
     assert grab.last_fetch_ok is True
 
 
@@ -373,7 +385,7 @@ async def test_grab_stats_merges_the_lhm_sensors(store, config, monkeypatch):
     p._grab_lhm.client = _FakeClient(LibreHardwareMonitorParser().parse_data(DATA_JSON_SAMPLE))
     rows = _by_label(await p._grab_stats())
     assert rows['CPU Package (Intel Core i5-12400)']['type'] == 'temperature_core'
-    assert rows['Temperature (Crucial P3 1TB)']['type'] == 'temperature_hdd'
+    assert rows['Temperature (Crucial P3 1TB)']['type'] == 'temperature_core'
     assert rows['CPU Fan (MSI PRO B660M-A)']['type'] == 'fan_speed'
 
 
@@ -394,7 +406,8 @@ async def test_lhm_failure_does_not_drop_the_other_sensors(store, config, monkey
 
 @pytest.mark.parametrize(('value', 'level'), [(43.0, 'ok'), (84.0, 'warning'), (88.0, 'critical')])
 def test_nvme_thresholds_drive_the_alert_level(store, config, value, level):
-    """Without temperature_hdd limits in the config, the drive's own thresholds apply."""
+    """Without temperature_core limits in the config, the drive's own thresholds apply."""
     p = PluginModel(store, config)
-    row = dict(_parse()['temperature_hdd'][0], value=value, type='temperature_hdd')
+    disk = _by_label(_parse()['temperature_core'])['Temperature (Crucial P3 1TB)']
+    row = dict(disk, value=value, type='temperature_core')
     assert p._resolve_level(row) == level

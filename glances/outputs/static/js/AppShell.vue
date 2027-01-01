@@ -48,12 +48,11 @@
 				</button>
 				<!-- /docs only when [outputs] api_doc is on: that same key decides
 				whether FastAPI mounts Swagger UI at all (webserver.build_app),
-				so linking it unconditionally would offer a 404. Absolute, not
-				relative: the v5 server has no url_prefix and mounts /docs at the
-				root, next to the page itself. -->
+				so linking it unconditionally would offer a 404. Keep the link
+				relative so it also works with a configured URL prefix. -->
 				<template v-if="apiDoc">
 					<span class="gl-about-sep" aria-hidden="true">·</span>
-					<a href="/docs" target="_blank" rel="noopener noreferrer">API</a>
+					<a href="docs" target="_blank" rel="noopener noreferrer">API</a>
 				</template>
 			</div>
 			<div class="gl-muted gl-refresh">
@@ -93,6 +92,10 @@
 				<button type="button" class="gl-about-action" @click="reconnectNow">Retry now</button>
 			</div>
 		</div>
+
+		<!-- The curve of a historised field, opened by clicking its value
+		(history.js, `v-history`). -->
+		<HistoryModal :refresh="refresh || 2" />
 
 		<!-- `h`, mirroring the TUI's overlay. Rows come from hotkeys.js, the same
 		table the dispatcher reads, so a bound key cannot go undocumented. -->
@@ -158,13 +161,17 @@
 <script>
 import { computed, markRaw } from "vue";
 import { fetchAll, resolveConfig, resolveArgs, resolvePluginNames, resolveVersion, getJson, requestSort } from "./api.js";
+import { applyTheme } from "./theme.js";
 import { REFRESH_STEPS, stepRefresh, initialRefresh, saveRefresh } from "./refresh.js";
 import { resolveAllLabels } from "./labels.js";
-import { visiblePlugins, groupBySlot } from "./layout.js";
+import HistoryModal from "./HistoryModal.vue";
+import { resolveHistoryFields } from "./history.js";
+import { historyState } from "./history_state.js";
+import { visiblePlugins, groupBySlot, applyLeftMenu } from "./layout.js";
 import { PLUGINS } from "./plugins/index.js";
 import { resolveDegrade, sameFlags, TOP_CASCADE, HEADER_CASCADE } from "./degrade.js";
 import { FULL_QUICKLOOK_HIDDEN } from "./full_quicklook.js";
-import { hideTargets, toggleHidden, helpRows, viewFlag, sortKeyFor, startupHidden, HELP_KEY, HELP_DOC_URL } from "./hotkeys.js";
+import { hideTargets, toggleHidden, helpRows, viewFlag, sortKeyFor, startupHidden, HELP_KEY, HELP_DOC_URL, LLM_REPORT } from "./hotkeys.js";
 import { planRightColumn } from "./row_budget.js";
 import { ampsLineCount } from "./amps.js";
 import { extendedLines } from "./process_extended.js";
@@ -191,6 +198,12 @@ const HIDDEN_BY = {
 	hide_gpu: "gpu",
 	hide_quicklook: "quicklook",
 };
+
+// Read along with the registry's plugins from the same /api/5/all request: its
+// state goes to the alert block, whose `AI report` button and window
+// (PluginAlert.vue) follow it. Not in the registry, as it renders no block of
+// its own. Absent from /all when the plugin is disabled.
+const LLM_REPORTER_SPEC = { name: "llm_reporter", spec: { shape: "scalar", required: [] } };
 
 // The browser's own stacking threshold, not a TUI rule (spec D3). Kept next to
 // the media query that owns it -- test_webui_tokens.py pins the two
@@ -234,6 +247,7 @@ const RECONNECT_LADDER = [2, 5, 10, 15, 30, 60];
 
 export default {
 	name: "AppShell",
+	components: { HistoryModal },
 	// `percpu` is the only component that needs the instantiated-plugin list
 	// (it decides whether to render standalone or drop its title/total column
 	// once quicklook is instantiated). A prop on the shared `<component>`
@@ -276,6 +290,12 @@ export default {
 			// An immediate poll, for a click that changes server state (the
 			// processlist pin) and should not wait for the next interval.
 			refreshNow: () => this.tick(),
+			// `H` (handleHotkey) toggles the alert block's AI report window:
+			// PluginAlert.vue hands its toggle up through this while mounted,
+			// and null when unmounted.
+			registerLlmReportToggle: (toggle) => {
+				this.llmReportToggle = toggle;
+			},
 		};
 	},
 	data() {
@@ -287,7 +307,7 @@ export default {
 			// /api/5/pluginslist. null until read, and null if it cannot be read:
 			// visiblePlugins() then renders the whole registry.
 			pluginNames: null,
-			// `[outputs] max_processes_display`, resolved alongside refresh/theme
+			// `[outputs] max_processes_display`, resolved alongside refresh
 			// in mounted() below and handed down via provide() above. `null` means
 			// "no cap", both before resolveConfig() resolves and when the key is
 			// absent/unparsable.
@@ -300,6 +320,9 @@ export default {
 			// `[outputs] api_doc`: whether the server mounts /docs at all.
 			// Starts true, as the config default does.
 			apiDoc: true,
+			// `[outputs] left_menu`: custom left-sidebar plugin list and order,
+			// or null for the default registry order.
+			leftMenu: null,
 			timer: null,
 			ticking: false,
 			// The flags each zone resolved. {} = nothing degraded, which is also
@@ -335,6 +358,8 @@ export default {
 			userHidden: [],
 			// The `h` overlay listing the keys, mirroring the TUI's.
 			showHelp: false,
+			// PluginAlert.vue's `toggleReport`, while it is mounted (provide()).
+			llmReportToggle: null,
 			// The server stopped answering at the transport level (`OfflineError`,
 			// api.js): not a bad response, no response at all. Drives the one
 			// overlay that replaces what used to be the same transport message
@@ -369,7 +394,7 @@ export default {
 		// every vnode creation. A computed over the raw PLUGINS array returns
 		// raw entries.
 		plugins() {
-			return visiblePlugins(PLUGINS, this.pluginNames);
+			return applyLeftMenu(visiblePlugins(PLUGINS, this.pluginNames), this.leftMenu);
 		},
 		slots() {
 			const hidden = new Set(
@@ -441,14 +466,15 @@ export default {
 		helpLevels() {
 			return ["ok", "careful", "warning", "critical"];
 		},
-		// helpRows() grouped in its own order, plus MISCELLANEOUS for `h`.
+		// helpRows() grouped in its own order, plus MISCELLANEOUS for `H` and `h`,
+		// in the TUI's order.
 		helpGroups() {
 			const groups = [];
 			for (const row of helpRows()) {
 				if (groups.at(-1)?.name !== row.group) groups.push({ name: row.group, rows: [] });
 				groups.at(-1).rows.push(row);
 			}
-			groups.push({ name: "MISCELLANEOUS", rows: [{ key: HELP_KEY, desc: "Show / hide this help" }] });
+			groups.push({ name: "MISCELLANEOUS", rows: [LLM_REPORT, { key: HELP_KEY, desc: "Show / hide this help" }] });
 			return groups;
 		},
 		// What the server reported, with this viewer's TOGGLE VIEW keys applied
@@ -505,34 +531,44 @@ export default {
 			return this.refresh !== null && this.refresh < REFRESH_STEPS[REFRESH_STEPS.length - 1];
 		},
 	},
+	watch: {
+		"results.system.hostname"(hostname) {
+			document.title = hostname ? hostname + " - Glances" : "Glances";
+		},
+	},
 	async mounted() {
-		const { refreshSeconds, theme, maxProcessesDisplay, apiDoc } = await resolveConfig();
+		// The theme is applied in parallel with the config: no extra round-trip.
+		const configPromise = resolveConfig();
+		const themePromise = applyTheme();
+		const config = await configPromise;
+		await themePromise;
 		// `?refresh=N`, then a cadence the viewer picked with the footer's -/+
 		// buttons, win over `[global] refresh`, which stays the value a first
 		// visit starts at.
-		this.refresh = initialRefresh(refreshSeconds);
-		this.apiDoc = apiDoc;
-		// [outputs] theme, mapped straight to data-theme -- see the design
-		// spec, section 5. The static template hardcodes "dark" so the page
-		// has a theme before this fetch resolves.
-		document.documentElement.dataset.theme = theme;
-		// Resolved from the SAME /api/5/config fetch as refresh/theme above --
+		this.refresh = initialRefresh(config.refreshSeconds);
+		this.apiDoc = config.apiDoc;
+		this.leftMenu = config.leftMenu;
+		// Resolved from the SAME /api/5/config fetch as refresh above --
 		// no second round-trip. Provided to `processlist`/`programlist`
 		// (provide() above) before the first tick(), so their very first paint
 		// is already capped: the cap used to arrive after mount, one refresh
 		// tick too late.
-		this.maxProcessesDisplay = maxProcessesDisplay;
+		this.maxProcessesDisplay = config.maxProcessesDisplay;
 		// The schema and the server's CLI arguments never change while the
 		// server runs, so all three are resolved once here: three requests
 		// whatever the number of plugins. The plugin list specifically is read
 		// once per page load: a plugin enabled at runtime (#3548) only appears
 		// after a reload -- see resolvePluginNames() in api.js.
-		const [labels, serverArgs, pluginNames, version] = await Promise.all([
+		const [labels, serverArgs, pluginNames, version, historyFields] = await Promise.all([
 			resolveAllLabels(),
 			resolveArgs(),
 			resolvePluginNames(),
 			resolveVersion(),
+			resolveHistoryFields(),
 		]);
+		// Before the first tick(): a cell is only rendered once its payload
+		// arrives, so it is born already knowing whether it is clickable.
+		historyState.fields = markRaw(historyFields);
 		// markRaw for the same reason as the poll payloads -- see the note above
 		// the component. The schema map is the larger of the two: one entry per
 		// field of every plugin, read once per cell per render.
@@ -632,7 +668,7 @@ export default {
 				window.__glancesShowHelp = this.showHelp;
 			};
 			window.__glancesHotkey = async (key) => {
-				this.handleHotkey(key);
+				await this.handleHotkey(key);
 				await this.$nextTick();
 				window.__glancesUserHidden = [...this.userHidden];
 				window.__glancesShowHelp = this.showHelp;
@@ -752,8 +788,8 @@ export default {
 			});
 		},
 		/**
-		 * Act on one SHOW/HIDE key. Returns true when the key was handled, so
-		 * the DOM listener knows whether to swallow it.
+		 * Act on one SHOW/HIDE key. Returns a truthy value when the key was
+		 * handled, so the DOM listener knows whether to swallow it.
 		 *
 		 * Split from the listener because it is the whole behaviour: the
 		 * listener only decides whether a keystroke is ours to read, and the
@@ -769,6 +805,12 @@ export default {
 			if (key === HELP_KEY) {
 				this.toggleHelp();
 				return true;
+			}
+			if (key === LLM_REPORT.key) {
+				// Falsy, so the key is not swallowed, while the plugin is off or
+				// the alert block is hidden. As it opens the window, the request's
+				// promise, which the render probe awaits.
+				return this.llmReportToggle ? this.llmReportToggle() : false;
 			}
 			const flag = viewFlag(key);
 			if (flag) {
@@ -854,7 +896,10 @@ export default {
 				// coupling the brief forbade, just in the direction nobody thought
 				// to look.
 				const ownEndpointPlugins = this.plugins.filter((plugin) => plugin.ownEndpoint);
-				const { results, errors, offline } = await fetchAll(this.plugins.filter((plugin) => !plugin.ownEndpoint));
+				const { results, errors, offline } = await fetchAll([
+					...this.plugins.filter((plugin) => !plugin.ownEndpoint),
+					LLM_REPORTER_SPEC,
+				]);
 				if (offline) {
 					// The server is gone. Return BEFORE touching `results` /
 					// `errors`: the last good frame stays on screen under the
@@ -915,7 +960,8 @@ export default {
 					const nextErrors = { ...this.errors };
 					delete nextErrors.alert;
 					this.errors = markRaw(nextErrors);
-					this.results = markRaw({ ...this.results, alert: { isInitializing, incidents } });
+					const llmReporter = this.results.llm_reporter ?? null;
+					this.results = markRaw({ ...this.results, alert: { isInitializing, incidents, llmReporter } });
 				} catch (e) {
 					this.errors = markRaw({ ...this.errors, alert: e.message });
 				}
@@ -1073,7 +1119,13 @@ export default {
 				// the fold.
 				const pinned = this.results.processlist?.extended;
 				const bodyHeight = pinned ? Math.max(1, measured - (2 + extendedLines(pinned).length)) : measured;
-				const count = (name) => (this.results[name]?.data || []).length;
+				// The plugin's own `max_display` caps what the caller asks the solver
+				// to budget (the TUI's `max_display_cap`): a positive int only.
+				const count = (name) => {
+					const total = (this.results[name]?.data || []).length;
+					const cap = this.results[name]?.max_display;
+					return Number.isInteger(cap) && cap > 0 ? Math.min(total, cap) : total;
+				};
 				// `tick()` fetches `this.plugins`, NOT the `slots()`-filtered
 				// list (AppShell.vue:283), so BOTH process payloads are always
 				// present even though only one is rendered. Summing them would

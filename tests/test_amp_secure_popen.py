@@ -23,6 +23,8 @@ import tempfile
 import time
 from argparse import Namespace
 
+import pytest
+
 from glances.amps.default import Amp as DefaultAmp
 from glances.secure import secure_popen
 
@@ -179,3 +181,43 @@ def test_timeout_kills_and_reaps_a_multi_process_pipeline():
     elapsed = time.monotonic() - start
     assert 'timeout' in ret.lower()
     assert elapsed < 5, f'the pipeline was not killed and reaped promptly (took {elapsed:.1f}s)'
+
+
+# ---------------------------------------------------------------------------
+# The command line must not reach the AMP result (GHSA-h4jw-v5r2-v63f)
+#
+# The result is served by the API, unauthenticated by default, while the
+# command line may hold a credential.
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize('disable_config_exec', [False, True])
+def test_timeout_does_not_disclose_the_command(disable_config_exec):
+    amp = _make_amp("sh -c 'sleep 30' S3cr3t", disable_config_exec=disable_config_exec)
+    amp.configs['timeout'] = 0.3
+    amp.update([])
+    assert 'timeout' in amp.result()
+    assert 'S3cr3t' not in amp.result()
+
+
+@pytest.mark.parametrize(
+    'command',
+    [
+        # Refused: two redirections
+        'echo S3cr3t > /dev/null 2>&1',
+        # The OSError of Popen names the first argument
+        'PGPASSWORD=S3cr3t no-such-command',
+        '"no-such-command -u user:S3cr3t"',
+    ],
+)
+def test_refused_or_failed_start_does_not_disclose_the_command(command):
+    amp = _make_amp(command, disable_config_exec=False)
+    amp.update([])
+    assert amp.result()
+    assert 'S3cr3t' not in amp.result()
+
+
+def test_refused_rendered_target_does_not_disclose_the_command():
+    ret = secure_popen('echo S3cr3t > /tmp/{{name}}', render=lambda s: s.replace('{{name}}', '../x'))
+    assert ret.startswith('Glances error:')
+    assert 'S3cr3t' not in ret

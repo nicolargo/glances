@@ -109,8 +109,10 @@ class HistoryStore:
         primary_key: str | None = None,
         now: float | None = None,
     ) -> None:
-        """Append one cycle of `stats` (a plugin's published, post-transform
-        values). `now` is injectable for tests; wall clock otherwise."""
+        """Append one cycle of `stats` (a plugin's published, post-transform values).
+
+        `now` is injectable for tests; wall clock otherwise.
+        """
         values = self._extract(plugin_name, stats, fields, primary_key)
         with self._lock:
             hist = self._plugins.get(plugin_name)

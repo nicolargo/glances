@@ -43,10 +43,10 @@ Legend:
    raid
    smart
    sensors
-   hddtemp
    ps
    containers
    vms
    amps
    events
    actions
+   llm_reporter

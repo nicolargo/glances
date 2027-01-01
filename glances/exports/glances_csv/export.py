@@ -32,6 +32,7 @@ import csv
 import os.path
 import sys
 import time
+from contextlib import suppress
 from typing import TYPE_CHECKING, Any
 
 from glances.exports.export_base import GlancesExportBase
@@ -42,6 +43,17 @@ if TYPE_CHECKING:
 
     from glances.config import GlancesConfig
     from glances.plugins.plugin.base import GlancesPluginBase
+
+# A text cell starting with one of these is a formula to a spreadsheet
+# (`=HYPERLINK(...)`, `+cmd|' /C calc'!A0`): a process name or a mount point
+# could carry one (security audit 2026-10-17, R-5). Numbers are written as
+# numbers, so a negative value is never touched.
+_FORMULA_PREFIXES = ("=", "+", "-", "@", "\t", "\r")
+
+
+def _safe_row(row: list[Any]) -> list[Any]:
+    """`row` with every text cell that reads as a formula prefixed by `'`."""
+    return ["'" + cell if isinstance(cell, str) and cell.startswith(_FORMULA_PREFIXES) else cell for cell in row]
 
 
 class Export(GlancesExportBase):
@@ -64,6 +76,8 @@ class Export(GlancesExportBase):
         # number of rotations actually performed.
         self._rotation_index = 0
 
+        self._needs_separator = False
+
         # Overwrite, or append to an existing file after a header check.
         if not os.path.isfile(self.csv_filename) or args.export_csv_overwrite:
             file_mode = "w"
@@ -73,6 +87,9 @@ class Export(GlancesExportBase):
             try:
                 with open(self.csv_filename, newline="") as existing:
                     self.old_header = next(csv.reader(existing), None)
+                    if self.old_header is not None and existing.seekable():
+                        existing.buffer.seek(-1, os.SEEK_END)
+                        self._needs_separator = existing.buffer.read(1) not in (b"\r", b"\n")
             except OSError as e:
                 logger.critical("Cannot open existing CSV file: %s", e)
                 sys.exit(2)
@@ -94,7 +111,7 @@ class Export(GlancesExportBase):
         self.committed_header: list[str] | None = None
         # Names of the plugins that contributed at least one column on the
         # PREVIOUS cycle, while still on `first_line` (i.e. before a header
-        # has been committed for a genuinely new file). Plugins start
+        # has been committed, or found in an existing file). Plugins start
         # publishing at staggered times, so the first few cycles can each
         # have a different, growing contributing set — committing the
         # header off any of those would bake a warm-up artefact into the
@@ -148,8 +165,8 @@ class Export(GlancesExportBase):
             return
 
         if self.first_line:
-            if self.old_header is None:
-                # Genuinely new file: defer committing the header until the
+            if self.old_header is None or set(csv_header) != set(self.old_header):
+                # New file, or one with other columns: defer the header until the
                 # contributing plugin set is STABLE across two consecutive
                 # cycles — plugins publish at staggered times, so an early
                 # cycle's set is a warm-up artefact, not the real schema.
@@ -164,7 +181,8 @@ class Export(GlancesExportBase):
                     )
                     self._previous_contributing = contributing
                     return
-                self.writer.writerow(csv_header)
+            if self.old_header is None:
+                self.writer.writerow(_safe_row(csv_header))
                 self.committed_header = list(csv_header)
             else:
                 # Appending to an existing file (issue #1525): treat its
@@ -195,7 +213,11 @@ class Export(GlancesExportBase):
             # matches `committed_header`) rather than corrupting the file.
             return
 
-        self.writer.writerow(csv_data)
+        # Preserve the last record if the existing file lacks a final newline.
+        if self._needs_separator:
+            self.writer.writerow([])  # Emit just the CSV dialect's line terminator.
+            self._needs_separator = False
+        self.writer.writerow(_safe_row(csv_data))
         self.csv_file.flush()
 
     def _rotate(self, new_header: list[str]) -> bool:
@@ -233,9 +255,16 @@ class Export(GlancesExportBase):
             self._format_column_names(removed),
         )
 
+        new_file = None
         try:
             new_file = open(new_path, "w", newline="")
+            new_writer = csv.writer(new_file)
+            new_writer.writerow(_safe_row(new_header))
+            new_file.flush()  # A buffered write can succeed even on a full disk.
         except OSError as e:
+            if new_file is not None:
+                with suppress(OSError):  # close() can retry the failed flush.
+                    new_file.close()
             logger.error(
                 "CSV export: cannot create rotation file %s (%s) — keeping %s open, skipping this cycle's row",
                 new_path,
@@ -246,11 +275,11 @@ class Export(GlancesExportBase):
 
         self.csv_file.close()
         self.csv_file = new_file
-        self.writer = csv.writer(self.csv_file)
+        self.writer = new_writer
         self.csv_filename = new_path
+        self._needs_separator = False
         self.committed_header = list(new_header)
 
-        self.writer.writerow(new_header)
         logger.info("Stats exported to CSV file: %s", self.csv_filename)
         return True
 

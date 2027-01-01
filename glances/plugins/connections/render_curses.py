@@ -50,8 +50,9 @@ _ROW_ORDER: tuple[str, ...] = ("LISTEN", "initiated", "ESTABLISHED", "terminated
 
 
 def _stat_row(label: str, value: Any, color: ColorRole = ColorRole.DEFAULT, prominent: bool = False) -> Row:
-    """One (label, right-flushed value) row filling the 34-char budget
-    exactly: `len(label) + 1 (painter separator) + value_width == 34`.
+    """One (label, right-flushed value) row filling the 34-char budget exactly.
+
+    `len(label) + 1 (painter separator) + value_width == 34`.
     """
     value_width = _LEFT_SIDEBAR_MAX_WIDTH - len(label) - 1
     return Row(cells=[Cell(text=label), Cell(text=str(value).rjust(value_width), color=color, prominent=prominent)])

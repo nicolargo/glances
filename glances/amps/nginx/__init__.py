@@ -6,9 +6,7 @@
 # SPDX-License-Identifier: LGPL-3.0-only
 #
 
-r"""
-Nginx AMP
-=========
+r"""Nginx AMP.
 
 Monitor the Nginx process using the status page.
 
@@ -66,11 +64,18 @@ class Amp(GlancesAmp):
         """Update the AMP"""
         # Get the Nginx status
         logger.debug('{}: Update stats using status URL {}'.format(self.NAME, self.get('status_url')))
-        res = requests.get(self.get('status_url'), timeout=self.timeout() or 15)
+        try:
+            res = requests.get(self.get('status_url'), timeout=self.timeout() or 15)
+        except requests.RequestException as e:
+            # The result is public: do not add the error to it, it may hold the URL
+            logger.debug(f'{self.NAME}: Can not grab status URL ({e})')
+            self.set_result('Nginx status unavailable')
+            return self.result()
         if res.ok:
             # u'Active connections: 1 \nserver accepts handled requests\n 1 1 1 \nReading: 0 Writing: 1 Waiting: 0 \n'
             self.set_result(res.text.rstrip())
         else:
             logger.debug('{}: Can not grab status URL {} ({})'.format(self.NAME, self.get('status_url'), res.reason))
+            self.set_result('Nginx status unavailable')
 
         return self.result()

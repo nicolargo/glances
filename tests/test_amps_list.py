@@ -116,6 +116,67 @@ def test_config_is_loaded_into_the_amp(cfg):
     assert amp.regex() == ".*foo.*"
 
 
+def test_a_comma_in_a_regex_or_a_command_does_not_make_a_list(cfg):
+    amps = AmpsList(
+        cfg(
+            """
+            [amp_foo]
+            enable=true
+            regex=foo[0-9]{1,3}
+            refresh=3
+            command=ps -eo pid,comm
+            hosts=alpha,beta
+            """
+        )
+    )
+    assert amps._regex["foo"].pattern == "foo[0-9]{1,3}"
+    assert amps._amps["foo"].get("command") == "ps -eo pid,comm"
+    assert amps._amps["foo"].get("hosts") == ["alpha", "beta"]
+
+
+def test_a_numeric_regex_or_command_stays_a_text(cfg):
+    """`regex=5432` was loaded as a float, and compiling it lost every AMP."""
+    amps = AmpsList(
+        cfg(
+            """
+            [amp_foo]
+            enable=true
+            regex=5432
+            refresh=3
+            command=1e3
+
+            [amp_bar]
+            enable=true
+            regex=.*bar.*
+            refresh=3
+            command=echo hello
+            """
+        )
+    )
+    assert list(amps._amps) == ["foo", "bar"]
+    assert amps._regex["foo"].pattern == "5432"
+    assert amps._amps["foo"].get("command") == "1e3"
+    assert amps._amps["foo"].refresh() == 3.0
+
+
+def test_config_keys_with_upper_case_letters_are_loaded(cfg):
+    amps = AmpsList(
+        cfg(
+            """
+            [amp_foo]
+            Enable=true
+            Regex=.*foo.*
+            REFRESH=3
+            Command=echo hello
+            """
+        )
+    )
+    amp = amps._amps["foo"]
+    assert amp.enable() is True
+    assert amp.refresh() == 3.0
+    assert amp.regex() == ".*foo.*"
+
+
 def test_invalid_amp_name_falls_back_to_the_default_module(cfg):
     amps = AmpsList(
         cfg(
@@ -332,12 +393,34 @@ async def test_unprimed_process_engine_does_not_report_a_missing_process(cfg, pr
     assert amps._amps["python"].result() is None
 
 
-async def test_no_match_without_countmin_leaves_the_result_alone(cfg, procs):
+async def test_no_match_without_countmin_has_no_result(cfg, procs):
     procs([_PROC_NGINX])
     amps = AmpsList(cfg("[amp_python]\nenable=true\nregex=.*python.*\nrefresh=3\n"))
     await amps.update()
     await _settle(amps)
     assert amps._amps["python"].result() is None
+
+
+@pytest.mark.parametrize("command", ["", "command=echo running\n"])
+async def test_result_is_dropped_when_the_processes_are_gone(cfg, procs, command):
+    """The CPU and memory of a stopped process are not shown next to a count of 0."""
+    procs([_PROC_PYTHON])
+    amps = AmpsList(cfg(f"[amp_python]\nenable=true\nregex=.*python.*\nrefresh=0\n{command}"))
+    await amps.update()
+    await _settle(amps)
+    assert amps._amps["python"].result()
+
+    procs([_PROC_NGINX])
+    await amps.update()
+    await _settle(amps)
+    assert amps._amps["python"].count() == 0
+    assert amps._amps["python"].result() is None
+
+    procs([_PROC_PYTHON])
+    await amps.update()
+    await _settle(amps)
+    assert amps._amps["python"].count() == 1
+    assert amps._amps["python"].result()
 
 
 async def test_no_match_does_not_run_the_command(cfg, procs):
@@ -468,3 +551,11 @@ async def test_update_returns_every_loaded_amp(cfg, procs):
     await _settle(amps)
     assert [type(a).__module__ for a in returned] == ["glances.amps.default", "glances.amps.default"]
     assert len(returned) == 2
+
+
+async def test_empty_regex_counts_no_process(cfg, procs):
+    procs([{"pid": 1, "name": "python3", "cpu_percent": 0.0, "memory_percent": 0.0}])
+    amps = AmpsList(cfg("[amp_a]\nenable=true\nregex=\nrefresh=3\ncommand=echo a\n"))
+    await amps.update()
+    await _settle(amps)
+    assert amps._amps["a"].count() == 0

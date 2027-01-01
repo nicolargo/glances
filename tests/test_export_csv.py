@@ -60,6 +60,31 @@ class FakeCollectionPlugin(GlancesPluginBase[list]):
         return [{"name": "eth0", "rx": 10}]
 
 
+class FakeFormulaPlugin(GlancesPluginBase[dict]):
+    """Text fields drawn from monitored data, as a process name or a mount point are."""
+
+    plugin_name = "fakeformula"
+    IS_COLLECTION = False
+    fields_description = {
+        "cmdline": {"description": "c", "unit": "string"},
+        "mnt_point": {"description": "m", "unit": "string"},
+        "tab": {"description": "t", "unit": "string"},
+        "delta": {"description": "d", "unit": "number"},
+        "neg_text": {"description": "n", "unit": "string"},
+        "plain": {"description": "p", "unit": "string"},
+    }
+
+    async def _grab_stats(self) -> dict:
+        return {
+            "cmdline": '=HYPERLINK("http://evil.example")',
+            "mnt_point": "+cmd|' /C calc'!A0",
+            "tab": "\t@SUM(1)",
+            "delta": -5,
+            "neg_text": "-1+1",
+            "plain": "sda1",
+        }
+
+
 def make_config(sections: dict) -> GlancesConfig:
     config = GlancesConfig()
     config._merged = {s: dict(opts) for s, opts in sections.items()}
@@ -92,6 +117,34 @@ async def test_csv_writes_header_then_one_row_per_cycle(tmp_path):
     assert rows[0] == ["timestamp", "fakescalar.percent", "fakescalar.total"]
     assert len(rows) == 3  # header + 2 rows (the very first cycle was the warm-up deferral)
     assert rows[1][1:] == ["50.0", "1024"]
+
+
+@pytest.mark.asyncio
+async def test_csv_neutralises_spreadsheet_formulas_in_text_cells_only(tmp_path):
+    """Audit R-5: a monitored name starting with `= + - @ \\t \\r` is a formula
+    to a spreadsheet. Numbers are written as numbers: `-5` stays `-5`."""
+    from glances.exports.glances_csv.export import Export
+
+    store = StatsStore()
+    config = make_config({})
+    plugin = FakeFormulaPlugin(store, config)
+    await plugin.update()
+
+    path = tmp_path / "glances.csv"
+    exporter = Export(config, make_args(path))
+    exporter.update([plugin])  # warm-up deferral
+    exporter.update([plugin])
+    exporter.exit()
+
+    header, row = list(csv_module.reader(path.open()))
+    cells = dict(zip(header, row))
+    assert cells["fakeformula.cmdline"] == "'=HYPERLINK(\"http://evil.example\")"
+    assert cells["fakeformula.mnt_point"] == "'+cmd|' /C calc'!A0"
+    assert cells["fakeformula.tab"] == "'\t@SUM(1)"
+    assert cells["fakeformula.delta"] == "-5"
+    assert cells["fakeformula.neg_text"] == "'-1+1"
+    assert cells["fakeformula.plain"] == "sda1"
+    assert not any(cell.startswith("'") for cell in header)
 
 
 @pytest.mark.asyncio
@@ -150,7 +203,8 @@ def test_csv_update_leaves_the_plugin_view_and_the_store_untouched(tmp_path):
 
 
 @pytest.mark.asyncio
-async def test_csv_appends_to_an_existing_file_with_a_matching_header(tmp_path):
+@pytest.mark.parametrize("ending", [b"\r\n", b"\n", b"\r", b""])
+async def test_csv_appends_to_an_existing_file_with_a_matching_header(tmp_path, ending):
     from glances.exports.glances_csv.export import Export
 
     store = StatsStore()
@@ -163,11 +217,11 @@ async def test_csv_appends_to_an_existing_file_with_a_matching_header(tmp_path):
     first.update([plugin])  # warm-up deferral (FIX 2)
     first.update([plugin])  # same contributing set -> commits header + row
     first.exit()
+    path.write_bytes(path.read_bytes().rstrip(b"\r\n") + ending)
 
     # The file now carries a real on-disk header, so the second run's
-    # old_header is not None -> it takes the "appending" branch, which is
-    # unaffected by the warm-up gate (that gate only applies to a genuinely
-    # new file) and commits on its very first cycle.
+    # old_header is not None -> it takes the "appending" branch. The columns
+    # are those of the file, so it commits on its very first cycle.
     second = Export(config, make_args(path))
     second.update([plugin])
     second.exit()
@@ -175,10 +229,12 @@ async def test_csv_appends_to_an_existing_file_with_a_matching_header(tmp_path):
     rows = list(csv_module.reader(path.open()))
     assert len(rows) == 3  # header + one row per run
     assert rows[0][0] == "timestamp"
+    assert rows[1][1:] == rows[2][1:] == ["50.0", "1024"]
 
 
 @pytest.mark.asyncio
-async def test_csv_startup_mismatch_rotates_instead_of_refusing(tmp_path, caplog):
+@pytest.mark.parametrize("ending", ["\n", ""])
+async def test_csv_startup_mismatch_rotates_instead_of_refusing(tmp_path, caplog, ending):
     """Rewrite of the old test_csv_refuses_to_append_when_headers_differ.
 
     v4 behaviour (and this module until yesterday): an incompatible on-disk
@@ -193,17 +249,18 @@ async def test_csv_startup_mismatch_rotates_instead_of_refusing(tmp_path, caplog
     store = StatsStore()
     config = make_config({})
     path = tmp_path / "glances.csv"
-    path.write_text("timestamp,something.else\n2026-01-01 00:00:00,1\n")
+    path.write_text("timestamp,something.else\n2026-01-01 00:00:00,1" + ending)
 
     plugin = FakeScalarPlugin(store, config)
     await plugin.update()
     exporter = Export(config, make_args(path))
     with caplog.at_level("WARNING"):
-        exporter.update([plugin])
+        exporter.update([plugin])  # warm-up deferral (FIX 2)
+        exporter.update([plugin])  # same contributing set -> the mismatch is real
     exporter.exit()
 
     # Original file left exactly as it was found.
-    assert path.read_text() == "timestamp,something.else\n2026-01-01 00:00:00,1\n"
+    assert path.read_text() == "timestamp,something.else\n2026-01-01 00:00:00,1" + ending
 
     rotated = tmp_path / "glances-001.csv"
     assert rotated.exists()
@@ -637,11 +694,38 @@ async def test_csv_header_waits_for_a_stable_contributing_set_across_staggered_p
     assert rows[0] == ["timestamp", "fakescalar.percent", "fakescalar.total", "fakelate.value"]
 
 
+@pytest.mark.asyncio
+async def test_csv_append_waits_for_staggered_plugins_before_checking_the_header(tmp_path):
+    """A restart appends to its own file although one plugin publishes a cycle late."""
+    from glances.exports.glances_csv.export import Export
+
+    config = make_config({})
+    path = tmp_path / "glances.csv"
+
+    for _ in range(2):
+        store = StatsStore()
+        early = FakeScalarPlugin(store, config)
+        late = FakeLateScalarPlugin(store, config)
+        exporter = Export(config, make_args(path))
+        await early.update()
+        exporter.update([early, late])  # `late` has not published yet
+        await late.update()
+        exporter.update([early, late])
+        exporter.update([early, late])
+        exporter.exit()
+
+    assert [p.name for p in tmp_path.glob("*.csv")] == ["glances.csv"]
+    rows = list(csv_module.reader(path.open()))
+    assert rows[0] == ["timestamp", "fakescalar.percent", "fakescalar.total", "fakelate.value"]
+    assert [row[1:] for row in rows[1:]] == [["50.0", "1024", "7"]] * 3  # one row in the first run, two in the second
+
+
 # ---------------------------------------------------------- FIX 4: rotation must not sys.exit()
 
 
 @pytest.mark.asyncio
-async def test_csv_rotation_failure_does_not_exit_and_keeps_original_file_usable(tmp_path, caplog, monkeypatch):
+@pytest.mark.parametrize("stage", ["open", "write", "flush"])
+async def test_csv_rotation_failure_does_not_exit_and_keeps_original_file_usable(tmp_path, caplog, monkeypatch, stage):
     """A rotation-target OSError must log an ERROR and survive, not sys.exit().
 
     The exporter runs inside a worker thread; an uncaught SystemExit there
@@ -650,6 +734,7 @@ async def test_csv_rotation_failure_does_not_exit_and_keeps_original_file_usable
     fatal like an init failure).
     """
     import builtins
+    from unittest.mock import Mock
 
     from glances.exports.glances_csv import export
 
@@ -670,11 +755,16 @@ async def test_csv_rotation_failure_does_not_exit_and_keeps_original_file_usable
 
     rotation_target = str(tmp_path / "glances-001.csv")
     real_open = builtins.open
+    candidate = Mock()
+    error = OSError("disk full (simulated)")
 
     def failing_open(file, *args, **kwargs):
-        if str(file) == rotation_target:
-            raise OSError("disk full (simulated)")
-        return real_open(file, *args, **kwargs)
+        if str(file) != rotation_target:
+            return real_open(file, *args, **kwargs)
+        if stage == "open":
+            raise error
+        getattr(candidate, stage).side_effect = error
+        return candidate
 
     monkeypatch.setattr(export, "open", failing_open, raising=False)
     with caplog.at_level("ERROR"):
@@ -682,6 +772,8 @@ async def test_csv_rotation_failure_does_not_exit_and_keeps_original_file_usable
 
     error_records = [r for r in caplog.records if r.levelname == "ERROR"]
     assert len(error_records) == 1
+    if stage != "open":
+        candidate.close.assert_called_once_with()
     assert not exporter.csv_file.closed, "original file must stay open after a failed rotation"
     assert exporter.csv_filename == str(path), "must not have switched to the (failed) rotation target"
 

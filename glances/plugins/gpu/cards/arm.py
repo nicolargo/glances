@@ -40,7 +40,12 @@ from glances.logger import logger
 DRM_ROOT_FOLDER: str = '/sys/class/drm'
 PROC_ROOT_FOLDER: str = '/proc'
 DEVICE_FOLDER_PATTERN: str = 'card[0-9]'
-HWMON_TEMPERATURE_PATTERN: str = 'hwmon/hwmon[0-9]/temp[0-9]_input'
+HWMON_TEMPERATURE_PATTERN: str = 'hwmon/hwmon[0-9]*/temp[0-9]_input'
+
+THERMAL_ROOT_FOLDER: str = '/sys/class/thermal'
+# ARM GPUs sit on the same die as the CPU. Drivers such as v3d (Raspberry Pi)
+# expose no hwmon node, so the SoC thermal zone is the closest reading (#3863).
+SOC_THERMAL_ZONE_TYPES: tuple[str, ...] = ('cpu-thermal', 'soc-thermal')
 
 SUPPORTED_DRIVERS: set[str] = {'msm', 'panfrost', 'panthor', 'v3d', 'lima', 'etnaviv'}
 
@@ -66,21 +71,33 @@ MEM_UNITS: dict[str, int] = {
 class ArmGPU:
     """ARM GPU card class (msm, panfrost, panthor, v3d, lima, etnaviv)."""
 
+    # True when the card temperature is also shown by the sensors plugin
+    # (psutil.sensors_temperatures()). Source here: hwmon or, without one,
+    # the SoC thermal zone, which psutil skips whenever any hwmon sensor
+    # exists -- so it cannot be assumed visible in sensors.
+    TEMPERATURE_IN_SENSORS = False
+
     def __init__(
         self,
         drm_root_folder: str = DRM_ROOT_FOLDER,
         proc_root_folder: str = PROC_ROOT_FOLDER,
+        thermal_root_folder: str = THERMAL_ROOT_FOLDER,
     ):
         """Init ARM GPU card class."""
         self.drm_root_folder = drm_root_folder
         self.proc_root_folder = proc_root_folder
+        self.thermal_root_folder = thermal_root_folder
         self.device_folders: list[tuple[str, str, str | None]] = []
         if LINUX and os.path.isdir(drm_root_folder):
             self.device_folders = get_device_list(drm_root_folder)
         # State for delta-based proc% computation
         self._last_sample: dict[str, tuple[int, int]] = {}
-        # Denominator for GPU mem% -- static system property, read once. See #3611.
-        self._mem_capacity_bytes = get_mem_capacity_bytes(os.path.join(proc_root_folder, 'meminfo'))
+        # Denominator for GPU mem% -- static system property, read once per driver. See #3611/#3943.
+        meminfo_path = os.path.join(proc_root_folder, 'meminfo')
+        drivers = {driver for _device, driver, _pdev in self.device_folders}
+        self._mem_capacity_bytes_by_driver = {
+            driver: get_mem_capacity_bytes(meminfo_path, driver) for driver in drivers
+        }
 
     def exit(self):
         """Close ARM GPU class."""
@@ -99,9 +116,9 @@ class ArmGPU:
                 'key': 'gpu_id',
                 'gpu_id': f'arm{index}',
                 'name': get_device_name(driver),
-                'mem': compute_mem_percent(snapshot, self._mem_capacity_bytes),
+                'mem': compute_mem_percent(snapshot, self._mem_capacity_bytes_by_driver.get(driver)),
                 'proc': self._compute_proc_percent(device, snapshot),
-                'temperature': get_temperature(device),
+                'temperature': get_temperature(device, self.thermal_root_folder),
                 'fan_speed': None,
             }
             stats.append(device_stats)
@@ -182,8 +199,8 @@ def get_device_name(driver: str) -> str:
     return DRIVER_NAMES.get(driver, 'ARM GPU')
 
 
-def get_temperature(device_folder: str) -> int | None:
-    """Return the GPU temperature in °C (mean of all HWMON probes)."""
+def get_temperature(device_folder: str, thermal_root: str = THERMAL_ROOT_FOLDER) -> int | None:
+    """Return the GPU temperature in °C (HWMON probes, else the SoC thermal zone)."""
     temp_input = []
     device_path = os.path.join(device_folder, 'device')
     search_root = device_path if os.path.isdir(device_path) else device_folder
@@ -197,6 +214,19 @@ def get_temperature(device_folder: str) -> int | None:
             return None
     if temp_input:
         return round(sum(temp_input) / len(temp_input) / 1000)
+    return get_soc_temperature(thermal_root)
+
+
+def get_soc_temperature(thermal_root: str = THERMAL_ROOT_FOLDER) -> int | None:
+    """Return the temperature in °C of the first cpu/soc thermal zone, or None."""
+    for zone in sorted(glob.glob('thermal_zone*', root_dir=thermal_root)):
+        if read_file(thermal_root, zone, 'type') not in SOC_THERMAL_ZONE_TYPES:
+            continue
+        value = read_file(thermal_root, zone, 'temp')
+        try:
+            return round(int(value) / 1000)
+        except (TypeError, ValueError):
+            return None
     return None
 
 
@@ -384,18 +414,20 @@ def _parse_meminfo(text: str) -> dict[str, int]:
     return fields
 
 
-def get_mem_capacity_bytes(meminfo_path: str = '/proc/meminfo') -> int | None:
+def get_mem_capacity_bytes(meminfo_path: str = '/proc/meminfo', driver: str | None = None) -> int | None:
     """Denominator for ARM/v3d GPU memory %, or None to keep legacy behaviour.
 
     WHY NOT drm-total-memory: on Raspberry Pi 5 (BCM2712, DRM/V3D), the fdinfo
     field ``drm-total-memory`` reports the firmware CMA reservation (``gpu_mem``
     in config.txt, often 4 MiB headless) -- NOT a GPU capacity. The Pi 5 uses
-    unified memory: v3d buffers are allocated on demand from system RAM through
-    DRM/CMA, so used/drm-total pins near 93% while idle. Do NOT revert the
-    denominator to drm-total-memory. See issue #3611.
+    unified memory: v3d buffers are allocated on demand from system RAM, so
+    used/drm-total pins near 93% while idle. Do NOT revert the denominator to
+    drm-total-memory. See issue #3611.
 
     Cascade:
-      1. CmaTotal (the pool the DRM/CMA allocator draws from), if present and > 0
+      1. CmaTotal (the pool the DRM/CMA allocator draws from), if present and > 0,
+         except for v3d: its GEM buffers are drm_gem_shmem system-RAM allocations,
+         not CMA allocations (#3943)
       2. MemTotal (kernel without CMA / GPU not on the CMA path; unified memory)
       3. None -> caller falls back to drm-total-memory (legacy, pre-#3611 output)
     """
@@ -403,7 +435,7 @@ def get_mem_capacity_bytes(meminfo_path: str = '/proc/meminfo') -> int | None:
     if text is None:
         return None
     fields = _parse_meminfo(text)
-    if fields.get('CmaTotal', 0) > 0:
+    if driver != 'v3d' and fields.get('CmaTotal', 0) > 0:
         return fields['CmaTotal']
     if fields.get('MemTotal', 0) > 0:
         return fields['MemTotal']

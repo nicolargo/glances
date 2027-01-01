@@ -27,6 +27,12 @@ Loading model (v4-aligned, **single config file**):
    because env-driven overrides are useful for containers / CI and are
    orthogonal to the config-file question.
 
+Option names keep the case they are written with in the file, so a key
+built from an item name (``/srv/Data_percent_critical``) only matches that
+item. A lookup with no exact match falls back to a case-insensitive one:
+lower-case keys, upper-case ones (``CRITICAL=90``) and the env overlay
+(always lower-cased) keep working.
+
 Note: prior versions of this loader merged keys across all available
 config files (the "layered overlay" design). That introduced surprising
 cross-file inheritance — e.g. a legacy v4-era ``~/.config/glances/glances.conf``
@@ -54,6 +60,8 @@ import re
 from pathlib import Path
 from typing import Any, TypeVar
 
+from glances.globals import trusted_by_root
+
 logger = logging.getLogger(__name__)
 
 T = TypeVar("T")
@@ -66,6 +74,11 @@ T = TypeVar("T")
 # unencoded '@' (`u:p@ss@host`) is redacted whole, as `urlparse` and requests
 # split it.
 _URL_CREDENTIALS_RE = re.compile(r"(?<=://)[^/?#\s]+@")
+
+# An option line, as `ConfigParser.OPTCRE` reads it, except that the ':' of a
+# leading Windows drive (`C:\_percent_careful=40`) belongs to the option name:
+# it is not the delimiter.
+_OPTION_RE = re.compile(r"(?P<option>(?:[A-Za-z]:\\)?.*?)\s*(?:(?P<vi>[=:])\s*(?P<value>.*))$")
 
 
 def _coerce_bool(raw: str) -> bool:
@@ -84,6 +97,12 @@ def _coerce_list(raw: str) -> list[str]:
 
 class ConfigFileError(Exception):
     """The selected glances.conf exists but cannot be read or parsed."""
+
+
+class _GlancesConfigParser(configparser.ConfigParser):
+    """ConfigParser whose option names may start with a Windows drive."""
+
+    OPTCRE = _OPTION_RE
 
 
 class GlancesConfig:
@@ -156,7 +175,7 @@ class GlancesConfig:
     # audit 2026-10-04, M1).
     PUBLIC_OPTIONS: dict[str, frozenset[str]] = {
         "global": frozenset({"refresh"}),
-        "outputs": frozenset({"theme", "max_processes_display", "api_doc"}),
+        "outputs": frozenset({"max_processes_display", "api_doc", "left_menu"}),
     }
 
     # Class-level paths, indirected for testability (patch.object friendly).
@@ -170,6 +189,9 @@ class GlancesConfig:
         self._cli_config_path: str | None = cli_config_path
         self._loaded_sources: list[Path] = []
         self._merged: dict[str, dict[str, Any]] = {}
+        # Per section: lower-cased option name -> the stored option names.
+        self._lower_index: dict[str, dict[str, list[str]]] = {}
+        self._ambiguous_warned: set[tuple[str, str]] = set()
         self._load()
 
     # ------------------------------------------------------------------ load
@@ -177,6 +199,7 @@ class GlancesConfig:
     def _load(self) -> None:
         self._loaded_sources = []
         self._merged = {}
+        self._ambiguous_warned = set()
 
         # 1. Defaults — codebase baseline. Always applied; not a "file
         # merge", just the set of keys the codebase guarantees to read.
@@ -192,28 +215,44 @@ class GlancesConfig:
         # question — useful for containers / CI / per-run overrides).
         self._overlay_env()
 
+        # Built once here rather than on every lookup: get() is on the hot
+        # path (thresholds and actions are resolved every cycle).
+        self._lower_index = {}
+        for section, options in self._merged.items():
+            index = self._lower_index[section] = {}
+            for key in options:
+                index.setdefault(key.lower(), []).append(key)
+
     def _resolve_config_file(self) -> Path | None:
         """Pick the single glances.conf to load, or ``None``.
 
         Honours ``-C`` first (any path, no search); otherwise walks the
         v4 search path (user → system) and returns the first existing
-        entry. A non-existing ``-C`` path logs a WARNING; missing search
+        entry. A non-existing ``-C`` path is fatal: the file the operator
+        named may hold the ``[outputs] password``, and a typo must not start
+        the server open (security audit 2026-10-17, A10). Missing search
         entries are silent (operating without a config file is valid —
-        the DEFAULTS layer suffices).
+        the DEFAULTS layer suffices). As root, a user file not owned by
+        root or writable by others is skipped with a warning: under
+        ``sudo -E`` it is the invoking user's file, and its ``*_action``
+        commands would run as root (security audit 2026-10-17, B-9).
         """
         if self._cli_config_path:
             path = Path(self._cli_config_path)
             if path.is_file():
                 return path
-            logger.warning(
-                "Config file %s (from -C / --config) does not exist — using DEFAULTS only.",
-                path,
-            )
-            return None
+            raise ConfigFileError(f"Config file {path} (from -C / --config) does not exist")
 
         for path in self._search_paths():
-            if path.is_file():
-                return path
+            if not path.is_file():
+                continue
+            if path != self.SYSTEM_CONFIG_PATH and not trusted_by_root(path):
+                logger.warning(
+                    "Config file %s ignored: running as root, it must be owned by root and not writable by others",
+                    path,
+                )
+                continue
+            return path
         return None
 
     def _search_paths(self) -> list[Path]:
@@ -235,13 +274,17 @@ class GlancesConfig:
     def _overlay_file(self, path: Path) -> None:
         if not path.is_file():
             return
-        parser = configparser.ConfigParser(interpolation=None)
+        parser = _GlancesConfigParser(interpolation=None)
+        # Keep the option names as written: `/srv/Data` and `/srv/data` are
+        # two mount points, and their keys must not collide.
+        parser.optionxform = str  # type: ignore[method-assign]
         # Fail closed: skipping a file that exists would silently drop keys
         # such as `[outputs] password` (API exposed unauthenticated) — v4
         # stops too. The open() is inside the try: ConfigParser.read(path)
         # would swallow a permission error (Snap confinement included).
         try:
-            with open(path, encoding="utf-8") as f:
+            # utf-8-sig: Windows editors may start the file with a byte order mark.
+            with open(path, encoding="utf-8-sig") as f:
                 parser.read_file(f)
         except (OSError, UnicodeDecodeError, configparser.Error) as e:
             raise ConfigFileError(f"Cannot load config file {path}: {e}") from e
@@ -263,13 +306,48 @@ class GlancesConfig:
             key = key.lower()
             if not section or not key:
                 continue
-            self._merged.setdefault(section, {})[key] = env_value
+            options = self._merged.setdefault(section, {})
+            # An environment variable name cannot carry the case of the
+            # option it overrides: replace that option whatever its case in
+            # the file.
+            for stored in [k for k in options if k.lower() == key]:
+                del options[stored]
+            options[key] = env_value
 
     # ------------------------------------------------------------------ read
 
+    def _lookup(self, section: str, option: str) -> Any:
+        """Return the raw value of `option` in `section`, or None if absent.
+
+        The option name is matched exactly first, then case-insensitively,
+        so a lower-case key (the only form v4 and the env overlay know) still
+        reaches a mixed-case item (a `~/Videos` folder, a `/Volumes/Data`
+        mount point). When several stored names differ from `option` only by
+        case, none of them is picked: the option is treated as absent and a
+        warning is logged once.
+        """
+        options = self._merged.get(section, {})
+        raw = options.get(option)
+        if raw is not None:
+            return raw
+        lower = option.lower()
+        candidates = self._lower_index.get(section, {}).get(lower, [])
+        if len(candidates) == 1:
+            return options.get(candidates[0])
+        if len(candidates) > 1 and (section, lower) not in self._ambiguous_warned:
+            self._ambiguous_warned.add((section, lower))
+            logger.warning(
+                "Config option %r in section [%s] is ignored: %s differ from it only by case and none matches "
+                "it exactly. Write the key with the exact case of the item.",
+                option,
+                section,
+                ", ".join(candidates),
+            )
+        return None
+
     def get(self, section: str, option: str, default: T) -> T:
         """Return option from section coerced to type(default), else default."""
-        raw = self._merged.get(section, {}).get(option)
+        raw = self._lookup(section, option)
         if raw is None:
             return default
         return self._coerce(raw, type(default))
@@ -289,7 +367,7 @@ class GlancesConfig:
         `get()` for typed coercion.
         """
         if default is None:
-            return self._merged.get(section, {}).get(option)  # type: ignore[return-value]
+            return self._lookup(section, option)
         return self.get(section, option, default)
 
     def get_float_value(self, section: str, option: str, default: float = 0.0) -> float:
@@ -306,7 +384,7 @@ class GlancesConfig:
         `one_line`, …) to its fallback branch. Swallowing it and returning the
         default would coerce all of them to 0.0 and silently break every AMP.
         """
-        raw = self._merged.get(section, {}).get(option)
+        raw = self._lookup(section, option)
         if raw is None:
             return float(default)
         return float(raw)
@@ -325,7 +403,7 @@ class GlancesConfig:
         CA bundle. Swallowing it and returning the default would silently
         turn every custom bundle into `verify=True`.
         """
-        raw = self._merged.get(section, {}).get(option)
+        raw = self._lookup(section, option)
         if raw is None:
             return bool(default)
         return _coerce_bool(raw) if isinstance(raw, str) else bool(raw)
@@ -356,10 +434,12 @@ class GlancesConfig:
         return list(self._merged.keys())
 
     def section_keys(self, section: str) -> list[str]:
-        """Return the option names declared in ``section`` (empty list if
-        the section is missing). Used by hot-path callers that need to
-        introspect which keys exist without forcing them through
-        ``as_dict()`` (which deep-copies)."""
+        """Return the option names declared in ``section`` (empty list if the section is missing).
+
+        Used by hot-path callers that need to introspect which keys exist without forcing them through
+        ``as_dict()`` (which deep-copies). The names keep the case they are written with: compare them
+        lower-cased, or look one up with ``get()``.
+        """
         return list(self._merged.get(section, {}).keys())
 
     def items(self, section: str) -> list[tuple[str, Any]]:
@@ -368,7 +448,8 @@ class GlancesConfig:
         v4 compatibility accessor: `GlancesAmp.load_config()` iterates
         `config.items(amp_section)` to discover an AMP's keys, which are
         arbitrary (`status_url`, `systemctl_cmd`, any user-defined option)
-        and therefore cannot be enumerated statically.
+        and therefore cannot be enumerated statically. The option names keep
+        the case they are written with, as `section_keys()`.
         """
         return list(self._merged.get(section, {}).items())
 
@@ -393,11 +474,14 @@ class GlancesConfig:
     def as_dict_public(self) -> dict[str, dict[str, Any]]:
         """Return only the `PUBLIC_OPTIONS`, for an unauthenticated API.
 
-        A section with none of its public options set is left out.
+        A section with none of its public options set is left out. Each
+        option is resolved as `get()` resolves it, so a `Refresh=` key (the
+        refresh Glances runs with) still reaches the WebUI, and it is served
+        under its allowlisted name: no other name ever leaves.
         """
         result: dict[str, dict[str, Any]] = {}
         for section, keys in self.PUBLIC_OPTIONS.items():
-            options = {k: v for k, v in self._merged.get(section, {}).items() if k in keys}
+            options = {k: v for k in sorted(keys) if (v := self._lookup(section, k)) is not None}
             if options:
                 result[section] = options
         return result

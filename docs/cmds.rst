@@ -119,7 +119,8 @@ Client and browser
 .. option:: -c <server>, --client <server>
 
     show a remote Glances v5 server in the TUI: ``host``, ``host:port`` or an
-    ``http(s)://`` URL (default port: ``--port``, else 61208)
+    ``http(s)://`` URL (default port: ``--port``, else 61208). With
+    ``--quiet``, no TUI: only run the exports
 
 .. option:: -u <name>, --username <name>
 
@@ -448,6 +449,10 @@ The following commands (key pressed) are supported while in Glances
 ``h``
     Show/hide the help screen (scroll it with ``UP``/``DOWN``, ``j``/``k``,
     ``PAGE-UP``/``PAGE-DOWN`` and ``HOME``)
+
+``H``
+    Request an AI health report and show it in a window over the stats
+    (needs the ``llm_reporter`` plugin; ``H``, ``q`` or ``ESC`` close it)
 
 ``i``
     Sort processes by I/O rate

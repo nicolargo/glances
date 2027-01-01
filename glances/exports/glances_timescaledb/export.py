@@ -35,7 +35,8 @@ importable without it.
 from __future__ import annotations
 
 import sys
-from datetime import datetime, timezone
+from datetime import UTC, datetime
+from functools import partial
 from platform import node
 from typing import TYPE_CHECKING, Any
 
@@ -70,7 +71,13 @@ def normalize(value: Any) -> Any:
         if len(value) == 1 and isinstance(value[0], bool):
             return value[0]
         return ", ".join(str(v) for v in value)
-    return value
+    if value is None or isinstance(value, (bool, int, float, str)):
+        return value
+    return str(value)
+
+
+def _pg_type(value: Any) -> str:
+    return convert_types.get(type(normalize(value)).__name__, "TEXT")
 
 
 class Export(GlancesExportBase):
@@ -101,13 +108,19 @@ class Export(GlancesExportBase):
             logger.critical("Export timescaledb needs the psycopg library (%s)", e)
             sys.exit(2)
         self.sql = sql
+        self._connect = partial(
+            psycopg.connect, host=self.host, port=self.port, dbname=self.db, user=self.user, password=self.password
+        )
         try:
-            client = psycopg.connect(
-                host=self.host, port=self.port, dbname=self.db, user=self.user, password=self.password
-            )
+            client = self._connect()
         except Exception as e:
             logger.critical("Cannot connect to TimescaleDB server %s:%s (%s)", self.host, self.port, e)
             sys.exit(2)
+        # The other exports wait for a reconnection: psycopg's own limit is 130 s.
+        self._reconnect_options: dict[str, Any] = {"connect_timeout": 5}
+        if client.pgconn.ssl_in_use and "sslmode" not in client.info.get_parameters():
+            # The default (`prefer`) would send the password again without TLS.
+            self._reconnect_options["sslmode"] = "require"
         logger.info("Stats will be exported to TimescaleDB server %s:%s", self.host, self.port)
         return client
 
@@ -117,22 +130,21 @@ class Export(GlancesExportBase):
         self, plugin: str, payload: dict | list
     ) -> tuple[list[tuple[str, str]], list[str], list[list[Any]]] | None:
         """Build (columns as (name, type), segment-by columns, rows), v4 layout."""
-        now = datetime.now(timezone.utc)
+        now = datetime.now(UTC)
         columns = [("time", "TIMESTAMPTZ NOT NULL"), ("hostname_id", "TEXT NOT NULL")]
         if isinstance(payload, dict):
             stats = self._rename_user(plugin, payload)
-            columns += [(key, f"{convert_types[type(value).__name__]} NULL") for key, value in stats.items()]
+            columns += [(key, f"{_pg_type(value)} NULL") for key, value in stats.items()]
             return columns, ["hostname_id"], [[now, self.hostname] + [normalize(v) for v in stats.values()]]
         if isinstance(payload, list) and payload and "key" in payload[0]:
             items = [self._rename_user(plugin, item) for item in payload]
+            keys = list(dict.fromkeys(k for item in items for k in item if k != "key"))
             columns.append(("key_id", "TEXT NOT NULL"))
             columns += [
-                (key, f"{convert_types[type(value).__name__]} NULL") for key, value in items[0].items() if key != "key"
+                (k, f"{_pg_type(next((item[k] for item in items if item.get(k) is not None), None))} NULL")
+                for k in keys
             ]
-            rows = [
-                [now, self.hostname, item.get("key")] + [normalize(v) for k, v in item.items() if k != "key"]
-                for item in items
-            ]
+            rows = [[now, self.hostname, item.get("key")] + [normalize(item.get(k)) for k in keys] for item in items]
             return columns, ["hostname_id", "key_id"], rows
         return None
 
@@ -155,6 +167,14 @@ class Export(GlancesExportBase):
         `_lifecycle_lock` itself, since it never calls `super().update()`.
         """
         with self._lifecycle_lock:
+            if self.client.closed:
+                # One try per cycle. %r: the server's error text may hold line breaks.
+                try:
+                    self.client = self._connect(**self._reconnect_options)
+                except Exception as e:
+                    logger.warning("Cannot reconnect to TimescaleDB server %s:%s (%r)", self.host, self.port, e)
+                    return
+                logger.info("Reconnected to TimescaleDB server %s:%s", self.host, self.port)
             for plugin in plugins:
                 if not getattr(plugin, "EXPORTABLE", True) or plugin.plugin_name in _SKIPPED_PLUGINS:
                     continue

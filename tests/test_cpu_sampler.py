@@ -18,7 +18,7 @@ from unittest.mock import patch
 
 import pytest
 
-from glances.cpu_sampler import CpuSampler
+from glances.cpu_sampler import CpuSampler, busy_percent
 
 # psutil result stubs ------------------------------------------------------
 
@@ -305,6 +305,7 @@ async def test_sampler_never_calls_blocking_cpu_times_percent():
     blocking.assert_not_called()
 
 
+@pytest.mark.performance
 async def test_first_per_core_sample_is_accurate_and_does_not_block():
     """End-to-end against the real psutil: a 0.25 s window must return settled
     per-core percentages without the 1 s blocking recovery."""
@@ -329,3 +330,25 @@ def test_module_level_singleton_exists():
     from glances.cpu_sampler import sampler
 
     assert isinstance(sampler, CpuSampler)
+
+
+# ----------------------------------------------------------- overall usage
+
+
+async def test_busy_percent_leaves_iowait_out_like_psutil():
+    """The overall usage is the one of `psutil.cpu_percent()`: neither idle nor iowait."""
+    sampler = _unprimed_sampler(ttl=0.0)
+    cumulative = [
+        _times(user=0, system=0, idle=0, iowait=0),
+        _times(user=8, system=2, idle=30, iowait=60),
+    ]
+    with patch("glances.cpu_sampler.psutil.cpu_times", side_effect=_times_stub(cumulative, [])):
+        await sampler.get_aggregate()
+        sample = await sampler.get_aggregate()
+    assert busy_percent(sample) == 10.0
+
+
+def test_busy_percent_without_iowait():
+    """macOS and Windows do not report iowait."""
+    sample = namedtuple("scputimes", ["user", "system", "idle"])(20.0, 5.0, 75.0)
+    assert busy_percent(sample) == 25.0

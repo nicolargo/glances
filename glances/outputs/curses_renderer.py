@@ -38,7 +38,7 @@ import inspect
 import logging
 from collections.abc import Callable
 from dataclasses import dataclass, field, replace
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from enum import Enum
 from typing import Any
 
@@ -52,7 +52,8 @@ logger = logging.getLogger(__name__)
 #
 # Mirrors v4's `_top`, `_left_sidebar`, `_right_sidebar` (see
 # `glances/outputs/glances_curses.py`). Plugin names not in any list
-# default to LEFT (same fallback as v4). Configurable via [outputs] later.
+# default to LEFT (same fallback as v4). LEFT can be overridden via
+# `[outputs] left_menu`.
 
 # The header slot is split in two alignment groups: the LEFT group is packed
 # from the left edge, the RIGHT group is painted right-aligned as a whole (see
@@ -111,6 +112,28 @@ def slot_for(plugin_name: str) -> str:
         return "right"
     # Default to left sidebar (matches v4: an unknown plugin lands there).
     return "left"
+
+
+def parse_left_menu(raw: Any) -> tuple[str, ...] | None:
+    """Parse `[outputs] left_menu` into deduplicated lower-case names, or None for default."""
+    if raw is None:
+        return None
+    if isinstance(raw, str):
+        items: list[Any] = raw.split(",")
+    elif isinstance(raw, (list, tuple)):
+        items = list(raw)
+    else:
+        return None
+    names: list[str] = []
+    seen: set[str] = set()
+    for item in items:
+        if not isinstance(item, str):
+            continue
+        name = item.strip().lower()
+        if name and name not in seen:
+            seen.add(name)
+            names.append(name)
+    return tuple(names) if names else None
 
 
 class ColorRole(Enum):
@@ -176,8 +199,9 @@ class PluginBlock:
     name: str
     rows: list[Row] = field(default_factory=list)
     # Number of items available in the payload BEFORE the renderer applied
-    # any row budget — the RIGHT-column solver needs the real count, which a
-    # truncated block no longer reveals. None for scalar plugins.
+    # any row budget, capped by the payload's `max_display` — the RIGHT-column
+    # solver needs the displayable count, which a truncated block no longer
+    # reveals. None for scalar plugins.
     data_count: int | None = None
     # Items the vertical fit pass must keep visible whatever the height costs
     # the other blocks. Only `alert` sets it (its active incidents); every
@@ -193,7 +217,8 @@ class PluginBlock:
         """Max printable width across rows.
 
         One space separates adjacent cells, except a ``glue`` cell which is
-        painted flush against the previous one (no separator)."""
+        painted flush against the previous one (no separator).
+        """
 
         def row_width(row: Row) -> int:
             text = sum(len(c.text) for c in row.cells)
@@ -418,11 +443,11 @@ def _resolve_primary_key(fields_desc: dict[str, dict[str, Any]]) -> str | None:
 
 
 def _align_two_column_table(rows: list[Row]) -> list[Row]:
-    """Pad each row's two cells for table-style alignment:
-    column 0 (label) left-aligned, column 1 (value) right-aligned.
-    Column widths auto-fit to the widest content. Padding is baked into
-    the cell text so the painter's natural one-space cell gap separates
-    the columns.
+    """Pad each row's two cells for table-style alignment.
+
+    Column 0 (label) is left-aligned, column 1 (value) right-aligned. Column widths auto-fit to the
+    widest content. Padding is baked into the cell text so the painter's natural one-space cell gap
+    separates the columns.
     """
     if not rows:
         return rows
@@ -456,10 +481,10 @@ def _align_two_column_table(rows: list[Row]) -> list[Row]:
 
 
 def _align_multi_column_table(rows: list[Row]) -> list[Row]:
-    """Pad each row's cells for multi-column table alignment:
-    column 0 (primary key / plugin name header) left-aligned, every other
-    column right-aligned. Column widths auto-fit to the widest content
-    across all rows.
+    """Pad each row's cells for multi-column table alignment.
+
+    Column 0 (primary key / plugin name header) is left-aligned, every other column right-aligned.
+    Column widths auto-fit to the widest content across all rows.
     """
     if not rows:
         return rows
@@ -488,34 +513,23 @@ def _align_multi_column_table(rows: list[Row]) -> list[Row]:
 
 
 def _format_alert_time(ts: str, now: datetime | None = None) -> str:
-    """Convert an ISO-8601 timestamp (UTC, as emitted by `GlancesAlerts._build_event`)
-    to a short local-time string.
+    """Convert an ISO-8601 timestamp to a local ``YY-MM-DD HH:MM:SS`` string.
 
-    Same-day events: ``HH:MM:SS``. Events from any other day: ``YY-MM-DD``.
-    Both forms are exactly 8 columns, the width the alert grid gives the TIME
-    column — the full timestamp used to include the hour, but the grid's
-    DURATION column now carries the age, so it was redundant.
+    The input is UTC, as emitted by `GlancesAlerts._build_event`; the output is 17 columns, the TIME
+    column width.
 
     Naive timestamps (no tz suffix) are assumed UTC — matches what
     ``_build_event`` produces. Unparseable input falls back to the raw
-    first 8 chars so the renderer can never crash on a malformed event.
+    first 17 chars so the renderer can never crash on a malformed event.
+    ``now`` is kept for signature compatibility; the date is always shown.
     """
     try:
         dt = datetime.fromisoformat(ts)
     except (ValueError, TypeError):
-        return str(ts)[:8]
+        return str(ts)[:_ALERT_W_TIME]
     if dt.tzinfo is None:
-        dt = dt.replace(tzinfo=timezone.utc)
-    local_dt = dt.astimezone()
-    now_local = (now or datetime.now(tz=timezone.utc)).astimezone()
-    if local_dt.date() == now_local.date():
-        return local_dt.strftime("%H:%M:%S")
-    # Another day: `YY-MM-DD` fills the column exactly, and reads in the same
-    # descending order as the `HH:MM:SS` of the same-day rows — `MM-DD` alone
-    # was ambiguous about the year. The full timestamp used to be printed
-    # here, but the grid's DURATION column now carries the age (design §6.2),
-    # so the hour is redundant.
-    return local_dt.strftime("%y-%m-%d")
+        dt = dt.replace(tzinfo=UTC)
+    return dt.astimezone().strftime("%y-%m-%d %H:%M:%S")
 
 
 # Incident synthesis (`_derive_incidents` / `_incident_duration`, plus their
@@ -533,21 +547,28 @@ def _format_alert_time(ts: str, now: datetime | None = None) -> str:
 # column each to land the spec's offsets (TIME at 2, DURATION at 12,
 # TARGET at 22).
 _ALERT_W_GLYPH = 1
-_ALERT_W_TIME = 8
+_ALERT_W_TIME = 17
+# Growth of the TIME column vs. the original 8-column `HH:MM:SS` grid, which the
+# fixed-width arithmetic below was written against.
+_ALERT_W_TIME_EXTRA = _ALERT_W_TIME - 8
 _ALERT_W_DURATION = 8
+_ALERT_W_STATE = 8
 _ALERT_W_LEVEL = 8
 _ALERT_MIN_TARGET = 12
 # Block width at or above which the LEVEL / DURATION columns still fit
 # without starving TARGET below its floor.
-_ALERT_W_WITH_LEVEL = 31 + _ALERT_MIN_TARGET  # 43
-_ALERT_W_WITH_DURATION = 22 + _ALERT_MIN_TARGET  # 34
+_ALERT_W_WITH_LEVEL = 40 + _ALERT_MIN_TARGET  # 52
+_ALERT_W_WITH_DURATION = 31 + _ALERT_MIN_TARGET  # 43
+# STATE (ongoing / resolved) is redundant with the glyph, so it drops right
+# after TOP, before LEVEL and DURATION.
+_ALERT_W_WITH_STATE = _ALERT_W_WITH_LEVEL + _ALERT_W_STATE + 2  # 62
 # Floor of the TOP column, not a fixed width: TOP is the elastic column once
 # shown (TARGET takes its natural width instead), so this only bounds how far
 # TARGET is allowed to squeeze it.
 _ALERT_MIN_TOP = 22
 # TOP is the FIRST column to drop, so every threshold above is unchanged and
 # no terminal that renders the block correctly today changes behaviour.
-_ALERT_W_WITH_TOP = _ALERT_W_WITH_LEVEL + 1 + _ALERT_MIN_TOP  # 66
+_ALERT_W_WITH_TOP = _ALERT_W_WITH_STATE + 1 + _ALERT_MIN_TOP  # 85
 _ALERT_GLYPHS = {
     True: {True: "●", False: "*"},  # ongoing
     False: {True: "○", False: "-"},  # resolved
@@ -618,13 +639,14 @@ def _humanise_target(plugin: Any, key: Any, field: Any) -> str:
 
 
 def _alert_block_height(n_incidents: int, quota: int) -> int:
-    """Row cost of the alert block — kept in lock-step with what
-    `render_alert_block` actually emits, so `plan_right_column.cost()` never
+    """Row cost of the alert block.
+
+    Kept in lock-step with what `render_alert_block` actually emits, so `plan_right_column.cost()` never
     drifts from the painter (design §5, §10).
 
     Mirrors `render_alert_block`'s own collapse rules exactly:
     - no incidents at all → the single-line ``ALERT (...)`` collapse (§11);
-    - ``quota <= 0`` → the shrink ladder's "header only" step (h) — title row
+    - ``quota <= 0`` → the shrink's header-only collapse — title row
       alone, regardless of how many incidents exist;
     - otherwise → title row + column-header row + up to ``quota`` incident
       rows.
@@ -707,8 +729,8 @@ def render_alert_block(
     Args:
         history: output of ``GlancesAlerts.get_history()``.
         limit: DATA-row budget (the title and column-header rows are extra).
-            ``0`` emits the title alone — the vertical shrink ladder's
-            "header only" step.
+            ``0`` emits the title alone — the vertical shrink's
+            header-only collapse.
         is_initializing: ``GlancesAlerts.is_initializing()``.
         now: reference instant, so every row of a frame agrees.
         ongoing: ``GlancesAlerts.get_ongoing()`` — the authority on what is
@@ -764,7 +786,7 @@ def render_alert_block(
             )
         ]
 
-    now_local = (now or datetime.now(tz=timezone.utc)).astimezone()
+    now_local = (now or datetime.now(tz=UTC)).astimezone()
     n_ongoing = sum(1 for i in incidents if i["ongoing"])
     n_resolved = len(incidents) - n_ongoing
 
@@ -781,6 +803,7 @@ def render_alert_block(
     # TARGET's own content instead of at a fixed offset far to the right.
     show_level = width is None or width >= _ALERT_W_WITH_LEVEL
     show_duration = width is None or width >= _ALERT_W_WITH_DURATION
+    show_state = width is None or width >= _ALERT_W_WITH_STATE
     # TOP is BOTH width-gated and data-conditional: a host whose only alerts
     # are fs or sensors ones never pays for an empty header, and a
     # history with no `top` key renders exactly as it did before the column
@@ -792,20 +815,22 @@ def render_alert_block(
         target_width = max(natural_target, _ALERT_MIN_TARGET)
         top_width = max((len(top_of(incident)) for incident in visible), default=0)
     elif show_top:
-        # The 32 fixed columns are GLYPH(1) + TIME(9) + DURATION(9) + LEVEL(8)
-        # + 5 painter separators (design update: TOP repositioned). TARGET
+        # The 42 fixed columns (+ TIME growth) are GLYPH(1) + TIME(9) + DURATION(9) + STATE(8)
+        # + LEVEL(8) + 6 painter separators (design update: TOP repositioned). TARGET
         # keeps its natural width — floored, and capped so TOP never drops
         # below its own floor — and TOP absorbs whatever pair-width is left.
-        pair = width - 32
+        pair = width - (42 + _ALERT_W_TIME_EXTRA)
         target_width = max(_ALERT_MIN_TARGET, min(natural_target, pair - _ALERT_MIN_TOP))
         top_width = pair - target_width
     else:
-        if show_level:
+        if show_state:
+            target_width = width - (_ALERT_W_WITH_STATE - _ALERT_MIN_TARGET)
+        elif show_level:
             target_width = width - (_ALERT_W_WITH_LEVEL - _ALERT_MIN_TARGET)
         elif show_duration:
             target_width = width - (_ALERT_W_WITH_DURATION - _ALERT_MIN_TARGET)
         else:
-            target_width = width - _ALERT_MIN_TARGET
+            target_width = width - _ALERT_MIN_TARGET - _ALERT_W_TIME_EXTRA
         top_width = 0
     target_width = max(0, target_width)
     top_width = max(0, top_width)
@@ -826,6 +851,8 @@ def render_alert_block(
         header_cells.append(
             Cell(text=_fit_text("DURATION", _ALERT_W_DURATION, right=True) + " ", color=ColorRole.HEADER, bold=True)
         )
+    if show_state:
+        header_cells.append(Cell(text=_fit_text("STATE", _ALERT_W_STATE) + " ", color=ColorRole.HEADER, bold=True))
     header_cells.append(Cell(text=_fit_text("TARGET", target_width), color=ColorRole.HEADER, bold=True))
     if show_top:
         header_cells.append(Cell(text=_fit_text("TOP PROCESSES", top_width), color=ColorRole.HEADER, bold=True))
@@ -839,6 +866,8 @@ def render_alert_block(
         is_ongoing = bool(incident["ongoing"])
         level = str(incident["level"])
         role = _LEVEL_TO_ROLE.get(level, ColorRole.DEFAULT)
+        # The glyph keeps the peak reached; the LEVEL column the current level.
+        peak_role = _LEVEL_TO_ROLE.get(str(incident.get("peak_level", level)), ColorRole.DEFAULT)
         prominent = bool(incident["prominent"])
         begin = incident["begin"]
         ts_text = _format_alert_time(str(begin), now=now_local) if begin else _ALERT_TIME_UNKNOWN
@@ -847,7 +876,7 @@ def render_alert_block(
         cells = [
             Cell(
                 text=_ALERT_GLYPHS[is_ongoing][unicode_ok],
-                color=role,
+                color=peak_role,
                 # When LEVEL is dropped the glyph is the only cell left that
                 # can carry `prominent` — never silently lose the flag.
                 prominent=prominent and not show_level,
@@ -856,6 +885,8 @@ def render_alert_block(
         ]
         if show_duration:
             cells.append(Cell(text=_fit_text(duration, _ALERT_W_DURATION, right=True) + " "))
+        if show_state:
+            cells.append(Cell(text=_fit_text("ongoing" if is_ongoing else "resolved", _ALERT_W_STATE) + " "))
         cells.append(Cell(text=_fit_text(target_of(incident), target_width, ellipsis="…" if unicode_ok else ".")))
         if show_top:
             cells.append(Cell(text=_fit_text(top_of(incident), top_width, ellipsis="…" if unicode_ok else ".")))
@@ -864,7 +895,7 @@ def render_alert_block(
                 Cell(
                     text=_fit_text(level.upper(), _ALERT_W_LEVEL, right=True),
                     # A resolved incident goes neutral here so colour in this
-                    # column means "still happening". Its glyph keeps the level
+                    # column means "still happening". Its glyph keeps the peak level
                     # colour, so the severity it reached stays readable.
                     color=role if is_ongoing else ColorRole.DEFAULT,
                     prominent=prominent,
@@ -882,21 +913,18 @@ def render_alert_block(
 # per-plugin row budget, published as `view["row_budget"]` and consumed by the
 # renderers. See docs/superpowers/specs/2026-08-05-tui-v5-right-column-vertical-fit-design.md
 
-# Nominal budgets, in DATA rows (the block's own header row is not counted).
-# These reproduce the historical behaviour: 20 processes, 10 alerts.
-_NOMINAL_WORKLOADS = 10
+# Nominal alert budget, in DATA rows (the block's own header row is not counted):
+# the maximum number of alert lines the block ever paints.
 _NOMINAL_ALERTS = 10
-_NOMINAL_PROCESSES = 20
-# Growth ceiling for the shared vms+containers budget on a tall terminal.
-_MAX_WORKLOADS = 20
+# Processes are the first block to shrink, but never below this floor while no
+# alert is active (a floor of 3 keeps the list readable).
+_MIN_PROCESSES = 3
 
 
 def row_budget(view: dict[str, Any] | None, plugin_name: str, default: int | None) -> int | None:
     """Max number of DATA rows `plugin_name` may emit this cycle.
 
-    Every key counts DATA rows — the block's own header row is excluded — EXCEPT
-    `amps`, which has no header row: its budget counts all its rows, truncation
-    marker included.
+    Every key counts DATA rows — the block's own header row is excluded.
 
     Reads `view["row_budget"]`, published by the TUI's vertical fit pass.
     Returns `default` when the view carries no budget (export, tests, direct
@@ -907,6 +935,18 @@ def row_budget(view: dict[str, Any] | None, plugin_name: str, default: int | Non
         return default
     value = budget.get(plugin_name)
     return value if isinstance(value, int) else default
+
+
+def max_display_cap(payload: Any) -> int | None:
+    """The plugin's configured `max_display` when it is a positive int, else None.
+
+    `0` means "no cap"; a missing, non-int or bool value (older payloads,
+    direct renderer calls) is ignored rather than read as a cap.
+    """
+    value = payload.get("max_display") if isinstance(payload, dict) else None
+    if isinstance(value, int) and not isinstance(value, bool) and value > 0:
+        return value
+    return None
 
 
 def with_truncation_counter(row: Row, shown: int, total: int) -> Row:
@@ -952,30 +992,6 @@ def _split_workloads(quota: int, n_vms: int, n_containers: int) -> tuple[int, in
     return (vms, containers)
 
 
-# Shrink ladder, applied in order until the layout fits (design §4.4).
-# `None` marks the special "truncate amps to whatever is left" step.
-_SHRINK_STEPS: tuple[tuple[str, int | None], ...] = (
-    ("workloads", 5),  # a
-    ("alerts", 5),  # b
-    ("processes", 10),  # c
-    ("workloads", 3),  # d
-    ("alerts", 3),  # e
-    ("processes", 5),  # f
-    ("workloads", 0),  # g — block hidden entirely
-    ("alerts", 0),  # h — header only
-    ("processes", 3),  # i
-    ("amps", None),  # j — truncated to what remains, "+N lines" marker
-    ("processes", 1),  # k — beyond this, curses clips
-)
-
-# Terminal steps, reached ONLY when an alert is still active and the ladder
-# above could not free enough rows (see `plan_right_column`):
-#   l — processes 0: the block vanishes, header included.
-#   m — the alert floor itself gives way, one row at a time.
-# Without an active alert they never fire, so a host with a quiet alert block
-# keeps the exact historical cascade.
-
-
 def plan_right_column(
     *,
     body_height: int,
@@ -984,7 +1000,7 @@ def plan_right_column(
     n_vms: int,
     n_containers: int,
     n_processes: int,
-    n_alerts: int,
+    n_alerts: int | None,
     n_ongoing: int = 0,
     process_extra_rows: int = 0,
 ) -> dict[str, int]:
@@ -1004,7 +1020,7 @@ def plan_right_column(
             payloads (`PluginBlock.data_count`).
         n_alerts: incident count available (`PluginBlock.data_count` of the
             synthesized `alert` block — one per incident, not one per raw
-            history event).
+            history event). Pass None when the block is hidden, 0 when visible but empty.
         process_extra_rows: rows the process block carries on top of its
             header and its data rows — currently only the `e` extended-stats
             block (2.X-b3), which is not modelled by the "one line per data
@@ -1012,40 +1028,53 @@ def plan_right_column(
             arithmetic exactly.
         n_ongoing: how many of those incidents are still ACTIVE
             (`PluginBlock.data_pinned`). An active alert must stay visible at
-            the expense of everything else, so `min(n_ongoing,
-            _NOMINAL_ALERTS)` is a floor the shrink ladder's alert steps
-            (b, e, h) may not cross, and two terminal steps are unlocked to
-            honour it (l, m — see `_SHRINK_STEPS`). Incidents are sorted
-            ongoing-first by `_derive_incidents`, so a quota at or above this
-            floor provably shows every active one. `0` (the default, and every
-            host with a quiet alert block) leaves the cascade untouched.
+            the expense of everything else: `min(n_ongoing, _NOMINAL_ALERTS)`
+            is a floor the resolved-alerts step may not cross. Incidents are
+            sorted ongoing-first by `_derive_incidents`, so a quota at or above
+            this floor provably shows every active one.
+
+    Every block starts at its full demand: the vms and containers shown are
+    `n_vms` / `n_containers` (callers cap them) and the alert block shows at
+    most `_NOMINAL_ALERTS` incidents; the processes take what is left, never
+    below `min(n_processes, _MIN_PROCESSES)` while no alert is active. When
+    the layout overflows `body_height`, the cascade takes rows in this order,
+    stopping as soon as the layout fits:
+
+        1. processes, down to `min(n_processes, _MIN_PROCESSES)`;
+        2. resolved alerts, down to the number of ongoing ones (the floor);
+        3. workloads (vms + containers share one quota), down to one row per
+           present block;
+        4. step l — only if an alert is active: processes vanish entirely
+           (header included);
+        5. step n — same condition: workloads drop to nothing;
+        6. step m — same condition: the alert floor itself gives way, one row
+           at a time;
+        7. refund: the rows freed beyond the deficit go back to the processes.
+
+    Without an active alert the cascade stops after step 3 and may overflow a
+    tiny terminal; the painter then clips. AMPs are never truncated: they
+    always cost `amps_height`.
 
     Returns:
-        `{plugin: max data rows}`. `amps` is present only when the ladder had
-        to truncate it (step j); its budget counts ALL its rows, marker
-        included.
-
-    On BOTH branches the process block ends up absorbing the slack: it is the
-    elastic block that fills the terminal (design R4). On the shrink branch the
-    ladder's process steps (c, f, i, k) are therefore temporary concessions —
-    once the layout fits, the rows the ladder freed beyond the deficit are
-    refunded to the processes. `workloads` and `alerts` keep the value the
-    ladder left them at, so the ladder's meaning is preserved for those two.
+        `{plugin: max data rows}` with exactly the keys `vms`, `containers`,
+        `processlist`, `programlist` and `alert`.
     """
-    state = {
-        "workloads": _NOMINAL_WORKLOADS,
-        "alerts": _NOMINAL_ALERTS,
-        "processes": _NOMINAL_PROCESSES,
-        "amps": amps_height,
-    }
     # Rows the alert block may never give up while the cascade still has
     # anything else to take. Capped by the nominal, which is also the maximum
     # number of alert lines the block ever paints.
     floor_alerts = min(max(0, n_ongoing), _NOMINAL_ALERTS)
+    min_workloads = (1 if n_vms else 0) + (1 if n_containers else 0)
+    state = {
+        "workloads": n_vms + n_containers,
+        "alerts": min(n_alerts or 0, _NOMINAL_ALERTS),
+        "processes": min(n_processes, _MIN_PROCESSES),
+    }
 
     def cost(candidate: dict[str, int]) -> int:
-        """Rows occupied by `candidate` — mirrors `_paint_sidebar`: the sum of
-        the visible block heights plus one blank line between blocks."""
+        """Rows occupied by `candidate`.
+
+        Mirrors `_paint_sidebar`: the sum of the visible block heights plus one blank line between blocks.
+        """
         vms_q, containers_q = _split_workloads(candidate["workloads"], n_vms, n_containers)
         heights: list[int] = []
         if n_vms and vms_q:
@@ -1053,76 +1082,46 @@ def plan_right_column(
         if n_containers and containers_q:
             heights.append(1 + containers_q)
         heights.extend(h for h in static_heights.values() if h)
-        if candidate["amps"]:
-            heights.append(candidate["amps"])
+        if amps_height:
+            heights.append(amps_height)
         # A zero quota hides the block outright, header included (step l) —
         # mirroring `_paint_sidebar`, which skips a block with no rows.
         if n_processes and candidate["processes"]:
             heights.append(process_extra_rows + 1 + min(n_processes, candidate["processes"]))
-        # The alert block is always emitted, if only as a header line. Its
-        # height is title + column-header + data rows, not title + data rows
-        # (`_alert_block_height` mirrors `render_alert_block`'s own collapse
-        # rules exactly — see design §5, §10).
-        heights.append(_alert_block_height(n_alerts, candidate["alerts"]))
+        # A visible but empty alert block still has a header. A user-hidden
+        # block needs neither the header nor the gap before it.
+        if n_alerts is not None:
+            heights.append(_alert_block_height(n_alerts, candidate["alerts"]))
         return sum(heights) + max(0, len(heights) - 1)
 
-    def grow_processes() -> None:
-        """Hand every remaining free row to the process block, one at a time,
-        so the result provably fills the terminal without overflowing it. A
-        no-op when the layout already overflows (exhausted ladder)."""
-        while state["processes"] < n_processes and cost({**state, "processes": state["processes"] + 1}) <= body_height:
-            state["processes"] += 1
+    def shrink(key: str, lowest: int) -> None:
+        """Take rows from `key` one at a time, down to `lowest`, while the layout still overflows."""
+        while state[key] > lowest and cost(state) > body_height:
+            state[key] -= 1
 
-    if cost(state) <= body_height:
-        # Growth: workloads first (step A), then processes absorb the rest
-        # (step B). One row at a time so the result provably fills the
-        # terminal without overflowing it.
-        while (
-            state["workloads"] < _MAX_WORKLOADS and cost({**state, "workloads": state["workloads"] + 1}) <= body_height
-        ):
-            state["workloads"] += 1
-        grow_processes()
-    else:
-        for key, value in _SHRINK_STEPS:
-            if key == "amps":
-                if not state["amps"]:
-                    continue
-                # Truncate to what remains, keeping at least the marker line.
-                deficit = cost(state) - body_height
-                state["amps"] = max(1, state["amps"] - deficit)
-            else:
-                if key == "alerts":
-                    value = max(value, floor_alerts)
-                if value >= state[key]:
-                    continue
-                state[key] = value
-            if cost(state) <= body_height:
-                break
-        if floor_alerts and cost(state) > body_height:
-            # The floor made steps b/e/h no-ops and what is left did not
-            # cover the deficit. Step l: drop the process block entirely.
-            state["processes"] = 0
-            # Step m: nothing else remains to take, so the floor itself gives
-            # way — one row at a time, so the block keeps as many active
-            # alerts as the terminal can physically hold.
-            while state["alerts"] > 0 and cost(state) > body_height:
-                state["alerts"] -= 1
-        # The step that made the layout fit usually freed more than the
-        # deficit; refund that slack to the processes rather than leaving
-        # blank rows at the bottom of the column.
-        grow_processes()
+    shrink("alerts", floor_alerts)
+    shrink("workloads", min_workloads)
+    if floor_alerts and cost(state) > body_height:
+        # Step l: drop the process block entirely; step n: then the workloads.
+        state["processes"] = 0
+        shrink("workloads", 0)
+        # Step m: nothing else remains to take, so the floor itself gives
+        # way — one row at a time, so the block keeps as many active alerts as
+        # the terminal can physically hold.
+        shrink("alerts", 0)
+    # Refund: the process block is the elastic one (design R4); hand it every
+    # row still free, one at a time so the result provably fits.
+    while state["processes"] < n_processes and cost({**state, "processes": state["processes"] + 1}) <= body_height:
+        state["processes"] += 1
 
     vms_q, containers_q = _split_workloads(state["workloads"], n_vms, n_containers)
-    budget = {
+    return {
         "vms": vms_q,
         "containers": containers_q,
         "processlist": state["processes"],
         "programlist": state["processes"],
         "alert": state["alerts"],
     }
-    if state["amps"] != amps_height:
-        budget["amps"] = state["amps"]
-    return budget
 
 
 # --------------------------------------------------------------- frame
@@ -1144,7 +1143,8 @@ def _accepts_view(fn: Callable[..., Any]) -> bool:
     """True if ``fn`` can receive the optional ``view`` keyword.
 
     Either it declares a ``view`` parameter explicitly or it captures
-    ``**kwargs``. Inspection failures default to False (call with two args)."""
+    ``**kwargs``. Inspection failures default to False (call with two args).
+    """
     try:
         params = inspect.signature(fn).parameters
     except (ValueError, TypeError):  # pragma: no cover — builtins / C funcs
@@ -1293,7 +1293,11 @@ def build_frame(
     }
 
     frame = Frame()
+    left_menu = parse_left_menu((view or {}).get("left_menu"))
+    left_menu_set = frozenset(left_menu) if left_menu is not None else None
     for plugin_name, is_collection in registry:
+        if left_menu_set is not None and slot_for(plugin_name) == "left" and plugin_name not in left_menu_set:
+            continue
         if view and view.get("full_quicklook") and plugin_name in _FULL_QUICKLOOK_HIDDEN:
             continue
         # A block is hidden when EITHER authority says so — the union of:
@@ -1336,11 +1340,15 @@ def build_frame(
             continue
 
         raw_data = payload.get("data") if isinstance(payload, dict) else None
-        block = PluginBlock(
-            name=plugin_name,
-            rows=rows,
-            data_count=len(raw_data) if isinstance(raw_data, list) else None,
-        )
+        data_count = len(raw_data) if isinstance(raw_data, list) else None
+        # The renderer shows at most `max_display` items, so the solver must
+        # not reserve rows for the ones it will never paint. Any plugin whose
+        # payload carries `max_display` (int, 0 = no cap) gets its displayable
+        # count capped here, so the key must keep that meaning.
+        cap = max_display_cap(payload)
+        if data_count is not None and cap is not None:
+            data_count = min(data_count, cap)
+        block = PluginBlock(name=plugin_name, rows=rows, data_count=data_count)
         slot = slot_for(plugin_name)
         if slot == "header":
             frame.header.append(block)
@@ -1360,29 +1368,31 @@ def build_frame(
     # `render_alert_block`, so `data_count` — consumed by `plan_right_column`
     # as `n_alerts` — counts the very same list the block renders, never a
     # second, independently derived list that could drift from it.
-    alert_incidents = _derive_incidents(alerts_history, alerts_ongoing, alerts_ongoing_since, alerts_ongoing_top)
-    frame.right.append(
-        PluginBlock(
-            name="alert",
-            rows=render_alert_block(
-                alerts_history,
-                limit=row_budget(view, "alert", alerts_limit),
-                is_initializing=alerts_initializing,
-                ongoing=alerts_ongoing,
-                width=(view or {}).get("right_width"),
-                unicode_ok=bool((view or {}).get("unicode", True)),
-                incidents=alert_incidents,
-            ),
-            data_count=len(alert_incidents),
-            data_pinned=sum(1 for i in alert_incidents if i["ongoing"]),
+    if "alert" not in (view or {}).get("user_hidden", ()):
+        alert_incidents = _derive_incidents(alerts_history, alerts_ongoing, alerts_ongoing_since, alerts_ongoing_top)
+        frame.right.append(
+            PluginBlock(
+                name="alert",
+                rows=render_alert_block(
+                    alerts_history,
+                    limit=row_budget(view, "alert", alerts_limit),
+                    is_initializing=alerts_initializing,
+                    ongoing=alerts_ongoing,
+                    width=(view or {}).get("right_width"),
+                    unicode_ok=bool((view or {}).get("unicode", True)),
+                    incidents=alert_incidents,
+                ),
+                data_count=len(alert_incidents),
+                data_pinned=sum(1 for i in alert_incidents if i["ongoing"]),
+            )
         )
-    )
 
     # v4 fidelity: enforce the slot-declared order, not the discovery
     # order (which is alphabetical and would give cpu/load/mem instead
     # of cpu/mem/load in the top row).
     frame.header.sort(key=lambda b: HEADER_SLOT.index(b.name) if b.name in HEADER_SLOT else len(HEADER_SLOT))
     frame.top.sort(key=lambda b: TOP_SLOT.index(b.name) if b.name in TOP_SLOT else len(TOP_SLOT))
-    frame.left.sort(key=lambda b: LEFT_SLOT.index(b.name) if b.name in LEFT_SLOT else len(LEFT_SLOT))
+    left_order = left_menu if left_menu is not None else LEFT_SLOT
+    frame.left.sort(key=lambda b: left_order.index(b.name) if b.name in left_order else len(left_order))
     frame.right.sort(key=lambda b: RIGHT_SLOT.index(b.name) if b.name in RIGHT_SLOT else len(RIGHT_SLOT))
     return frame

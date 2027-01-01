@@ -73,7 +73,7 @@ Strong success criteria let you loop independently. Weak criteria ("make it work
 | Frontend | Vue.js 3, plain CSS (design tokens) |
 | Export plugins | InfluxDB, MongoDB, MQTT, DuckDB, and others |
 | Infrastructure | GitHub Actions, Helm/Kubernetes, Snap (snapcraft) |
-| LLM abstraction | LiteLLM (multi-provider) |
+| LLM health report | `llm_reporter`: LiteLLM, Anthropic, OpenAI or Ollama |
 | GPU/NPU monitoring | pynvml, sysfs/debugfs |
 
 ### Code principles
@@ -95,7 +95,8 @@ for the general OSS security philosophy (4 rules).
   (InfluxDB passwords, MongoDB tokens, MQTT passphrases, SSL key paths, etc.)
   for unauthenticated access. `/api/5/config` serves `as_dict_secure()` when
   `[outputs] password` is set, and only `as_dict_public()` otherwise;
-  `/api/5/args` is always redacted (`glances/routes.py`).
+  `/api/5/args` is always redacted, and limited to `PUBLIC_ARGS` without a
+  password (`glances/routes.py`).
 - CORS: `allow_origins=["*"]` + `allow_credentials=True` is invalid per the
   CORS spec and reflected by Starlette. Default: `allow_credentials=False`.
 - DNS rebinding: `TrustedHostMiddleware` via `webui_allowed_hosts` (optional).

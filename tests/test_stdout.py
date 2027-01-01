@@ -11,9 +11,14 @@
 
 from __future__ import annotations
 
+import asyncio
+import csv as csv_module
+import io
 import json
+from unittest.mock import patch
 
 from glances.outputs.stdout import CsvRenderer, Stdout, parse_selection, render_json, render_plain
+from glances.plugins.plugin.base import GlancesPluginBase
 
 EXPORTS = {
     "cpu": {"total": 12.5, "user": 8.0},
@@ -33,6 +38,9 @@ class _Plugin:
 
     def get_export(self):
         return self._export
+
+    def get_stats(self):
+        return {"data": self._export}
 
 
 def _plugins():
@@ -135,6 +143,77 @@ def test_csv_whole_dict_plugin_gives_one_column_per_field():
     assert csv.render(cpu, PKS) == "1.2,0.8,98.0"
 
 
+def test_csv_dict_plugin_locks_columns_when_keys_change():
+    """A scalar/dict plugin whose exported keys change after the header line
+    (e.g. `ip` once its public address resolves) must stay aligned to the
+    header, like the list path: a key that appears later is dropped and a key
+    that vanishes prints N/A, instead of the data row growing past the header."""
+    csv = CsvRenderer([("ip", None)])
+    first = {"ip": {"address": "192.168.1.5", "mask": "255.255.255.0"}}
+    assert csv.render(first, {"ip": None}) == "ip.address,ip.mask"
+    grown = {"ip": {"address": "192.168.1.5", "mask": "255.255.255.0", "public_address": "8.8.8.8"}}
+    assert csv.render(grown, {"ip": None}) == "192.168.1.5,255.255.255.0"
+    shrunk = {"ip": {"address": "192.168.1.5"}}
+    assert csv.render(shrunk, {"ip": None}) == "192.168.1.5,N/A"
+
+
+def test_csv_keeps_columns_when_a_plugin_fails_for_one_refresh():
+    cpu, network = _plugins()
+    written = []
+    printer = Stdout(
+        plugins=[cpu, network], refresh_interval=1, stdout_csv="cpu,network.bytes_recv", write=written.append
+    )
+    printer.output_once()
+    with patch.object(cpu, "get_export", side_effect=RuntimeError("no sample")):
+        printer.output_once()
+    printer.output_once()
+
+    assert written == [
+        "cpu.total,cpu.user,network.eth0.bytes_recv,network.lo.bytes_recv",
+        "N/A,N/A,100,1",
+        "12.5,8.0,100,1",
+    ]
+
+
+def test_csv_ignores_a_plugin_missing_from_the_header():
+    renderer = CsvRenderer([("mem", "used"), ("cpu", "total")])
+    assert renderer.render(EXPORTS, PKS) == "cpu.total"
+    assert renderer.render({**EXPORTS, "mem": {"used": 42}}, PKS) == "12.5"
+
+
+def test_csv_quotes_a_cell_holding_a_comma():
+    """Mount options (`rw,relatime`) or a `strftime_format` with a comma used
+    to shift every later cell by one column: such a cell is quoted, like the
+    CSV export does, and the other cells are printed as before."""
+    renderer = CsvRenderer([("now", "custom"), ("fs", None)])
+    stats = {
+        "now": {"iso": "2026-10-20T13:10:12-03:00", "custom": "Tue, 20 Oct 2026 13:10:12"},
+        "fs": [{"mnt_point": "/", "options": "rw,relatime", "percent": 48.8}],
+    }
+    pks = {"now": None, "fs": "mnt_point"}
+    header = renderer.render(stats, pks)
+    line = renderer.render(stats, pks)
+    assert header == "now.custom,fs./.mnt_point,fs./.options,fs./.percent"
+    assert line == '"Tue, 20 Oct 2026 13:10:12",/,"rw,relatime",48.8'
+    assert next(csv_module.reader([line])) == ["Tue, 20 Oct 2026 13:10:12", "/", "rw,relatime", "48.8"]
+
+
+def test_csv_quotes_a_double_quote_and_a_line_break():
+    """A double quote is doubled and a line break stays inside its quoted
+    cell; a header cell built from such an item key is quoted too."""
+    renderer = CsvRenderer([("fs", None)])
+    stats = {"fs": [{"mnt_point": '/media/"usb"', "options": "ro\nnoexec"}]}
+    pks = {"fs": "mnt_point"}
+    header = renderer.render(stats, pks)
+    line = renderer.render(stats, pks)
+    assert header == '"fs./media/""usb"".mnt_point","fs./media/""usb"".options"'
+    assert line == '"/media/""usb""","ro\nnoexec"'
+    assert list(csv_module.reader(io.StringIO(f"{header}\n{line}\n"))) == [
+        ['fs./media/"usb".mnt_point', 'fs./media/"usb".options'],
+        ['/media/"usb"', "ro\nnoexec"],
+    ]
+
+
 def test_output_once_writes_the_selected_format():
     written = []
     printer = Stdout(plugins=_plugins(), refresh_interval=1, stdout_json="cpu", write=written.append)
@@ -157,6 +236,69 @@ def test_stop_after_counts_prints_then_quits():
     printer.join(5)
     assert written == ["cpu.total: 12.5"] * 3
     assert quits == [True]
+
+
+class _Fs(GlancesPluginBase[list]):
+    """A real plugin: the CSV header depends on what the base class publishes, and when."""
+
+    plugin_name = "fs"
+    IS_COLLECTION = True
+    fields_description = {
+        "mnt_point": {"description": "m", "unit": "string", "primary_key": True},
+        "used": {"description": "u", "unit": "bytes"},
+    }
+
+    def __init__(self, store, config, grabbed, seconds=0):
+        super().__init__(store, config)
+        self._grabbed = grabbed
+        self._seconds = seconds
+
+    async def _grab_stats(self):
+        await asyncio.sleep(self._seconds)
+        return self._grabbed
+
+
+def _start_csv(selection, fs):
+    """Start a printer which stops after two lines, 0.1 s apart."""
+    written = []
+    printer = Stdout(
+        plugins=[*_plugins(), fs], refresh_interval=0.1, stdout_csv=selection, stop_after=2, write=written.append
+    )
+    printer.start()
+    return printer, written
+
+
+async def test_csv_header_waits_for_a_slow_first_collection(store_with, config_with):
+    """A busy host, a mount point that does not answer: the first collection
+    outlasts a refresh. The header was printed without the columns of the
+    plugin, so every later line missed them too."""
+    fs = _Fs(store_with(), config_with({}), [{"mnt_point": "/", "used": 7}], seconds=0.5)
+    printer, written = _start_csv("cpu.total,fs", fs)
+    await fs.update()
+    printer.join(5)
+    assert written == ["cpu.total,fs./.mnt_point,fs./.used", "12.5,/,7"]
+
+
+async def test_csv_header_does_not_wait_for_an_empty_collection(store_with, config_with):
+    """No mount point, no GPU, no container: an empty list is an answer. A
+    disabled or unknown plugin is not waited for either."""
+    fs = _Fs(store_with(), config_with({}), [])
+    await fs.update()
+    printer, written = _start_csv("fs,nope,cpu.total", fs)
+    printer.join(5)
+    assert written == ["cpu.total", "12.5"]
+
+
+async def test_csv_header_gives_up_on_a_plugin_that_never_collects(store_with, config_with, monkeypatch, caplog):
+    """A plugin whose update keeps failing delays the other columns, it does
+    not hide them."""
+    monkeypatch.setattr("glances.outputs.stdout._FIRST_COLLECTION_TIMEOUT", 0.3)
+    fs = _Fs(store_with(), config_with({}), None)
+    await fs.update()
+    printer, written = _start_csv("cpu.total,fs", fs)
+    printer.join(5)
+    assert written == ["cpu.total", "12.5"]
+    assert "CSV header printed without waiting any longer for fs" in caplog.text
 
 
 def test_a_failing_plugin_does_not_end_the_stream():
@@ -203,3 +345,27 @@ def test_a_failing_plugin_is_reported_in_the_json_errors():
             {"error": True, "plugin": "load", "message": "boom"},
         ]
     }
+
+
+# ---------------------------------------------- security audit 2026-10-17, B-15
+
+_INJECTED = "bash\x1b]0;PWNED\x07\x1b[2J\x7f\x9b"
+
+
+def _processes():
+    return [_Plugin("processlist", [{"pid": 1, "name": _INJECTED, "cpu_percent": 1.0}], "pid")]
+
+
+def test_plain_neutralises_terminal_control_characters():
+    """A process name wrote `\\x1b]0;PWNED\\x07\\x1b[2J` raw to the terminal."""
+    written = []
+    Stdout(plugins=_processes(), refresh_interval=1, stdout="processlist.name", write=written.append).output_once()
+    assert written == ["processlist.1.name: bash?]0;PWNED??[2J??"]
+
+
+def test_csv_neutralises_terminal_control_characters():
+    written = []
+    printer = Stdout(plugins=_processes(), refresh_interval=1, stdout_csv="processlist", write=written.append)
+    printer.output_once()
+    printer.output_once()
+    assert written[1] == "1,bash?]0;PWNED??[2J??,1.0"

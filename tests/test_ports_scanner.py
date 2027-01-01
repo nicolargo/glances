@@ -58,6 +58,63 @@ class TestIcmpPingCommand:
         """macOS and BSD ping -t is in seconds, so the value is passed through."""
         assert ping_cmd('MACOS') == ['ping', '-c', '1', '-t', '3', 'example.net']
 
+    @pytest.fixture
+    def ping_call(self, scanner, monkeypatch):
+        """Return the (command, check_call keyword arguments) for a resolved address."""
+
+        def build(platform, ip, timeout=3):
+            recorded = {}
+
+            def fake_check_call(cmd, **kwargs):
+                recorded['cmd'] = cmd
+                recorded['kwargs'] = kwargs
+                return 0
+
+            for name in ('WINDOWS', 'MACOS', 'BSD'):
+                monkeypatch.setattr(ports_mod, name, name == platform)
+            monkeypatch.setattr(ports_mod.subprocess, 'check_call', fake_check_call)
+            monkeypatch.setattr(ThreadScanner, '_resolv_name', lambda self, host: ip)
+            scanner._port_scan_icmp({'host': 'example.net', 'port': 0, 'timeout': timeout})
+            return recorded['cmd'], recorded['kwargs']
+
+        return build
+
+    def test_macos_ipv6_address_uses_ping6(self, ping_call):
+        """Check that an IPv6 address is pinged with ping6 on macOS."""
+        # macOS ping only knows IPv4 ('cannot resolve ::1: Unknown host'). ping6 has
+        # no timeout option there (-t is a node information query), so the timeout
+        # is put on the process instead.
+        cmd, kwargs = ping_call('MACOS', '2001:db8::1')
+        assert cmd == ['ping6', '-c', '1', '2001:db8::1']
+        assert kwargs.get('timeout') == 3
+
+    def test_macos_ipv4_address_still_uses_ping(self, ping_call):
+        """IPv4 addresses on macOS keep the plain ping command and its -t timeout."""
+        cmd, kwargs = ping_call('MACOS', '192.0.2.1')
+        assert cmd == ['ping', '-c', '1', '-t', '3', '192.0.2.1']
+        assert kwargs.get('timeout') is None
+
+    def test_linux_ipv6_address_keeps_ping(self, ping_call):
+        """Linux ping handles IPv6 addresses itself."""
+        cmd, kwargs = ping_call('LINUX', '2001:db8::1')
+        assert cmd == ['ping', '-c', '1', '-W', '3', '2001:db8::1']
+        assert kwargs.get('timeout') is None
+
+    def test_ping6_timeout_marks_the_host_offline(self, scanner, monkeypatch):
+        """A ping6 killed by the process timeout means no reply, so the host is offline."""
+
+        def fake_check_call(cmd, **kwargs):
+            raise ports_mod.subprocess.TimeoutExpired(cmd, kwargs.get('timeout'))
+
+        for name in ('WINDOWS', 'MACOS', 'BSD'):
+            monkeypatch.setattr(ports_mod, name, name == 'MACOS')
+        monkeypatch.setattr(ports_mod.subprocess, 'check_call', fake_check_call)
+        monkeypatch.setattr(ThreadScanner, '_resolv_name', lambda self, host: '2001:db8::1')
+        scanner.plugin_name = 'ports'
+        port = {'host': 'example.net', 'port': 0, 'timeout': 3, 'status': None}
+        scanner._port_scan_icmp(port)
+        assert port['status'] is False
+
     def test_timeout_is_not_sent_through_the_name_resolver(self, scanner, monkeypatch):
         """The timeout is a number of seconds, not a hostname to look up."""
         resolved = []
@@ -68,6 +125,26 @@ class TestIcmpPingCommand:
         monkeypatch.setattr(ThreadScanner, '_resolv_name', lambda self, host: resolved.append(host) or host)
         scanner._port_scan_icmp({'host': 'example.net', 'port': 0, 'timeout': 3})
         assert resolved == ['example.net']
+
+
+class TestUnknownDefaultGateway:
+    """The default gateway has no host when it can not be found (always the case out of Linux)."""
+
+    @pytest.mark.parametrize('platform', ['LINUX', 'MACOS', 'WINDOWS'])
+    def test_the_other_ports_are_scanned(self, platform, monkeypatch):
+        """The gateway is the first of the list: it must not stop the scan of the next ones."""
+        pinged = []
+
+        for name in ('WINDOWS', 'MACOS', 'BSD'):
+            monkeypatch.setattr(ports_mod, name, name == platform)
+        monkeypatch.setattr(ports_mod.subprocess, 'check_call', lambda cmd, **kwargs: pinged.append(cmd[-1]) or 0)
+        monkeypatch.setattr(ports_mod.time, 'sleep', lambda seconds: None)
+        gateway = {'indice': 'port_0', 'host': None, 'port': 0, 'timeout': 3, 'status': None}
+        port = {'indice': 'port_1', 'host': '192.0.2.1', 'port': 0, 'timeout': 3, 'status': None}
+        ThreadScanner([gateway, port], {}).run()
+        assert pinged == ['192.0.2.1']
+        assert gateway['status'] is None
+        assert port['status'] is not None
 
 
 class TestTcpScanSocket:
@@ -98,8 +175,8 @@ class TestTcpScanSocket:
         """A port scan must not reconfigure sockets it does not own.
 
         socket.setdefaulttimeout() applies to every socket created afterwards
-        in the process -- exporters, the hddtemp grabber, anything that does
-        not set a timeout of its own -- and nothing here ever restored it.
+        in the process -- exporters, anything that does not set a timeout of
+        its own -- and nothing here ever restored it.
         """
         monkeypatch.setattr(ThreadScanner, '_resolv_name', lambda self, host: host)
         # Pin the starting point. The default is process-wide, so an earlier
@@ -133,9 +210,94 @@ class TestTcpScanSocket:
 
         assert scanner._port_scan_tcp(tcp_port) is None
 
+    @pytest.mark.parametrize('previous_status', [None, 0.012])
+    def test_a_name_that_does_not_resolve_is_reported_offline(self, scanner, tcp_port, monkeypatch, previous_status):
+        """The entry must not stay 'Scanning', nor keep the last round-trip time."""
+
+        def no_address(*args, **kwargs):
+            raise socket.gaierror(socket.EAI_NONAME, "Name or service not known")
+
+        monkeypatch.setattr(ports_mod.socket, 'gethostbyname', no_address)
+        monkeypatch.setattr(ports_mod.socket, 'getaddrinfo', no_address)
+        monkeypatch.setattr(ports_mod.socket.socket, 'connect_ex', no_address)
+        scanner.plugin_name = 'ports'
+        tcp_port.update(host='no-such-host.invalid', status=previous_status)
+        scanner._port_scan_tcp(tcp_port)
+
+        assert tcp_port['status'] is False
+
     def test_a_closed_port_is_still_reported_offline(self, scanner, tcp_port, monkeypatch):
         """The scan result itself must be unchanged by how the timeout is set."""
         monkeypatch.setattr(ThreadScanner, '_resolv_name', lambda self, host: host)
         scanner._port_scan_tcp(tcp_port)
 
         assert tcp_port['status'] is False
+
+
+def _ipv6_loopback_listener():
+    """Return a listening socket on [::1], or None if IPv6 is not available."""
+    if not socket.has_ipv6:
+        return None
+    try:
+        listener = socket.socket(socket.AF_INET6, socket.SOCK_STREAM)
+        listener.bind(('::1', 0))
+        listener.listen(1)
+    except OSError:
+        return None
+    return listener
+
+
+class TestTcpScanIpv6:
+    """Test that a TCP scan also works for IPv6 hosts."""
+
+    @pytest.fixture
+    def listener(self):
+        """Return a socket listening on [::1], or skip without IPv6."""
+        listener = _ipv6_loopback_listener()
+        if listener is None:
+            pytest.skip("IPv6 loopback is not available")
+        yield listener
+        listener.close()
+
+    def test_an_open_ipv6_port_is_reported_online(self, scanner, listener):
+        """An IPv6 address must not stay 'Scanning' forever."""
+        scanner.plugin_name = 'ports'
+        entry = {'host': '::1', 'port': listener.getsockname()[1], 'timeout': 3, 'status': None, 'indice': 'port_1'}
+
+        assert scanner._port_scan_tcp(entry) == 0
+        assert entry['status'] is not False
+        assert isinstance(entry['status'], float)
+
+    def test_a_closed_ipv6_port_is_reported_offline(self, scanner, listener):
+        """A closed port on an IPv6 host is offline, not unknown."""
+        scanner.plugin_name = 'ports'
+        port = listener.getsockname()[1]
+        listener.close()
+        entry = {'host': '::1', 'port': port, 'timeout': 3, 'status': None, 'indice': 'port_1'}
+
+        scanner._port_scan_tcp(entry)
+
+        assert entry['status'] is False
+
+    def test_a_name_with_only_an_ipv6_address_is_resolved(self, scanner, monkeypatch):
+        """gethostbyname() is IPv4-only; an AAAA-only name must still resolve."""
+
+        def no_ipv4(hostname):
+            raise socket.gaierror(socket.EAI_NONAME, "no IPv4 address")
+
+        def ipv6_only(hostname, port, family=0, type=0, *args):
+            assert family == socket.AF_INET6
+            return [(socket.AF_INET6, socket.SOCK_STREAM, 6, '', ('2001:db8::17', 0, 0, 0))]
+
+        monkeypatch.setattr(ports_mod.socket, 'gethostbyname', no_ipv4)
+        monkeypatch.setattr(ports_mod.socket, 'getaddrinfo', ipv6_only)
+        scanner.plugin_name = 'ports'
+
+        assert scanner._resolv_name('v6only.example.net') == '2001:db8::17'
+
+    def test_an_ipv4_name_still_resolves_to_ipv4(self, scanner, monkeypatch):
+        """The IPv6 fallback must not change names that have an IPv4 address."""
+        monkeypatch.setattr(ports_mod.socket, 'gethostbyname', lambda hostname: '192.0.2.10')
+        scanner.plugin_name = 'ports'
+
+        assert scanner._resolv_name('dual.example.net') == '192.0.2.10'

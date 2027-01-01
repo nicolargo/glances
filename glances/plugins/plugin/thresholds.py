@@ -136,11 +136,8 @@ def read_thresholds(
             # the bare key is the only option. Keep the same behaviour.
             keys = (level,)
         for key in keys:
-            value = config.get(section, key, _ABSENT)
-            if value is None:
-                continue
             try:
-                fvalue = float(value)
+                fvalue = float(config.get(section, key, _ABSENT))
             except (TypeError, ValueError):
                 continue
             if fvalue >= 0:
@@ -206,7 +203,8 @@ def compute_level_categorical(
     value: Any,
     mapping: dict[str, set[str]],
 ) -> Level | None:
-    """Return the alert level whose value-set contains ``value``, or
+    """Return the alert level whose value-set contains ``value``.
+
     ``None`` when ``value`` belongs to **no** configured bucket.
 
     Args:

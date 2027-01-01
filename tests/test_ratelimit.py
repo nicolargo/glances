@@ -19,13 +19,15 @@ Two limits, per client address:
 
 from __future__ import annotations
 
+import asyncio
 import base64
 import os
+import threading
 
 import pytest
 from fastapi.testclient import TestClient
 
-from glances import ratelimit, webserver
+from glances import ratelimit, security
 from glances.config import GlancesConfig
 from glances.security import hash_password
 from glances.stats_store import StatsStore
@@ -62,13 +64,13 @@ def clock(monkeypatch):
 def pbkdf2_calls(monkeypatch):
     """Count the password checks the auth middleware runs."""
     calls = []
-    real = webserver.verify_password
+    real = security.verify_password
 
     def counting(password, password_hash):
         calls.append(password)
         return real(password, password_hash)
 
-    monkeypatch.setattr(webserver, "verify_password", counting)
+    monkeypatch.setattr(security, "verify_password", counting)
     return calls
 
 
@@ -241,7 +243,7 @@ async def test_known_credentials_reserve_no_try(clock):
         "client": ("192.0.2.1", 1),
         "headers": [(b"authorization", b"Basic eDp5")],
     }
-    assert limiter._reserve_auth_try(ratelimit._client_key(scope)), "the only try is now taken"
+    assert limiter._auth.take(ratelimit._client_key(scope)) == 0.0, "the only try is now taken"
 
     async def receive():
         return {"type": "http.request"}
@@ -251,6 +253,108 @@ async def test_known_credentials_reserve_no_try(clock):
 
     await limiter(scope, receive, send)
     assert started == ["/api/5/cpu"]
+
+
+# ----------------------------------------------- guesses from many addresses
+
+LOGIN_ROUTES = [("POST", "/api/5/token"), ("GET", "/api/5/pluginslist")]
+
+
+@pytest.fixture
+def held_checks(monkeypatch):
+    """Password checks that last until the event is set."""
+    release = threading.Event()
+    monkeypatch.setattr(security, "verify_password", lambda password, _: release.wait(20) and password == "hunter2")
+    yield release
+    release.set()
+
+
+async def _send(app, route, password, ip) -> tuple[int, dict[bytes, bytes]]:
+    """One request on the test's own event loop, so that many can be in flight."""
+    messages = []
+
+    async def receive():
+        return {"type": "http.request", "body": b"", "more_body": False}
+
+    async def send(message):
+        messages.append(message)
+
+    authorization = _basic("glances", password)["Authorization"].encode()
+    scope = {
+        "type": "http",
+        "http_version": "1.1",
+        "method": route[0],
+        "scheme": "http",
+        "path": route[1],
+        "query_string": b"",
+        "headers": [(b"host", b"localhost"), (b"authorization", authorization)],
+        "client": (ip, 50000),
+        "server": ("localhost", 61208),
+    }
+    await app(scope, receive, send)
+    return messages[0]["status"], dict(messages[0]["headers"])
+
+
+def _flood(app, route, count) -> list[asyncio.Task]:
+    return [asyncio.create_task(_send(app, route, f"guess{i}", f"198.51.100.{i}")) for i in range(count)]
+
+
+@pytest.mark.parametrize("route", LOGIN_ROUTES)
+async def test_guesses_from_many_addresses_do_not_pile_up(config_factory, clock, held_checks, route):
+    """The failed-login limit is per address: guesses from many of them waited
+    for PBKDF2 without bound, in memory and ahead of every new login."""
+    app = build_app(config=config_factory(password=PASSWORD_HASH), store=StatsStore())
+    limit = security._MAX_PENDING_CHECKS
+    guesses = _flood(app, route, limit + 40)
+    try:
+        done, waiting = await asyncio.wait(guesses, timeout=2)
+        assert (len(done), len(waiting)) == (40, limit)
+        for status, headers in (task.result() for task in done):
+            assert status == 503
+            assert headers[b"retry-after"] == b"1"
+    finally:
+        held_checks.set()
+        await asyncio.gather(*guesses)
+    assert {task.result()[0] for task in waiting} == {401}
+    assert (await _send(app, route, "hunter2", "192.0.2.1"))[0] == 200, "the places are given back"
+
+
+@pytest.mark.parametrize("route", LOGIN_ROUTES)
+async def test_a_login_refused_as_busy_spends_no_try(config_factory, clock, held_checks, route):
+    config = config_factory(password=PASSWORD_HASH, auth_fail_per_minute=2)
+    app = build_app(config=config, store=StatsStore())
+    guesses = _flood(app, route, security._MAX_PENDING_CHECKS)
+    try:
+        await asyncio.sleep(0.2)
+        tries = [asyncio.create_task(_send(app, route, "hunter2", "192.0.2.1")) for _ in range(2)]
+        done, _ = await asyncio.wait(tries, timeout=2)
+        assert [task.result()[0] for task in done] == [503, 503]
+    finally:
+        held_checks.set()
+        await asyncio.gather(*guesses, *tries)
+    assert (await _send(app, route, "hunter2", "192.0.2.1"))[0] == 200
+
+
+async def test_a_known_client_renews_its_token_during_a_flood(config_factory, clock, held_checks):
+    app = build_app(config=config_factory(password=PASSWORD_HASH), store=StatsStore())
+    token = ("POST", "/api/5/token")
+    held_checks.set()
+    assert (await _send(app, token, "hunter2", "192.0.2.1"))[0] == 200
+    held_checks.clear()
+    guesses = _flood(app, token, security._MAX_PENDING_CHECKS + 40)
+    try:
+        await asyncio.sleep(0.2)
+        renewed = await asyncio.wait_for(_send(app, token, "hunter2", "192.0.2.1"), timeout=2)
+        assert renewed[0] == 200
+    finally:
+        held_checks.set()
+        await asyncio.gather(*guesses)
+
+
+def test_a_token_does_not_buy_another_token(config_factory, clock):
+    client = _client(config_factory(password=PASSWORD_HASH))
+    token = client.post("/api/5/token", headers=_basic("glances", "hunter2")).json()["access_token"]
+    assert client.post("/api/5/token", headers={"Authorization": f"Bearer {token}"}).status_code == 401
 
 
 # ------------------------------------------------------------------ table
@@ -281,8 +385,8 @@ async def test_concurrent_guesses_cannot_overspend(clock):
         return {"type": "http.request"}
 
     # Reserve two tries without letting either finish, then a third arrives.
-    assert limiter._reserve_auth_try(ratelimit._client_key(scope))
-    assert limiter._reserve_auth_try(ratelimit._client_key(scope))
+    assert limiter._auth.take(ratelimit._client_key(scope)) == 0.0
+    assert limiter._auth.take(ratelimit._client_key(scope)) == 0.0
     await limiter(scope, receive, send)
     assert sent[0]["status"] == 429
     assert seen == []
@@ -294,6 +398,17 @@ def test_the_table_stays_bounded(clock, monkeypatch):
     for i in range(10):
         buckets.take(f"192.0.2.{i}")
     assert len(buckets) <= 3
+
+
+def test_filling_the_table_does_not_free_a_locked_out_address(clock, monkeypatch):
+    """Audit 2026-10-17, A1 / B-7: evicting the least recently seen entry handed it a full bucket."""
+    monkeypatch.setattr(ratelimit, "_MAX_CLIENTS", 3)
+    buckets = ratelimit.Buckets(per_minute=60, capacity=2)
+    assert buckets.take("locked") == buckets.take("locked") == 0.0 and buckets.take("locked") > 0, "locked out"
+    for i in range(10):
+        buckets.take(f"192.0.2.{i}")
+    assert len(buckets) <= 3
+    assert buckets.wait("locked") > 0, "still locked out"
 
 
 # ---------------------------------------------------------------- logging
@@ -314,3 +429,32 @@ def test_failed_logins_short_of_the_limit_log_nothing(config_factory, clock, cap
     with caplog.at_level("WARNING", logger="glances.ratelimit"):
         client.get("/api/5/pluginslist", headers=_basic("glances", "guess"))
     assert not [r for r in caplog.records if r.name == "glances.ratelimit"]
+
+
+# ------------------------------- password check queue (GHSA-r8cv-8799-x5hw)
+
+
+@pytest.mark.parametrize(("method", "path"), [("POST", "/api/5/token"), ("GET", "/api/5/pluginslist")])
+def test_a_full_password_queue_answers_503(method, path, config_factory, clock, pbkdf2_calls, monkeypatch):
+    client = _client(config_factory(password=PASSWORD_HASH))
+    monkeypatch.setattr(security, "_pending_checks", security._MAX_PENDING_CHECKS)
+    # More than `auth_fail_per_minute`: nothing was checked, so no try is spent
+    # and the right password is not locked out by the flood.
+    for _ in range(12):
+        refused = client.request(method, path, headers=_basic("glances", "hunter2"))
+        assert refused.status_code == 503
+        assert refused.headers["Retry-After"] == "1"
+    assert pbkdf2_calls == []
+    monkeypatch.setattr(security, "_pending_checks", 0)
+    assert client.request(method, path, headers=_basic("glances", "hunter2")).status_code == 200
+
+
+def test_known_credentials_are_served_while_the_password_queue_is_full(config_factory, clock, monkeypatch):
+    client = _client(config_factory(password=PASSWORD_HASH))
+    basic = _basic("glances", "hunter2")
+    token = client.post("/api/5/token", headers=basic).json()["access_token"]
+    assert client.get("/api/5/pluginslist", headers=basic).status_code == 200
+    monkeypatch.setattr(security, "_pending_checks", security._MAX_PENDING_CHECKS)
+    assert client.get("/api/5/pluginslist", headers=basic).status_code == 200
+    assert client.get("/api/5/pluginslist", headers={"Authorization": f"Bearer {token}"}).status_code == 200
+    assert client.get("/status").status_code == 200

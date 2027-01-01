@@ -30,9 +30,10 @@ between TrustedHost and CORS, so outside authentication:
 `/status` and `/healthz` are never limited. `/api/5/token` is: it is where a
 password is guessed.
 
-The client address is the one uvicorn reports, which already honours
-`X-Forwarded-For` from a proxy on 127.0.0.1 (`--forwarded-allow-ips`); the
-header itself is never read here. An IPv6 client is counted per /64, the
+The client address is the one uvicorn reports: the peer's, unless
+`[outputs] forwarded_allow_ips` names the proxies whose `X-Forwarded-For`
+is trusted (`main.server_proxy_options`); the header itself is never read
+here. An IPv6 client is counted per /64, the
 block one host is usually given, so rotating addresses inside it does not
 reset its limit.
 """
@@ -57,6 +58,19 @@ _now = time.monotonic
 _MAX_CLIENTS = 10_000
 
 EXEMPT_PATHS: frozenset[str] = frozenset({"/status", "/healthz"})
+
+
+def route_path(scope: dict[str, Any]) -> str:
+    """The request path as the routes see it.
+
+    Without the `root_path` that `[outputs] url_prefix` sets, as Starlette's routing strips it. Every
+    check of a path against a fixed set (probes, token route) must use this.
+    """
+    path: str = scope["path"]
+    root_path: str = scope.get("root_path", "")
+    if root_path and path.startswith(root_path) and path[len(root_path) : len(root_path) + 1] in ("", "/"):
+        return path[len(root_path) :] or "/"
+    return path
 
 
 def _client_key(scope: dict[str, Any]) -> str:
@@ -113,7 +127,12 @@ class Buckets:
     def _store(self, key: str, tokens: float, now: float) -> None:
         self._table[key] = (tokens, now)
         if len(self._table) > _MAX_CLIENTS:
-            del self._table[next(iter(self._table))]
+            # Forget the least recently seen client that is NOT locked out:
+            # filling the table must not hand a locked address a full bucket
+            # back (security audit 2026-10-17, A1 / B-7). When every entry is
+            # locked, the oldest goes anyway: the table stays bounded.
+            victim = next((k for k, (t, _) in self._table.items() if t >= 1.0), next(iter(self._table)))
+            del self._table[victim]
 
 
 class RateLimitMiddleware:
@@ -134,11 +153,8 @@ class RateLimitMiddleware:
         self._general = Buckets(per_minute, burst if burst > 0 else per_minute) if per_minute > 0 else None
         self._auth = Buckets(auth_fail_per_minute, auth_fail_per_minute) if auth_fail_per_minute > 0 else None
 
-    def _reserve_auth_try(self, key: str) -> bool:
-        return self._auth is None or self._auth.take(key) == 0.0
-
     async def __call__(self, scope: dict[str, Any], receive: Any, send: Any) -> None:
-        if scope["type"] != "http" or scope["path"] in EXEMPT_PATHS:
+        if scope["type"] != "http" or route_path(scope) in EXEMPT_PATHS:
             await self.app(scope, receive, send)
             return
         key = _client_key(scope)

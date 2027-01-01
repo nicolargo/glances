@@ -193,3 +193,139 @@ class TestArgumentShape:
         assert call_kwargs.get('shell', False) is False
         assert argv[-1] == domain
         assert 'desc' in argv
+
+
+def test_virsh_extra_option_is_inserted_after_binary():
+    """virsh_extra_option is split and placed between the binary and the sub-command."""
+    from glances.plugins.vms.engines.virsh import VIRSH_PATH, VmExtension
+
+    ext = VmExtension('-c qemu:///system')
+    assert ext._virsh_cmd('domstats', 'vm1') == [VIRSH_PATH, '-c', 'qemu:///system', 'domstats', 'vm1']
+    assert VmExtension()._virsh_cmd('list') == [VIRSH_PATH, 'list']
+
+
+def test_update_stats_keeps_equals_sign_in_value():
+    """A disk path with '=' must not break the stats of the domain (and hide all the VMs)."""
+    stdout = (
+        b"Domain: 'web'\n"
+        b'  vcpu.current=2\n'
+        b'  block.0.name=vda\n'
+        b'  block.0.path=/var/lib/libvirt/images/env=prod.qcow2\n'
+        b'  block.0.rd.reqs=42\n'
+        b'\n'
+    )
+    with patch('glances.plugins.vms.engines.virsh.subprocess_run') as mock_run:
+        mock_run.return_value = type('R', (), {'returncode': 0, 'stdout': stdout, 'stderr': b''})()
+        stats = _make_extension().update_stats('web')
+
+    assert stats == {
+        'vcpu.current': '2',
+        'block.0.name': 'vda',
+        'block.0.path': '/var/lib/libvirt/images/env=prod.qcow2',
+        'block.0.rd.reqs': '42',
+    }
+
+
+def test_vms_are_listed_when_the_system_language_is_not_english(tmp_path, monkeypatch):
+    """virsh translates the VM states: 'running' is 'laufend' in German (and all the VMs were hidden)."""
+    virsh = tmp_path / 'virsh'
+    # Like gettext: LANGUAGE is only ignored in the C locale
+    virsh.write_text(
+        """#!/bin/sh
+[ "$1" = list ] || exit 0
+case "$LC_ALL/$LANGUAGE" in
+    C/*|C.*/) state=running ;;
+    *) state=laufend ;;
+esac
+printf ' Id   Name   State\\n----------------------\\n 1    web    %s\\n\\n' "$state"
+"""
+    )
+    virsh.chmod(0o755)
+    monkeypatch.setenv('LC_ALL', 'de_DE.UTF-8')
+    monkeypatch.setenv('LANGUAGE', 'de')
+    monkeypatch.setattr('glances.plugins.vms.engines.virsh.VIRSH_PATH', str(virsh))
+    monkeypatch.setattr('glances.plugins.vms.engines.virsh.import_virsh_error_tag', False)
+
+    _, vms = _make_extension().update(all_tag=False)
+
+    assert [(vm['name'], vm['status']) for vm in vms] == [('web', 'running')]
+
+
+def test_update_domains_parses_right_aligned_ids():
+    """virsh right-aligns the Id column, so shorter IDs start with 2+ spaces."""
+    stdout = (
+        b' Id    Name          State\n'
+        b'-------------------------------\n'
+        b' 100   bigvm         running\n'
+        b'  4    my win11 vm   paused\n'
+        b'  -    stoppedvm     shut off\n'
+        b'\n'
+    )
+    with patch('glances.plugins.vms.engines.virsh.subprocess_run') as mock_run:
+        mock_run.return_value = type('R', (), {'returncode': 0, 'stdout': stdout, 'stderr': b''})()
+        domains = _make_extension().update_domains()
+
+    assert domains == {
+        'bigvm': {'id': '100', 'state': 'running'},
+        'my win11 vm': {'id': '4', 'state': 'paused'},
+        'stoppedvm': {'id': '-', 'state': 'shut off'},
+    }
+
+
+def test_update_keeps_running_and_paused_vms_with_right_aligned_ids(monkeypatch):
+    """Running and paused VMs with right-aligned IDs must reach domstats/desc."""
+    list_stdout = (
+        b' Id    Name       State\n'
+        b'----------------------------\n'
+        b' 100   bigvm      running\n'
+        b'  4    win11      paused\n'
+        b'  -    stoppedvm  shut off\n'
+        b'\n'
+    )
+    monkeypatch.setattr('glances.plugins.vms.engines.virsh.import_virsh_error_tag', False)
+    seen_domains = []
+
+    def fake_run(args, **kwargs):
+        if 'list' in args:
+            return type('R', (), {'returncode': 0, 'stdout': list_stdout, 'stderr': b''})()
+        if 'domstats' in args or 'desc' in args:
+            seen_domains.append((args[1], args[-1]))
+        return type('R', (), {'returncode': 0, 'stdout': b'', 'stderr': b''})()
+
+    with patch('glances.plugins.vms.engines.virsh.subprocess_run', side_effect=fake_run):
+        _, active_vms = _make_extension().update(all_tag=False)
+        _, all_vms = _make_extension().update(all_tag=True)
+
+    assert [(vm['name'], vm['id'], vm['status']) for vm in active_vms] == [
+        ('bigvm', '100', 'running'),
+        ('win11', '4', 'paused'),
+    ]
+    assert [(vm['name'], vm['id'], vm['status']) for vm in all_vms] == [
+        ('bigvm', '100', 'running'),
+        ('win11', '4', 'paused'),
+        ('stoppedvm', '-', 'shut off'),
+    ]
+    assert ('domstats', 'win11') in seen_domains
+    assert ('desc', 'win11') in seen_domains
+    assert ('domstats', '4') not in seen_domains
+
+
+def test_update_domains_handles_output_without_trailing_blank_line_and_crlf():
+    """Output without a trailing blank line or with CRLF endings must parse cleanly."""
+    stdout = b' Id   Name   State\r\n---------------------\r\n  1   web    running\r\n'
+    with patch('glances.plugins.vms.engines.virsh.subprocess_run') as mock_run:
+        mock_run.return_value = type('R', (), {'returncode': 0, 'stdout': stdout, 'stderr': b''})()
+        domains = _make_extension().update_domains()
+
+    assert domains == {'web': {'id': '1', 'state': 'running'}}
+
+
+def test_update_domains_skips_empty_and_malformed_lines():
+    """Empty output or malformed 1- or 2-column lines must not raise IndexError."""
+    for stdout in (
+        b'',
+        b' Id   Name   State\n------------------\n   \n malformed\n 4    onlyname\n\n',
+    ):
+        with patch('glances.plugins.vms.engines.virsh.subprocess_run') as mock_run:
+            mock_run.return_value = type('R', (), {'returncode': 0, 'stdout': stdout, 'stderr': b''})()
+            assert _make_extension().update_domains() == {}

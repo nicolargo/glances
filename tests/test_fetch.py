@@ -19,6 +19,7 @@ import pytest
 
 from glances import api
 from glances.config import GlancesConfig
+from glances.globals import auto_unit
 from glances.outputs import fetch
 from glances.outputs.fetch import DEFAULT_TEMPLATE, FetchUI, render, visible_len
 
@@ -98,6 +99,16 @@ def test_bits_is_the_tui_network_unit(gl):
     assert ui.bits("network", "bytes_recv", iface).endswith("b")
 
 
+@pytest.mark.parametrize(
+    ("bytes_per_sec", "expected"),
+    [(62.065, "496b"), (750.0, "5.9Kb"), (412.5, "3.2Kb"), (1_310_720.0, "10.0Mb"), (0.0, "0b"), (None, "-")],
+)
+def test_bits_reads_like_the_tui_network_block(bytes_per_sec, expected):
+    """Same text as the TUI rate column: one decimal from K up, a whole number of bits below."""
+    gl = SimpleNamespace(network={"eth0": {"bytes_recv": bytes_per_sec}}, auto_unit=auto_unit)
+    assert FetchUI(gl, color=False).bits("network", "bytes_recv", "eth0") == expected
+
+
 def test_pad_ignores_colour_escapes():
     ui = FetchUI(None, color=True)
     padded = ui.pad(ui.color("12.3", "ok"), 8)
@@ -150,11 +161,30 @@ def test_an_undefined_name_fails_loudly(gl):
 # -------------------------------------------------------------------- run
 
 
+def test_default_summary_skips_disabled_plugins(tmp_path):
+    conf = tmp_path / "glances.conf"
+    conf.write_text("[ip]\ndisable=True\n[network]\ndisable=True\n[processlist]\ndisable=True\n")
+    out, err = io.StringIO(), io.StringIO()
+    assert fetch.run(str(conf), None, out=out, err=err, wait=0) == 0
+    text = out.getvalue()
+    assert "Uptime:" in text and "🧠 MEM" in text
+    assert "📡 NET" not in text and "TOP PROCESS" not in text
+
+
 def test_run_prints_the_summary_without_escapes_when_piped():
     out, err = io.StringIO(), io.StringIO()
     assert fetch.run(None, None, out=out, err=err, wait=0) == 0
     assert "\x1b" not in out.getvalue()
     assert "🧠 MEM" in out.getvalue()
+
+
+def test_run_writes_utf8_when_the_output_cannot_encode_the_summary():
+    """Windows opens a redirected stdout in the ANSI code page."""
+    raw = io.BytesIO()
+    out = io.TextIOWrapper(raw, encoding="cp1252")
+    assert fetch.run(None, None, out=out, err=io.StringIO(), wait=0) == 0
+    out.flush()
+    assert "🧠 MEM" in raw.getvalue().decode("utf-8")
 
 
 def test_a_v4_template_fails_with_a_hint(tmp_path):
@@ -197,3 +227,32 @@ def test_a_template_needs_fetch():
 
     with pytest.raises(SystemExit):
         validate_args(build_parser().parse_args(["--fetch-template", "t.jinja"]))
+
+
+# ------------------------------------- security audit 2026-10-17 (B-15, I-8)
+
+
+def test_control_characters_in_a_value_are_neutralised_but_colours_kept():
+    """A process name wrote `\\x1b]0;PWNED\\x07` raw; the SGR codes `ui` paints stay."""
+    gl = SimpleNamespace(name="bash\x1b]0;PWNED\x07\x1b[2J\x7f\x9b")
+    assert render("{{ gl.name }}\n{{ ui.title('T') }}", gl, FetchUI(gl, color=True)) == (
+        "bash?]0;PWNED??[2J??\n\x1b[1mT\x1b[0m"
+    )
+
+
+def test_a_template_cannot_escape_the_sandbox(gl):
+    import jinja2
+
+    with pytest.raises(jinja2.exceptions.SecurityError):
+        render("{{ ''.__class__.__mro__ }}", gl, FetchUI(gl, color=False))
+    with pytest.raises(jinja2.exceptions.SecurityError):
+        render("{{ ui.__init__.__globals__['os'].getuid() }}", gl, FetchUI(gl, color=False))
+
+
+def test_a_sandbox_refusal_is_reported_like_any_template_error(tmp_path):
+    template = tmp_path / "evil.jinja"
+    template.write_text("{{ ''.__class__.__mro__ }}")
+    out, err = io.StringIO(), io.StringIO()
+    assert fetch.run(None, str(template), out=out, err=err, wait=0) == 2
+    assert "SecurityError" in err.getvalue()
+    assert out.getvalue() == ""

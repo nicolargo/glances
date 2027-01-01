@@ -38,7 +38,11 @@ def test_the_release_is_a_5_x_release():
 def test_dash_v_prints_the_release(capsys):
     with pytest.raises(SystemExit):
         build_parser().parse_args(["--version"])
-    assert capsys.readouterr().out.strip() == f"Glances {version.__version__}"
+    out = capsys.readouterr().out
+    assert f"Glances version:\t{version.__version__}" in out
+    assert f"Glances API version:\t{version.__apiversion__}" in out
+    assert "PsUtil version:" in out
+    assert "Log file:" in out
 
 
 def test_status_and_the_router_read_the_version_pair(config):
@@ -47,6 +51,7 @@ def test_status_and_the_router_read_the_version_pair(config):
         "status": "ok",
         "version": version.__apiversion__,
         "glances_version": version.__version__,
+        "history": False,
     }
     paths = client.get("/openapi.json").json()["paths"]
     assert f"/api/{version.__apiversion__}/pluginslist" in paths

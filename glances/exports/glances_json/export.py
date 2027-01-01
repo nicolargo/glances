@@ -39,6 +39,7 @@ class Export(GlancesExportBase):
     """Write the whole cycle to a JSON file."""
 
     export_name = "json"
+    WAIT_FOR_FIRST_UPDATE = True
 
     def __init__(self, config: GlancesConfig, args: argparse.Namespace) -> None:
         super().__init__(config, args)

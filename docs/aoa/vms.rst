@@ -11,7 +11,7 @@ No Python dependency is needed but Multipass and Virsh binary should be availabl
 - multipass should be executable from /snap/bin/multipass
 - virsh should be executable from /usr/bin/virsh
 
-Note: CPU information is not availble for Multipass VM. Load is not available for Virsh VM.
+Note: CPU information is not available for Multipass VM. Load is not available for Virsh VM.
 
 Configuration file options:
 
@@ -35,10 +35,14 @@ Configuration file options:
     #vmname_mem_careful=10
     # Define the maximum VMs size name (default is 20 chars)
     max_name_size=20
+    # Maximum number of VMs displayed (TUI and WebUI). 0 or commented = all.
+    #max_display=20
     # By default, Glances only display running VMs with states:
     # 'Running', 'Paused', 'Starting' or 'Restarting'
     # Set the following key to True to display all VMs regarding their states
     all=False
+    # Extra options passed to virsh (ex: monitor the system QEMU/KVM VMs)
+    #virsh_extra_option=-c qemu:///system
 
 .. note::
 
@@ -50,6 +54,12 @@ Configuration file options:
     The TUI shows, per VM: engine (when more than one is active), name, status,
     core count, CPU%, memory used / total, load (1/5/15 min, only when
     available) and release.
+
+Every VM is shown unless the right column runs out of height: the process
+list (down to 3 rows) and resolved alerts give way first, then the list is cut
+and the ``VM`` header shows ``N/M`` (``N`` displayed out of ``M``). Set
+``max_display`` to limit the list yourself (TUI and WebUI); the REST API, MCP
+and exports always carry every VM.
 
 You can use all the variables ({{foo}}) available in the vms plugin.
 

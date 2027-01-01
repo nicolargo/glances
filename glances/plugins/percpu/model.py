@@ -34,16 +34,16 @@ from __future__ import annotations
 import sys
 from typing import Any, ClassVar
 
-from glances.cpu_sampler import sampler
+from glances.cpu_sampler import busy_percent, sampler
 from glances.plugins.plugin.base import GlancesPluginBase
 
 
 def _os_headers() -> list[str]:
-    """Return the OS-specific stat columns, in TUI order (v4
-    ``define_headers_from_os``). Mirrors
-    ``glances.outputs.curses_renderer``'s copy of the same logic — kept
-    here, not imported from there, so the model does not depend on the
-    presentation layer for a fact the model itself is the authority on.
+    """Return the OS-specific stat columns, in TUI order (v4 ``define_headers_from_os``).
+
+    Mirrors ``glances.outputs.curses_renderer``'s copy of the same logic — kept here, not imported from
+    there, so the model does not depend on the presentation layer for a fact the model itself is the
+    authority on.
     """
     base = ["user", "system"]
     p = sys.platform
@@ -81,7 +81,7 @@ class PluginModel(GlancesPluginBase[list]):
             "primary_key": True,
         },
         "total": {
-            "description": "Sum of CPU percentages (except idle) for this core.",
+            "description": "Sum of CPU percentages (except idle and iowait) for this core.",
             "unit": "percent",
             **_COLOURED,
         },
@@ -213,10 +213,9 @@ class PluginModel(GlancesPluginBase[list]):
         out: list[dict[str, Any]] = []
         for cpu_number, cpu_times in enumerate(per_core):
             entry: dict[str, Any] = {"cpu_number": cpu_number}
-            # `total` = 100 - idle, rounded as in v4 cpu_percent.py.
-            idle = getattr(cpu_times, "idle", None)
-            if idle is not None:
-                entry["total"] = round(100.0 - float(idle), 1)
+            # Same formula as the `cpu` plugin: neither idle nor iowait.
+            if hasattr(cpu_times, "idle"):
+                entry["total"] = busy_percent(cpu_times)
             for name in (
                 "user",
                 "system",
@@ -231,7 +230,11 @@ class PluginModel(GlancesPluginBase[list]):
                 "dpc",
                 "interrupt",
             ):
-                if hasattr(cpu_times, name):
+                # Real fields only: hasattr() would read psutil 8.0's deprecated `interrupt` alias
+                if name in cpu_times._fields:
                     entry[name] = getattr(cpu_times, name)
+            # psutil 8.0 renamed the Windows `interrupt` field (next to `dpc`) to `irq`
+            if "dpc" in entry and "interrupt" not in entry and "irq" in entry:
+                entry["interrupt"] = entry["irq"]
             out.append(entry)
         return out

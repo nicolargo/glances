@@ -10,6 +10,8 @@
 
 from __future__ import annotations
 
+import asyncio
+import threading
 from collections import namedtuple
 from unittest.mock import patch
 
@@ -233,6 +235,42 @@ async def test_update_skips_partition_when_disk_usage_raises(store, config):
     assert "/home" not in mnts
 
 
+async def test_a_mount_point_that_does_not_answer_is_skipped_until_it_does(store, config, monkeypatch):
+    """`statvfs` on an unreachable NFS server never returns (#3290): the other
+    mount points are published, and only one thread waits for the server."""
+    monkeypatch.setattr("glances.plugins.fs.model._DISK_USAGE_TIMEOUT", 0.3, raising=False)
+    plugin = PluginModel(store, config)
+    parts = [_root()[0], Partition("nas:/export", "/mnt/nas", "nfs4", "rw"), _home()[0]]
+    usages = {"/": _root()[1], "/mnt/nas": _home()[1], "/home": _home()[1]}
+    server_is_back = threading.Event()
+    nas_calls = []
+
+    def fake_usage(mp):
+        if mp == "/mnt/nas":
+            nas_calls.append(threading.current_thread())
+            server_is_back.wait(10)
+        return usages[mp]
+
+    def published():
+        return [i["mnt_point"] for i in store.get("fs")["data"]]
+
+    with patch("glances.plugins.fs.model.psutil.disk_partitions", return_value=parts):
+        with patch("glances.plugins.fs.model.psutil.disk_usage", side_effect=fake_usage):
+            try:
+                for _ in range(3):
+                    await asyncio.wait_for(plugin.update(), timeout=5)
+                    assert published() == ["/", "/home"]
+                assert len(nas_calls) == 1
+                # Python waits for a non-daemon thread before it exits.
+                assert nas_calls[0].daemon
+            finally:
+                server_is_back.set()
+            nas_calls[0].join(5)
+
+            await plugin.update()
+            assert published() == ["/", "/mnt/nas", "/home"]
+
+
 async def test_update_handles_permission_error_globally(store, config):
     """psutil.disk_partitions() can raise PermissionError on locked-down
     hosts — model returns an empty list, not a crash."""
@@ -377,3 +415,14 @@ async def test_hide_still_matches_the_mount_point(tmp_path, monkeypatch, store):
     with _patch_psutil([_root(), _home()]):
         await plugin.update()
     assert [item["mnt_point"] for item in store.get("fs")["data"]] == ["/"]
+
+
+def test_zfs_stats_skips_blank_and_short_lines(tmp_path):
+    from glances.plugins.fs.zfs import zfs_stats
+
+    arcstats = tmp_path / "arcstats"
+    arcstats.write_text("10 1 0x01 -1 0 1234 0\nname type data\nhits 4 100\n\nshort_line 4\nmisses 4 25\n")
+    assert zfs_stats([str(arcstats)]) == {
+        "arcstats.hits": 100,
+        "arcstats.misses": 25,
+    }

@@ -89,7 +89,7 @@ You can also set the sort key in the UI:
 
 In the Web UI, the same shortcuts apply, and clicking a column header
 (``CPU%``, ``MEM%``, ``USER``, ``TIME+``, ``R/s``, ``W/s``, ``Command``, and the
-``CONTAINER``/``CPU%``/``MEM`` and ``Name``/``CPU%``/``MEM/MAX`` headers of the
+``CONTAINER``/``CPU%``/``MEM`` and ``Name``/``CPU%``/``MEM`` headers of the
 containers and VMs) sorts by that column. The sort key belongs to the server:
 the containers and the VMs follow it, and so does every Web UI and client
 (``-c``) connected to the same server. It can also be set through the API with
@@ -136,7 +136,7 @@ Columns display
                           The non-swapped physical memory a process is
                           using (what's currently in the physical memory).
 ``PID``                   Process ID (column is replaced by NPROCS in accumulated mode)
-``NPROCS``                Number of process + childs (only in accumulated mode)
+``NPROCS``                Number of processes + children (only in accumulated mode)
 ``USER``                  User ID
 ``THR``                   Threads number of the process
 ``TIME+``                 Cumulative CPU time used by the process
@@ -174,12 +174,26 @@ Columns display
 When the terminal is too narrow, the less important columns (``CPU``,
 ``VIRT``, ``TIME+``, ``RES``...) are automatically hidden.
 
+The ``VIRT`` column can be hidden permanently, in the processes and in the
+programs lists, with the ``disable_virtual_memory`` key (default: ``False``).
+The virtual memory size is still collected and available through the API and
+the exports:
+
+.. code-block:: ini
+
+    [processlist]
+    disable_virtual_memory=True
+
 Process filtering
 -----------------
 
 It's possible to filter the processes list using the ``F4`` key (the
 ``E`` key erases the current filter). The filter can also be set from the
 command line with the ``--process-filter`` option.
+
+In the ``F4`` prompt, press ``Ctrl-U`` to clear the entire line. Press
+``Enter`` to apply the new filter (an empty line removes the filter) or
+``Esc`` to keep the original filter.
 
 Glances filter syntax is the following (examples):
 
@@ -246,15 +260,27 @@ and press:
 Process actions are not available in the accumulated per program view.
 
 .. note::
-    Limit for CPU and MEM percent values can be overwritten in the
-    configuration file under the ``[processlist]`` section with the
-    ``cpu_percent_<level>`` and ``memory_percent_<level>`` keys (default
-    values: 50/70/90). It is also possible to define limit for Nice and
-    Status values (comma-separated list).
-    For example: nice_warning=-20,-19,-18 or status_critical=Z,D
+    The ``[processlist]`` section sets the CPU and MEM thresholds with
+    ``cpu_percent_<level>`` and ``memory_percent_<level>`` (defaults of 50, 70
+    and 90 percent). Nice and Status accept comma-separated values such
+    as ``nice_warning=-20,-19,-18`` and ``status_critical=Z,D``.
 
-    Limits are only used to colour the processes list: no alert is
-    raised for a single process.
+    To highlight process owners in the USER column of the terminal and
+    WebUI, list their full usernames under the desired colour level
+    (``ok``, ``careful``, ``warning`` or ``critical``).
+
+    .. code-block:: ini
+
+        [processlist]
+        username_warning=backup,postgres
+        username_critical=root
+
+    Glances matches names case-sensitively before shortening them for
+    display. Unlisted names keep the default colour. As with other limits,
+    the limits API includes the configured names.
+
+    These settings only colour the process list. They do not raise alerts
+    for individual processes.
 
 Accumulated per program — key 'j'
 ---------------------------------

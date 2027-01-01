@@ -32,6 +32,10 @@ class FakeWriteApi:
     def __init__(self, write_options):
         self.write_options = write_options
         self.written: list[tuple] = []
+        self.closed = False
+
+    def close(self):
+        self.closed = True
 
     def write(self, bucket, org, record, time_precision=None):
         self.written.append((bucket, org, record, time_precision))
@@ -171,6 +175,21 @@ def test_influxdb2_flush_interval_falls_back_to_the_global_refresh(influxdb_clie
     assert exporter.client.write_options.kwargs["flush_interval"] == 5000
 
 
+@pytest.mark.parametrize("refresh", ["0.0005", "0.5", "2.5"])
+@pytest.mark.parametrize("source", ["global", "export"])
+@pytest.mark.parametrize("interval", [None, "0", "-1", "soon"])
+def test_influxdb2_preserves_fractional_refresh(influxdb_client_module, refresh, source, interval):
+    from glances.exports.glances_influxdb2.export import Export
+
+    sections = dict(SECTION, **{"global": {"refresh": "0.0001"}})
+    sections[source] = {"refresh": refresh}
+    if interval is not None:
+        sections["influxdb2"] = dict(SECTION["influxdb2"], interval=interval)
+    exporter = Export(make_config(sections), args=None)
+
+    assert exporter.client.write_options.kwargs["flush_interval"] == float(refresh) * 1000
+
+
 def test_influxdb2_explicit_interval_wins(influxdb_client_module):
     from glances.exports.glances_influxdb2.export import Export
 
@@ -180,6 +199,16 @@ def test_influxdb2_explicit_interval_wins(influxdb_client_module):
     exporter = Export(make_config(sections), args=None)
 
     assert exporter.client.write_options.kwargs["flush_interval"] == 30000
+
+
+def test_influxdb2_exit_closes_the_write_api(influxdb_client_module):
+    """The write API holds the points of the last interval: closing it writes them, not closing it loses them."""
+    from glances.exports.glances_influxdb2.export import Export
+
+    exporter = Export(make_config(SECTION), args=None)
+    exporter.exit()
+
+    assert exporter.client.closed
 
 
 def test_influxdb2_non_numeric_interval_falls_back(influxdb_client_module, caplog):
@@ -250,6 +279,41 @@ async def test_influxdb2_logs_a_warning_when_the_write_fails(influxdb_client_mod
         exporter.update([plugin])
 
     assert "bucket missing" in caplog.text
+
+
+def test_influxdb2_verifies_the_server_certificate_by_default(influxdb_client_module):
+    """Audit A6 (M9): `verify_ssl=False` was hard-coded."""
+    from glances.exports.glances_influxdb2.export import Export
+
+    sections = dict(SECTION)
+    sections["influxdb2"] = dict(SECTION["influxdb2"], protocol="https")
+    Export(make_config(sections), args=None)
+
+    kwargs = influxdb_client_module.created[0].kwargs
+    assert kwargs["verify_ssl"] is True
+    assert "ssl_ca_cert" not in kwargs
+
+
+def test_influxdb2_ssl_verify_false_disables_the_check(influxdb_client_module):
+    from glances.exports.glances_influxdb2.export import Export
+
+    sections = dict(SECTION)
+    sections["influxdb2"] = dict(SECTION["influxdb2"], protocol="https", ssl_verify="false")
+    Export(make_config(sections), args=None)
+
+    assert influxdb_client_module.created[0].kwargs["verify_ssl"] is False
+
+
+def test_influxdb2_ssl_verify_path_is_passed_as_the_ca_bundle(influxdb_client_module):
+    from glances.exports.glances_influxdb2.export import Export
+
+    sections = dict(SECTION)
+    sections["influxdb2"] = dict(SECTION["influxdb2"], protocol="https", ssl_verify="/etc/ssl/private-ca.pem")
+    Export(make_config(sections), args=None)
+
+    kwargs = influxdb_client_module.created[0].kwargs
+    assert kwargs["verify_ssl"] is True
+    assert kwargs["ssl_ca_cert"] == "/etc/ssl/private-ca.pem"
 
 
 def test_influxdb2_accepts_the_shipped_configuration_file(influxdb_client_module):

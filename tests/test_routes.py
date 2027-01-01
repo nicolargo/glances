@@ -171,6 +171,49 @@ def test_all_excludes_unwritten_plugins(config_factory, store):
     assert "fakecollection" not in body  # never updated → not in store
 
 
+# ------------------------------------------------------- /all/msgpack
+
+
+def test_all_msgpack_unpacked_returns_same_as_all(config_factory, store):
+    msgpack = pytest.importorskip("msgpack")
+    config = config_factory()
+    plugins = [FakeScalarPlugin(store, config), FakeCollectionPlugin(store, config)]
+    for plugin in plugins:
+        _populate(store, plugin)
+    app = _make_app_with_plugins(config, store, plugins=plugins)
+    with TestClient(app) as client:
+        all_resp = client.get("/api/5/all")
+        msgpack_resp = client.get("/api/5/all/msgpack")
+
+    assert all_resp.status_code == 200
+    assert msgpack_resp.status_code == 200
+    assert msgpack_resp.headers["content-type"] == "application/vnd.msgpack"
+    assert msgpack_resp.headers["Content-Disposition"] == 'attachment; filename="all.msgpack"'
+
+    unpacked = msgpack.unpackb(msgpack_resp.content, raw=False)
+    assert unpacked == all_resp.json()
+
+
+def test_all_msgpack_endpoint_disabled_when_msgpack_not_installed(config_factory, store, monkeypatch):
+    import glances.routes as routes
+
+    monkeypatch.setattr(routes, "msgpack", None)
+    config = config_factory()
+    plugins = [FakeScalarPlugin(store, config), FakeCollectionPlugin(store, config)]
+    for plugin in plugins:
+        _populate(store, plugin)
+    app = _make_app_with_plugins(config, store, plugins=plugins)
+    with TestClient(app) as client:
+        all_resp = client.get("/api/5/all")
+        msgpack_resp = client.get("/api/5/all/msgpack")
+
+    paths = app.openapi()["paths"]
+    assert "/api/5/all" in paths
+    assert "/api/5/all/msgpack" not in paths
+    assert all_resp.status_code == 200
+    assert msgpack_resp.status_code == 404
+
+
 # ------------------------------------------------------- /<plugin>
 
 
@@ -635,13 +678,52 @@ def test_config_open_when_no_auth(config_factory, store):
 def test_config_without_auth_serves_only_the_public_options(config_factory, store, monkeypatch):
     """Audit M1: the unauthenticated view is an allowlist, not a redacted dump."""
     monkeypatch.setenv("GLANCES_CPU__CRITICAL_ACTION", "curl https://hooks.example/T0/ACTIONSECRET")
-    config = config_factory(theme="white", cors_origins="https://ok.example")
+    config = config_factory(theme="/home/alice/glances.css", cors_origins="https://ok.example")
     with TestClient(_make_app_with_plugins(config, store)) as client:
         body = client.get("/api/5/config").json()
     assert "ACTIONSECRET" not in str(body)
     assert "cpu" not in body
-    assert body["outputs"] == {"theme": "white", "api_doc": True}
+    # `theme` may be a file path: it is served by /api/5/theme, never here.
+    assert "alice" not in str(body)
+    assert body["outputs"] == {"api_doc": True}
     assert set(body) <= set(GlancesConfig.PUBLIC_OPTIONS)
+
+
+def test_theme_defaults_to_dark(config_factory, store):
+    with TestClient(_make_app_with_plugins(config_factory(), store)) as client:
+        r = client.get("/api/5/theme")
+    assert r.status_code == 200
+    assert r.json() == {"name": "dark", "css": None}
+
+
+def test_theme_white_is_the_light_theme(config_factory, store):
+    with TestClient(_make_app_with_plugins(config_factory(theme="white"), store)) as client:
+        assert client.get("/api/5/theme").json() == {"name": "light", "css": None}
+
+
+def test_theme_serves_the_css_of_a_user_theme(config_factory, store, tmp_path):
+    css_file = tmp_path / "mine.css"
+    css_file.write_text(':root[data-theme="custom"] { --gl-bg: #123456; }', encoding="utf-8")
+    config = config_factory(theme=str(css_file))
+    with TestClient(_make_app_with_plugins(config, store)) as client:
+        body = client.get("/api/5/theme").json()
+    assert body == {"name": "custom", "css": ':root[data-theme="custom"] { --gl-bg: #123456; }'}
+    assert str(tmp_path) not in str(body)
+
+
+def test_theme_falls_back_to_dark_on_an_unreadable_user_theme(config_factory, store, tmp_path):
+    config = config_factory(theme=str(tmp_path / "missing.css"))
+    with TestClient(_make_app_with_plugins(config, store)) as client:
+        assert client.get("/api/5/theme").json() == {"name": "dark", "css": None}
+
+
+def test_theme_requires_auth_when_a_password_is_set(config_factory, store):
+    config = config_factory(password=hash_password("hunter2"))
+    with TestClient(_make_app_with_plugins(config, store)) as client:
+        assert client.get("/api/5/theme").status_code == 401
+        r = client.get("/api/5/theme", headers=_basic_header("glances", "hunter2"))
+    assert r.status_code == 200
+    assert r.json()["name"] == "dark"
 
 
 def test_config_with_auth_serves_the_redacted_dump(config_factory, store):
@@ -682,7 +764,9 @@ def test_token_401_with_wrong_password(config_factory, store):
 
 
 def test_token_round_trip(config_factory, store):
-    config = config_factory(password=hash_password("hunter2"), jwt_secret_key="stable")
+    config = config_factory(
+        password=hash_password("hunter2"), jwt_secret_key="stable-secret-of-at-least-thirty-two-bytes"
+    )
     app = _make_app_with_plugins(config, store)
     with TestClient(app) as client:
         r = client.post("/api/5/token", headers=_basic_header("glances", "hunter2"))
@@ -700,7 +784,7 @@ def test_token_endpoint_exempt_from_global_auth(config_factory, store):
     """``/api/5/token`` must NOT 401 because of the global auth middleware.
 
     Without an exemption, the middleware would short-circuit the request
-    before the route's own ``Depends(HTTPBasic)`` can read credentials.
+    before the route's own ``decode_basic`` can read credentials.
     """
     config = config_factory(password=hash_password("hunter2"))
     app = _make_app_with_plugins(config, store)
@@ -963,6 +1047,62 @@ def test_every_real_plugin_answers_through_rest(config_factory):
                 assert all(isinstance(item, dict) for item in payload["data"]), name
 
 
+# ------------------------------------------- names which are not UTF-8
+
+
+def _latin1_app(config_factory):
+    """The real app, with a file and a mount point named in Latin-1.
+
+    `\\udce9` is what psutil gives on Linux for the byte `E9`. It is written as is:
+    `os.fsdecode(b"\\xe9")` raises an error on Windows.
+    """
+    from glances.main import assemble, build_parser
+
+    app, *_ = assemble(build_parser().parse_args(["-s"]), config_factory())
+    mnt_point = "/mnt/caf\udce9"
+    process = {"pid": 42, "name": "日本", "cmdline": ["vim", "caf\udce9.txt"]}
+    disk = {"mnt_point": mnt_point, "percent": 95.0}
+    levels = {mnt_point: {"percent": {"level": "critical", "prominent": True}}}
+
+    async def publish():
+        await app.state.store.set("processlist", {"data": [process], "_levels": {}})
+        await app.state.store.set("fs", {"data": [disk], "_levels": levels})
+
+    asyncio.run(publish())
+    return app
+
+
+def _check_latin1_stats(stats):
+    assert stats["processlist"]["data"][0]["cmdline"] == ["vim", "caf?.txt"]
+    assert stats["processlist"]["data"][0]["name"] == "日本"
+    assert stats["fs"]["data"][0]["mnt_point"] == "/mnt/caf?"
+    assert list(stats["fs"]["_levels"]) == ["/mnt/caf?"]
+
+
+def test_all_with_names_which_are_not_utf8(config_factory):
+    with TestClient(_latin1_app(config_factory), raise_server_exceptions=False) as client:
+        response = client.get("/api/5/all")
+    assert response.status_code == 200
+    _check_latin1_stats(response.json())
+
+
+def test_all_msgpack_with_names_which_are_not_utf8(config_factory):
+    msgpack = pytest.importorskip("msgpack")
+    with TestClient(_latin1_app(config_factory), raise_server_exceptions=False) as client:
+        response = client.get("/api/5/all/msgpack")
+    assert response.status_code == 200
+    _check_latin1_stats(msgpack.unpackb(response.content, raw=False))
+
+
+def test_plugin_routes_with_names_which_are_not_utf8(config_factory):
+    with TestClient(_latin1_app(config_factory), raise_server_exceptions=False) as client:
+        stats = {name: client.get(f"/api/5/{name}") for name in ("processlist", "fs")}
+        field = client.get("/api/5/processlist/cmdline")
+    assert [response.status_code for response in (*stats.values(), field)] == [200, 200, 200]
+    _check_latin1_stats({name: response.json() for name, response in stats.items()})
+    assert field.json() == {"cmdline": [["vim", "caf?.txt"]]}
+
+
 # ------------------------------------------------------------------ /args
 
 
@@ -973,13 +1113,18 @@ def _make_app_with_args(config, store, args):
     return build_app(config=config, store=store, alerts=None, args=args)
 
 
+# The whole (redacted) namespace needs a password: without one the route
+# serves `PUBLIC_ARGS` only (B-12, below).
+_AUTH = _basic_header("glances", "hunter2")
+
+
 def test_args_returns_the_argument_namespace(config_factory, store):
-    config = config_factory()
+    config = config_factory(password=hash_password("hunter2"))
     args = argparse.Namespace(port=61208, bind="127.0.0.1", server=True)
     app = _make_app_with_args(config, store, args)
 
     with TestClient(app) as client:
-        response = client.get("/api/5/args")
+        response = client.get("/api/5/args", headers=_AUTH)
 
     assert response.status_code == 200
     assert response.json() == {"port": 61208, "bind": "127.0.0.1", "server": True}
@@ -988,12 +1133,12 @@ def test_args_returns_the_argument_namespace(config_factory, store):
 def test_args_redacts_credentials_embedded_in_a_value(config_factory, store):
     """CVE-2026-68520 is a VALUE-level bypass: a credential inside a URL
     survives any key-name check. Asserted on the value, not on a key name."""
-    config = config_factory()
+    config = config_factory(password=hash_password("hunter2"))
     args = argparse.Namespace(export_url="http://alice:s3cr3t@influx.example:8086")
     app = _make_app_with_args(config, store, args)
 
     with TestClient(app) as client:
-        payload = client.get("/api/5/args").json()
+        payload = client.get("/api/5/args", headers=_AUTH).json()
 
     assert "s3cr3t" not in payload["export_url"]
     assert "alice" not in payload["export_url"]
@@ -1001,12 +1146,12 @@ def test_args_redacts_credentials_embedded_in_a_value(config_factory, store):
 
 
 def test_args_redacts_a_secret_key_name(config_factory, store):
-    config = config_factory()
+    config = config_factory(password=hash_password("hunter2"))
     args = argparse.Namespace(some_token="abcdef", port=61208)
     app = _make_app_with_args(config, store, args)
 
     with TestClient(app) as client:
-        payload = client.get("/api/5/args").json()
+        payload = client.get("/api/5/args", headers=_AUTH).json()
 
     assert payload["some_token"] == "***"
     assert payload["port"] == 61208
@@ -1029,12 +1174,12 @@ def test_args_redacts_the_config_file_path(config_factory, store):
     """The config file PATH discloses the local username and directory layout,
     which the config CONTENTS served by /api/5/config do not. v4 redacts its
     equivalent (`conf_file`); `_secure_value()` alone does not catch it."""
-    config = config_factory()
+    config = config_factory(password=hash_password("hunter2"))
     args = argparse.Namespace(config_path="/home/alice/.config/glances/glances.conf")
     app = _make_app_with_args(config, store, args)
 
     with TestClient(app) as client:
-        payload = client.get("/api/5/args").json()
+        payload = client.get("/api/5/args", headers=_AUTH).json()
 
     assert payload["config_path"] == "***"
     assert "alice" not in payload["config_path"]
@@ -1042,12 +1187,62 @@ def test_args_redacts_the_config_file_path(config_factory, store):
 
 def test_args_redacts_the_username(config_factory, store):
     """v4 `test_api_secure`: `-u` names the account a password opens."""
-    app = _make_app_with_args(config_factory(), store, argparse.Namespace(username="alice"))
+    config = config_factory(password=hash_password("hunter2"))
+    app = _make_app_with_args(config, store, argparse.Namespace(username="alice"))
 
     with TestClient(app) as client:
-        payload = client.get("/api/5/args").json()
+        payload = client.get("/api/5/args", headers=_AUTH).json()
 
     assert payload["username"] == "***"
+
+
+def test_args_without_a_password_serves_only_the_keys_the_webui_reads(config_factory, store):
+    """Audit 2026-10-17, B-12: 69 keys were served unauthenticated, absolute
+    paths (`export_csv_file`, `export_graph_path`) and the process filter the
+    operator typed among them. The WebUI reads a handful of display flags."""
+    from glances.main import build_parser
+    from glances.routes import PUBLIC_ARGS
+
+    args = argparse.Namespace(
+        fahrenheit=True,
+        hide_public_info=False,
+        percpu=True,
+        export_csv_file="/home/alice/out.csv",
+        config_path="/home/alice/glances.conf",
+        process_filter=".*ssh.*",
+        port=61208,
+    )
+    with TestClient(_make_app_with_args(config_factory(), store, args)) as client:
+        assert client.get("/api/5/args").json() == {"fahrenheit": True, "hide_public_info": False, "percpu": True}
+
+    real = build_parser().parse_args(["-s", "--fahrenheit"])
+    with TestClient(_make_app_with_args(config_factory(), store, real)) as client:
+        payload = client.get("/api/5/args").json()
+    assert set(payload) <= PUBLIC_ARGS
+    assert payload["fahrenheit"] is True and payload["percpu"] is False
+    assert "export_csv_file" not in payload and "config_path" not in payload and "process_filter" not in payload
+
+
+def test_public_args_cover_every_key_the_webui_reads():
+    """Drift guard: a `serverArgs.<key>` read, a hotkey `flag` or a startup
+    SHOW/HIDE flag added to the WebUI must be served without a password."""
+    import re
+    from pathlib import Path
+
+    import glances
+    from glances.routes import PUBLIC_ARGS
+
+    js_dir = Path(glances.__file__).parent / "outputs" / "static" / "js"
+    read: set[str] = set()
+    for source in [*js_dir.glob("*.vue"), *js_dir.glob("*.js")]:
+        text = source.read_text(encoding="utf-8")
+        read |= set(re.findall(r"serverArgs\??\.([A-Za-z_]+)", text))
+        read |= set(re.findall(r"flag: \"([a-z_]+)\"", text))
+        startup = re.search(r"STARTUP_HIDE_KEYS = \{(.*?)\};", text, re.S)
+        if startup:
+            read |= set(re.findall(r"(\w+): \[", startup.group(1)))
+    assert read, "guard: the sources must be found"
+    assert read <= PUBLIC_ARGS, read - PUBLIC_ARGS
 
 
 def test_args_matches_the_real_argument_set(config_factory, store):
@@ -1064,12 +1259,12 @@ def test_args_matches_the_real_argument_set(config_factory, store):
     import glances.main as glances_main
     from glances.main import build_parser
 
-    config = config_factory()
+    config = config_factory(password=hash_password("hunter2"))
     args = build_parser().parse_args(["-s"])
     app = _make_app_with_args(config, store, args)
 
     with TestClient(app) as client:
-        payload = client.get("/api/5/args").json()
+        payload = client.get("/api/5/args", headers=_AUTH).json()
 
     expected = {
         "api_doc",
@@ -1194,10 +1389,10 @@ def test_args_matches_the_real_argument_set(config_factory, store):
 def test_token_hashes_off_the_event_loop(config_factory, store, monkeypatch):
     """Same contract as the auth middleware: PBKDF2 must not run on the loop
     the scheduler shares with the API."""
-    import glances.routes as routes
+    from glances import security
 
     calls: list[bool] = []
-    real = routes.verify_password
+    real = security.verify_password
 
     def spy(plaintext, stored):
         try:
@@ -1207,7 +1402,7 @@ def test_token_hashes_off_the_event_loop(config_factory, store, monkeypatch):
             calls.append(False)
         return real(plaintext, stored)
 
-    monkeypatch.setattr(routes, "verify_password", spy)
+    monkeypatch.setattr(security, "verify_password", spy)
     config = config_factory(password=hash_password("hunter2"))
     app = _make_app_with_plugins(config, store)
     with TestClient(app) as client:
@@ -1396,6 +1591,18 @@ def test_history_nb_field_and_an_item_with_a_slash(config_factory, store):
         body = client.get("/api/5/fakehistfs/history", params={"nb": 2, "field": "percent", "item": "/home"}).json()
     assert len(body["timestamps"]) == 2
     assert body["series"] == {"percent": {"/home": [50.0, 50.0]}}
+
+
+def test_history_of_an_item_which_is_not_utf8(config_factory, store, monkeypatch):
+    async def grab(self):
+        return [{"mnt_point": "/mnt/caf\udce9", "percent": 50.0, "free": 1}]
+
+    monkeypatch.setattr(FakeHistFs, "_grab_stats", grab)
+    app = _history_app(config_factory(), store)
+    with TestClient(app, raise_server_exceptions=False) as client:
+        response = client.get("/api/5/fakehistfs/history", params={"field": "percent"})
+    assert response.status_code == 200
+    assert response.json()["series"] == {"percent": {"/mnt/caf?": [50.0]}}
 
 
 def test_history_item_alone_keeps_every_field(config_factory, store):
@@ -1669,3 +1876,103 @@ def test_field_routes_require_auth_when_password_is_set(config_factory, store):
             assert client.get(path).status_code == 401
         ok = client.get("/api/5/fakecollection/rx/value/100", headers=_basic_header("glances", "hunter2"))
     assert ok.status_code == 200
+
+
+def test_token_accepts_a_non_ascii_password(config_factory, store):
+    """W-3: FastAPI's HTTPBasic decoded ASCII only, so a password the WebUI
+    accepted was refused here, hence by `glances -c`."""
+    config = config_factory(password=hash_password("pässwörd"))
+    app = _make_app_with_plugins(config, store)
+    with TestClient(app) as client:
+        assert client.post("/api/5/token", headers=_basic_header("glances", "pässwörd")).status_code == 200
+        assert client.post("/api/5/token", headers=_basic_header("glances", "password")).status_code == 401
+        # The same route, the same 401 and challenge whoever is wrong.
+        r = client.post("/api/5/token", headers=_basic_header("nobody", "pässwörd"))
+    assert r.status_code == 401
+    assert r.headers["WWW-Authenticate"] == 'Basic realm="Glances"'
+
+
+# ------------------------------------------------- the LLM report request
+
+
+def _llm_reporter(store, config, reply="Summary: fine.\n1. Overall health status: OK"):
+    """The real plugin, past its startup, over a fake LLM that counts its calls."""
+    from glances.plugins.llm_reporter.model import PluginModel
+
+    plugin = PluginModel(store, config)  # no [llm_reporter] section: logs a configuration error
+    calls: list[str] = []
+    plugin._llm = lambda prompt: calls.append(prompt) or reply
+    plugin._started, plugin._ready = 0.0, True
+    return plugin, calls
+
+
+def test_the_llm_report_request_answers_the_plugins_state(config_factory, store):
+    """The WebUI's button and a client TUI's `H`: the answer is the state that follows the request."""
+    config = config_factory()
+    plugin, calls = _llm_reporter(store, config)
+    app = _make_app_with_plugins(config, store, plugins=[plugin])
+    with TestClient(app) as client:
+        first = client.post("/api/5/llm_reporter/request")
+        # One report at a time: a second request while it is under way starts nothing.
+        second = client.post("/api/5/llm_reporter/request")
+    assert first.status_code == 200
+    assert first.json()["state"] == "generating"
+    assert first.json()["revision"] == 1
+    assert second.json()["revision"] == 1
+    assert calls == []  # the call starts at the plugin's next tick, on the scheduler's loop
+
+
+def test_the_llm_report_request_reaches_the_llm_once_per_min_interval(config_factory, store):
+    config = config_factory()
+    plugin, calls = _llm_reporter(store, config)
+    asyncio.run(store.set("cpu", {"total": 5.0}))
+    asyncio.run(store.set("mem", {"percent": 30.0}))
+    app = _make_app_with_plugins(config, store, plugins=[plugin])
+    with TestClient(app) as client:
+        client.post("/api/5/llm_reporter/request")
+        asyncio.run(plugin.update())
+        plugin._thread.join(5)
+        asyncio.run(plugin.update())
+        assert client.get("/api/5/llm_reporter").json()["report"].startswith("Summary: fine.")
+        answer = client.post("/api/5/llm_reporter/request").json()
+    assert len(calls) == 1
+    assert answer["state"] == "idle"
+    assert answer["available_in"] == 60
+
+
+def test_the_llm_report_request_says_when_the_plugin_cannot_write_any(config_factory, store):
+    from glances.plugins.llm_reporter.model import _NOT_CONFIGURED, PluginModel
+
+    config = config_factory()
+    app = _make_app_with_plugins(config, store, plugins=[PluginModel(store, config)])
+    with TestClient(app) as client:
+        answer = client.post("/api/5/llm_reporter/request").json()
+    assert answer["state"] == "idle"
+    assert answer["error"] == _NOT_CONFIGURED
+
+
+def test_the_llm_report_request_is_404_while_the_plugin_is_disabled(config_factory, store):
+    with TestClient(_make_app_with_plugins(config_factory(), store)) as client:
+        response = client.post("/api/5/llm_reporter/request")
+    assert response.status_code == 404
+    assert response.json()["detail"] == "The llm_reporter plugin is disabled"
+
+
+def test_the_llm_report_request_is_not_a_field_route(config_factory, store):
+    """`/{plugin_name}/{field}` is GET only: `request` is not read as a field of the plugin."""
+    config = config_factory()
+    plugin, _ = _llm_reporter(store, config)
+    asyncio.run(plugin.update())
+    with TestClient(_make_app_with_plugins(config, store, plugins=[plugin])) as client:
+        assert client.get("/api/5/llm_reporter/request").status_code == 404
+        assert client.get("/api/5/llm_reporter/state").json() == {"state": "idle"}
+
+
+def test_the_llm_report_request_requires_auth_when_a_password_is_set(config_factory, store):
+    config = config_factory(password=hash_password("hunter2"))
+    plugin, _ = _llm_reporter(store, config)
+    with TestClient(_make_app_with_plugins(config, store, plugins=[plugin])) as client:
+        assert client.post("/api/5/llm_reporter/request").status_code == 401
+        response = client.post("/api/5/llm_reporter/request", headers=_basic_header("glances", "hunter2"))
+    assert response.status_code == 200
+    assert plugin.report_state()["state"] == "generating"

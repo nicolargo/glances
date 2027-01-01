@@ -16,15 +16,14 @@
 import base64
 import errno
 import functools
-import importlib
 import ipaddress
+import json
 import multiprocessing
 import os
 import platform
 import queue
 import re
 import socket
-import subprocess
 import sys
 import weakref
 from collections import OrderedDict
@@ -39,35 +38,19 @@ from urllib.request import Request, urlopen
 
 import psutil
 
-# Prefer faster libs for JSON (de)serialization
-# Preference Order: orjson > ujson > json (builtin)
-try:
-    import orjson as json
-
-    json.dumps = functools.partial(json.dumps, option=json.OPT_NON_STR_KEYS)
-except ImportError:
-    # Need to log info but importing logger will cause cyclic imports
-    pass
-
-if 'json' not in globals():
-    try:
-        # Note: ujson is not officially supported
-        # Available as a fallback to allow orjson's unsupported platforms to use a faster serialization lib
-        import ujson as json
-    except ImportError:
-        import json
-
-    # To allow ujson & json dumps to serialize datetime
-    def _json_default(v: Any) -> Any:
-        if isinstance(v, datetime):
-            return v.isoformat()
-        return v
-
-    json.dumps = functools.partial(json.dumps, default=_json_default)
-
 ##############
 # GLOBALS VARS
 ##############
+
+
+# To allow ujson & json dumps to serialize datetime
+def _json_default(v: Any) -> Any:
+    if isinstance(v, datetime):
+        return v.isoformat()
+    return v
+
+
+json.dumps = functools.partial(json.dumps, default=_json_default)
 
 # OS constants (some libraries/features are OS-dependent)
 BSD = sys.platform.find('bsd') != -1
@@ -76,16 +59,6 @@ MACOS = sys.platform.startswith('darwin')
 SUNOS = sys.platform.startswith('sunos')
 WINDOWS = sys.platform.startswith('win')
 WSL = "linux" in platform.system().lower() and "microsoft" in platform.uname()[3].lower()
-
-# Set the AMPs, plugins and export modules path
-work_path = os.path.realpath(os.path.dirname(__file__))
-amps_path = os.path.realpath(os.path.join(work_path, 'amps'))
-plugins_path = os.path.realpath(os.path.join(work_path, 'plugins'))
-exports_path = os.path.realpath(os.path.join(work_path, 'exports'))
-sys_path = sys.path[:]
-sys.path.insert(1, exports_path)
-sys.path.insert(1, plugins_path)
-sys.path.insert(1, amps_path)
 
 # Types
 text_type = str
@@ -107,6 +80,12 @@ if LINUX or BSD or SUNOS or MACOS:
 else:
     ctx_mp_fork = multiprocessing.get_context()
 
+# C0 control characters, DEL and C1, each replaced by '?': a process name, a
+# mount point or a command written raw to a terminal by the text outputs
+# (--stdout, --stdout-csv, --fetch) could retitle it or clear the screen
+# (security audit 2026-10-17, B-15). The TUI keeps its own table.
+CONTROL_CHARS_TO_QUESTION_MARK = dict.fromkeys([*range(0x20), 0x7F, *range(0x80, 0xA0)], "?")
+
 ###################
 # GLOBALS FUNCTIONS
 ###################
@@ -117,9 +96,32 @@ def printandflush(string):
     print(string, flush=True)
 
 
+def trusted_by_root(path):
+    """Return True when the current process may trust the file or folder `path`.
+
+    Always True when not running as root (or when the platform has no
+    `geteuid`): a user's files are their own. As root, True only when `path`
+    is owned by root (or the effective user) and writable neither by its
+    group nor by others: under `sudo -E` (or a sudo that keeps `HOME` and the
+    `XDG_*` variables) the user paths still point to the invoking user's
+    folders, where a planted configuration or log folder would otherwise be
+    read, executed or written to as root (security audit 2026-10-17, B-9, X-2).
+    """
+    geteuid = getattr(os, 'geteuid', None)
+    if geteuid is None or geteuid() != 0:
+        return True
+    try:
+        st = os.stat(path)
+    except OSError:
+        return False
+    return st.st_uid in (0, geteuid()) and st.st_mode & 0o022 == 0
+
+
 def to_ascii(s):
-    """Convert the bytes string to a ASCII string
-    Useful to remove accent (diacritics)"""
+    """Convert the bytes string to a ASCII string.
+
+    Useful to remove accent (diacritics)
+    """
     if isinstance(s, binary_type):
         return s.decode()
     return s.encode('ascii', 'ignore').decode()
@@ -157,21 +159,6 @@ def nativestr(s, errors='replace'):
     return s.decode('utf-8', errors=errors)
 
 
-def system_exec(command, timeout=5):
-    """Execute a system command and return the result as a str.
-
-    A hard timeout (default 5 s) prevents blocking commands from hanging
-    the process indefinitely.
-    """
-    try:
-        res = subprocess.run(command.split(' '), stdout=subprocess.PIPE, timeout=timeout).stdout.decode('utf-8')
-    except subprocess.TimeoutExpired:
-        res = f'ERROR: command `{command}` timed out after {timeout}s'
-    except Exception as e:
-        res = f'ERROR: {e}'
-    return res.rstrip()
-
-
 def subsample(data, sampling):
     """Compute a simple mean subsampling.
 
@@ -181,8 +168,9 @@ def subsample(data, sampling):
     """
     if len(data) <= sampling:
         return data
-    sampling_length = int(round(len(data) / float(sampling)))
-    return [mean(data[s * sampling_length : (s + 1) * sampling_length]) for s in range(0, sampling)]
+    # Slice bounds spread over the whole list: no slice is empty, none is left out
+    bounds = [s * len(data) // sampling for s in range(sampling + 1)]
+    return [mean(data[bounds[s] : bounds[s + 1]]) for s in range(0, sampling)]
 
 
 def time_series_subsample(data, sampling):
@@ -196,9 +184,9 @@ def time_series_subsample(data, sampling):
         return data
     t = [t[0] for t in data]
     v = [t[1] for t in data]
-    sampling_length = int(round(len(data) / float(sampling)))
-    t_subsampled = [t[s * sampling_length : (s + 1) * sampling_length][0] for s in range(0, sampling)]
-    v_subsampled = [mean(v[s * sampling_length : (s + 1) * sampling_length]) for s in range(0, sampling)]
+    bounds = [s * len(data) // sampling for s in range(sampling + 1)]
+    t_subsampled = [t[bounds[s]] for s in range(0, sampling)]
+    v_subsampled = [mean(v[bounds[s] : bounds[s + 1]]) for s in range(0, sampling)]
     return list(zip(t_subsampled, v_subsampled))
 
 
@@ -208,10 +196,10 @@ def to_fahrenheit(celsius):
 
 
 def is_admin():
-    """
-    https://stackoverflow.com/a/19719292
-    @return: True if the current user is an 'Admin' whatever that
-    means (root on Unix), otherwise False.
+    """Return True if the current user is an 'Admin', otherwise False.
+
+    'Admin' is whatever that means (root on Unix).
+    Source: https://stackoverflow.com/a/19719292
     Warning: The inner function fails unless you have Windows XP SP2 or
     higher. The failure causes a traceback to be printed and this
     function to return False.
@@ -301,14 +289,13 @@ def build_str_when_more_than_seven_days(day_diff, unit):
 
 
 def pretty_date(ref, now=None):
-    """
-    Get a datetime object or a int() Epoch timestamp and return a
-    pretty string like 'an hour ago', 'Yesterday', '3 months ago',
-    'just now', etc
+    """Convert a datetime object or a int() Epoch timestamp to a pretty string.
+
+    Like 'an hour ago', 'Yesterday', '3 months ago', 'just now', etc
     Source: https://stackoverflow.com/questions/1551382/user-friendly-time-format-in-python
     """
     now = now or datetime.now()
-    if isinstance(ref, int):
+    if isinstance(ref, (int, float)):
         diff = now - datetime.fromtimestamp(ref)
     elif isinstance(ref, datetime):
         diff = now - ref
@@ -465,10 +452,12 @@ def auto_unit(number, low_precision=False, min_symbol='K', none_symbol='-'):
         # Avoid 0.0
         return '0'
 
+    negative = number < 0
+    magnitude = -number if negative else number
     # If a value is a float, decimal_precision is 2 else 0
     decimal_precision = 2 if isinstance(number, float) else 0
     for symbol in reversed(symbols):
-        value = float(number) / prefix[symbol]
+        value = float(magnitude) / prefix[symbol]
         if value > 1:
             decimal_precision = 0
             if value <= 9.995:
@@ -482,13 +471,15 @@ def auto_unit(number, low_precision=False, min_symbol='K', none_symbol='-'):
                     decimal_precision = min(1, decimal_precision)
             elif symbol in 'K':
                 decimal_precision = 0
-            return '{:.{decimal}f}{symbol}'.format(value, decimal=decimal_precision, symbol=symbol)
+            sign = '-' if negative else ''
+            return f'{sign}{value:.{decimal_precision}f}{symbol}'
 
     return f'{number:.{decimal_precision}f}'
 
 
 def string_value_to_float(s):
     """Convert a string with a value and an unit to a float.
+
     Example:
     '12.5 MB' -> 12500000.0
     '32.5 GB' -> 32500000000.0
@@ -528,34 +519,77 @@ def file_exists(filename):
     return os.path.isfile(filename) and os.access(filename, os.R_OK)
 
 
+def _is_junction(entry):
+    """Return True if a DirEntry is a Windows junction: a link that is_dir() takes for a folder.
+
+    A volume mounted in a folder has the same tag, and DirEntry.is_junction() of Python 3.12
+    is True for it too. Only the target of a junction is a path on a drive.
+    """
+    if not WINDOWS:
+        return False
+    import stat
+
+    if entry.stat(follow_symlinks=False).st_reparse_tag != stat.IO_REPARSE_TAG_MOUNT_POINT:
+        return False
+    try:
+        target = os.readlink(os.path.join(entry.path, ''))
+    except (OSError, ValueError):
+        # Not readable, or replaced since it was listed (ValueError): go on as with any folder.
+        return False
+    return os.path.splitdrive(target)[0].endswith(':')
+
+
 def folder_size(path, errno=0):
     """Return a tuple with the size of the directory given by path and the errno.
-    If an error occurs (for example one file or subfolder is not accessible),
-    errno is set to the error number.
+
+    If an error occurs (for example one file or subfolder is not accessible), errno is set to the error
+    number.
 
     path: <string>
-    errno: <int> Should always be 0 when calling the function"""
+    errno: <int> Should always be 0 when calling the function
+
+    The walk is iterative: a recursive one hit the interpreter's recursion
+    limit at about a thousand nested folders, which any user able to `mkdir`
+    under a watched folder could plant, and the plugin was then disabled on
+    every cycle (security audit 2026-10-17). Links are not followed and each
+    folder is visited once, so a loop ends too.
+    """
     ret_size = 0
     ret_err = errno
-    try:
-        for f in os.scandir(path):
-            if f.is_dir(follow_symlinks=False) and (f.name != '.' or f.name != '..'):
-                ret = folder_size(os.path.join(path, f.name), ret_err)
-                ret_size += ret[0]
-                ret_err = ret[1]
-            else:
-                try:
-                    ret_size += f.stat().st_size
-                except OSError as e:
-                    ret_err = e.errno
-    except (OSError, PermissionError) as e:
-        return 0, e.errno
-    else:
-        return ret_size, ret_err
+    visited = set()
+    # The separator at the end makes Windows keep the spaces and dots a name ends with.
+    stack = [os.path.join(path, '')]
+    root = True
+    while stack:
+        folder = stack.pop()
+        try:
+            with os.scandir(folder) as entries:
+                entries = list(entries)
+        except OSError as e:
+            if root:
+                return 0, e.errno
+            ret_err = e.errno
+            continue
+        root = False
+        for f in entries:
+            try:
+                if f.is_dir(follow_symlinks=False) and not _is_junction(f):
+                    subfolder = os.path.join(f.path, '')
+                    # Not f.stat(): its st_dev and st_ino are always 0 on Windows.
+                    st = os.stat(subfolder, follow_symlinks=False)
+                    if (st.st_dev, st.st_ino) not in visited:
+                        visited.add((st.st_dev, st.st_ino))
+                        stack.append(subfolder)
+                else:
+                    ret_size += f.stat(follow_symlinks=False).st_size
+            except OSError as e:
+                ret_err = e.errno
+    return ret_size, ret_err
 
 
 def _get_ttl_hash(ttl):
     """A simple (dummy) function to return a hash based on the current second.
+
     TODO: Implement a real TTL mechanism.
     """
     if ttl is None:
@@ -569,7 +603,8 @@ def weak_lru_cache(maxsize=1, typed=False, ttl=None):
 
     Warning: When used in a class, the class should implement __eq__(self, other) and __hash__(self) methods
 
-    Source: https://stackoverflow.com/a/55990799"""
+    Source: https://stackoverflow.com/a/55990799
+    """
 
     def wrapper(func):
         @functools.lru_cache(maxsize, typed)
@@ -597,8 +632,10 @@ def list_of_namedtuple_to_list_of_dict(data):
 
 
 def replace_special_chars(input_string, by=' '):
-    """Replace some special char by another in the input_string
-    Return: the string with the chars replaced"""
+    """Replace some special char by another in the input_string.
+
+    Return: the string with the chars replaced
+    """
     return input_string.replace('\r\n', by).replace('\n', by).replace('\t', by)
 
 
@@ -613,7 +650,9 @@ def natural_keys(text):
 
 def exit_after(seconds, default=None):
     """Exit the function if it takes more than 'seconds' seconds to complete.
-    In this case, return the value of 'default' (default: None)."""
+
+    In this case, return the value of 'default' (default: None).
+    """
 
     def handler(q, func, args, kwargs):
         q.put(func(*args, **kwargs))
@@ -670,15 +709,15 @@ def _validate_split_esc_params(input_string, sep, maxsplit, esc):
 def _skip_whitespace(input_string, i):
     """Return the number of whitespace characters to skip starting at position i."""
     n = 1
-    while i + n + 1 < len(input_string) and input_string[i + n : i + n + 1].isspace():
+    while i + n < len(input_string) and input_string[i + n : i + n + 1].isspace():
         n += 1
     return n
 
 
 def split_esc(input_string, sep=None, maxsplit=-1, esc='\\'):
-    """
-    Return a list of the substrings in the input_string, using sep as the separator char
-    and esc as the escape character.
+    """Return a list of the substrings in the input_string.
+
+    Use sep as the separator char and esc as the escape character.
 
     sep
         The separator used to split the input_string.
@@ -717,7 +756,8 @@ def split_esc(input_string, sep=None, maxsplit=-1, esc='\\'):
             elif sep is None and input_string[i].isspace():
                 # Consume as much whitespace as possible
                 n = _skip_whitespace(input_string, i)
-                ret.append('')
+                if ret[-1]:
+                    ret.append('')
                 i += n
             elif sep is not None and input_string[i : i + len(sep)] == sep:
                 # Consume the separator
@@ -820,19 +860,29 @@ def get_default_gateway(ipv6=False):
         default_dest = '00000000000000000000000000000000'
         dest_field = 0
         gateway_field = 4
+        mask_field = 1
+        default_mask = '00'
         converter = convert_ipv6
     else:
         route_file = '/proc/net/route'
         default_dest = '00000000'
         dest_field = 1
         gateway_field = 2
+        mask_field = 7
+        default_mask = '00000000'
         converter = convert_ipv4
 
     try:
         with open(route_file) as f:
             for line in f:
                 fields = line.strip().split()
-                if fields[dest_field] == default_dest:
+                # The mask tells the default route (/0) from a VPN route for
+                # half of the addresses (0.0.0.0/1 or ::/1).
+                if fields[dest_field] != default_dest or fields[mask_field] != default_mask:
+                    continue
+                # A default route through a device only (VPN, PPP, the IPv6
+                # reject route on lo) has an all-zero gateway: not a gateway.
+                if int(fields[gateway_field], 16):
                     return converter(fields[gateway_field])
     except (FileNotFoundError, IndexError, ValueError):
         return None

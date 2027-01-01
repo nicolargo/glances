@@ -24,6 +24,9 @@ from glances.logger import logger
 from glances.programs import processes_to_programs
 from glances.timer import Timer, getTimeSinceLastUpdate
 
+if WINDOWS:
+    from glances.processes_windows import ProcessTable
+
 psutil_version_info = tuple([int(num) for num in psutil.__version__.split('.')])
 
 # This constant defines the list of mandatory processes stats. Thoses stats can not be disabled by the user
@@ -44,6 +47,10 @@ sort_for_human = {
     'cpu_num': 'CPU core number',
     None: 'None',
 }
+
+
+# Flag set by the Linux kernel on its own threads (PF_KTHREAD in include/linux/sched.h)
+PF_KTHREAD = 0x00200000
 
 
 class GlancesProcesses:
@@ -80,6 +87,12 @@ class GlancesProcesses:
 
         # Cache is a dict with key=pid and value = dict of cached value
         self.processlist_cache = {}
+
+        # Same for the stats which do not have to be read at each refresh, see get_fixed_stats
+        self.fixed_stats = {}
+
+        # Windows only: the stats of all the processes, read at once
+        self.process_table = ProcessTable() if WINDOWS else None
 
         # List of processes to focus on
         self._filter_focus = GlancesFilterList()
@@ -172,6 +185,7 @@ class GlancesProcesses:
         """Reset the internal cache."""
         self.cache_timer = Timer(0)
         self.processlist_cache = {}
+        self.fixed_stats = {}
         if hasattr(psutil.process_iter, 'cache_clear'):
             # Cache clear only available in PsUtil 6 or higher
             psutil.process_iter.cache_clear()
@@ -218,8 +232,7 @@ class GlancesProcesses:
 
     @property
     def pid_max(self):
-        """
-        Get the maximum PID value.
+        """Get the maximum PID value.
 
         On Linux, the value is read from the `/proc/sys/kernel/pid_max` file.
 
@@ -375,9 +388,9 @@ class GlancesProcesses:
         # Keep what this psutil build exposes: `as_dict()` raises on an unknown
         # attribute name, which would disable the extended stats altogether
         # (macOS has no cpu_affinity/ionice, FreeBSD no ionice).
-        extended_stats = [
-            attr for attr in ('cpu_affinity', 'ionice', 'num_ctx_switches') if hasattr(psutil.Process, attr)
-        ]
+        # psutil 8.0 deprecates num_ctx_switches in favor of ctx_switches.
+        ctx_switches = 'ctx_switches' if hasattr(psutil.Process, 'ctx_switches') else 'num_ctx_switches'
+        extended_stats = [attr for attr in ('cpu_affinity', 'ionice', ctx_switches) if hasattr(psutil.Process, attr)]
         if LINUX:
             # num_fds only available on Unix system (see issue #1351)
             extended_stats += ['num_fds']
@@ -393,6 +406,9 @@ class GlancesProcesses:
 
             # Get the extended stats for the selected process
             ret = selected_process.as_dict(attrs=extended_stats, ad_value=None)
+            # Keep the num_ctx_switches key whatever the psutil version
+            if 'ctx_switches' in ret:
+                ret['num_ctx_switches'] = ret.pop('ctx_switches')
 
             # Get memory swap for the selected process (Linux Only)
             ret['memory_swap'] = self.__get_extended_memory_swap(selected_process)
@@ -487,7 +503,8 @@ class GlancesProcesses:
         return memory_swap
 
     def __get_extended_connections(self, process):
-        """Return a tuple with (tcp, udp) connections count
+        """Return a tuple with (tcp, udp) connections count.
+
         The code is compliant with both PsUtil<6 and Psutil>=6
         """
         try:
@@ -529,24 +546,103 @@ class GlancesProcesses:
             and not self.args.disable_cursor
         )
 
+    def process_iter(self, attrs):
+        # Same as psutil.process_iter(attrs=attrs, ad_value=None) but skip a process raising
+        # NoSuchProcess or SystemError instead of aborting the whole list (see psutil
+        # issue #3024 and issue #3811), and do not read the hidden kernel threads and the
+        # fixed stats. On Windows, most of the stats come from the process table
+        # Yield (process, info) pairs: setting Process.info is deprecated since psutil 8.0
+        table = self.process_table.read(attrs) if self.process_table else {}
+        for p in psutil.process_iter():
+            if self.no_kernel_threads and LINUX and self.is_kernel_thread(p.pid):
+                continue
+            fixed = self.fixed_stats.get(p.pid)
+            known = {**(fixed or {}), **table.get(p.pid, {})}
+            try:
+                info = p.as_dict(attrs=[a for a in attrs if a not in known] if known else attrs, ad_value=None)
+            except (psutil.NoSuchProcess, SystemError):
+                continue
+            info.update(known)
+            if fixed is None:
+                self.fixed_stats[p.pid] = self.get_fixed_stats(p.pid, info)
+            yield p, info
+
+    def get_fixed_stats(self, pid, info):
+        """Return the stats of a process which are kept until the cache is reset."""
+        fixed = {}
+        if LINUX and self.is_kernel_thread(pid):
+            # No memory of its own, a single thread and the groups of root
+            fixed = {k: info[k] for k in ('memory_info', 'memory_percent', 'num_threads', 'gids') if k in info}
+        if 'io_counters' in info and info['io_counters'] is None:
+            # Access denied: the process of another user
+            fixed['io_counters'] = None
+        return fixed
+
+    @staticmethod
+    def is_kernel_thread(pid):
+        """Return True if pid is a Linux kernel thread."""
+        try:
+            with open(f'{psutil.PROCFS_PATH}/{pid}/stat', 'rb') as f:
+                stat = f.read()
+            # The second field is the process name, in parentheses. It can contain
+            # spaces and parentheses, so start after the last one.
+            return bool(int(stat.rpartition(b')')[2].split()[6]) & PF_KTHREAD)
+        except (OSError, IndexError, ValueError):
+            return False
+
+    @staticmethod
+    def is_running(p):
+        """Return p.is_running(), but only ask psutil if /proc/<pid> is not the same as before.
+
+        psutil creates a new Process for each call. On Linux, a new process with the same PID
+        also has a new /proc/<pid>, so the inode shows if p is still the same process.
+        """
+        if not LINUX:
+            return p.is_running()
+        try:
+            stat = os.stat(f'{psutil.PROCFS_PATH}/{p.pid}')
+        except OSError:
+            return p.is_running()
+        inode = (stat.st_ino, stat.st_ctime_ns)
+        if getattr(p, 'proc_inode', None) != inode:
+            if not p.is_running():
+                return False
+            p.proc_inode = inode
+        return True
+
     def build_process_list(self, sorted_attrs):
         # Build the processes stats list (it is why we need psutil>=5.3.0) (see issue #2755)
         processlist = list(
             filter(
-                lambda p: (
-                    not (BSD and p.info['name'] == 'idle')
-                    and not (WINDOWS and p.info['name'] == 'System Idle Process')
-                    and not (MACOS and p.info['name'] == 'kernel_task')
-                    and not (self.no_kernel_threads and LINUX and p.info['gids'].real == 0)
+                lambda p_info: (
+                    not (BSD and p_info[1]['name'] == 'idle')
+                    and not (WINDOWS and p_info[1]['name'] == 'System Idle Process')
+                    and not (MACOS and p_info[1]['name'] == 'kernel_task')
                 ),
-                psutil.process_iter(attrs=sorted_attrs, ad_value=None),
+                self.process_iter(sorted_attrs),
             )
         )
 
-        # Only get the info key
+        # Only get the info dict
         # PsUtil 6+ no longer check PID reused #2755 so use is_running in the loop
         # Note: not sure it is realy needed but CPU consumption look the same with or without it
-        return [p.info for p in processlist if p.is_running()]
+        running_processlist = []
+        for p, info in processlist:
+            try:
+                if self.is_running(p):
+                    running_processlist.append(info)
+            except (psutil.Error, SystemError, TypeError) as e:
+                logger.debug(f'Could not check process {p.pid}: {e}')
+                # is_running() had no guard here at all. psutil.Error and SystemError
+                # follow the same precedent as process_iter() above (psutil #3024);
+                # TypeError is the one in issue #3935, raised by
+                # psutil._psplatform.Process(pid) built by Process(self.pid) inside
+                # is_running() (639 -> 314 -> 341). A process that can not be checked
+                # stays in the list: dropping it would empty the list when the error
+                # hits every process
+                running_processlist.append(info)
+
+        return running_processlist
 
     def get_sorted_attrs(self):
         defaults = ['cpu_percent', 'cpu_times', 'memory_percent', 'name', 'status', 'num_threads']
@@ -577,6 +673,7 @@ class GlancesProcesses:
             sorted_attrs += cached_attrs
             self.cache_timer.set(self.cache_timeout)
             self.cache_timer.reset()
+            self.fixed_stats = {}
             is_cached = False
         else:
             is_cached = True
@@ -591,7 +688,9 @@ class GlancesProcesses:
         proc['time_since_update'] = time_since_update
 
         # Process status (only keep the first char)
-        proc['status'] = str(proc.get('status', '?'))[:1].upper()
+        # A stopped process is T, as in ps: S is for the sleeping ones
+        status = str(proc.get('status', '?'))
+        proc['status'] = 'T' if status == psutil.STATUS_STOPPED else status[:1].upper()
 
         return proc
 
@@ -628,8 +727,11 @@ class GlancesProcesses:
                     self.processlist_cache[proc['pid']] = psutil.Process(pid=proc['pid']).as_dict(
                         attrs=cached_attrs, ad_value=None
                     )
-                except psutil.NoSuchProcess:
-                    pass
+                except (psutil.NoSuchProcess, SystemError, TypeError) as e:
+                    # SystemError: see psutil issue #3024
+                    # TypeError: psutil.Process(pid) for a process that is going away
+                    # raises it from _psplatform.Process(pid) -> __init__ -> _init
+                    logger.debug(f'Could not read cached stats for {proc["pid"]}: {e}')
             # Add cached value to current stat
             try:
                 proc.update(self.processlist_cache[proc['pid']])
@@ -672,16 +774,39 @@ class GlancesProcesses:
         # Build the process list
         processlist = self.build_process_list(sorted_attrs)
 
+        # Update the processcount (on the raw status strings: the metadata
+        # pass below truncates 'status' to its first letter for display)
+        self.update_processcount(processlist)
+
+        # Loop over the processes to materialize the fields a sort key can
+        # point at, BEFORE sorting. `io_counters` is still a psutil namedtuple
+        # here — indexes 2/3 are read/write *counts*, not the previous-cycle
+        # byte totals the sort lambda subtracts — and `cpu_times` a pcputimes
+        # namedtuple with no .get(), which made the sort raise and silently
+        # fall back to cpu_percent order (issue #3830). The cached attrs
+        # (username, cmdline) only exist on each proc after this pass as well.
+        for proc in processlist:
+            # Meta data
+            ###########
+            proc = self.get_pid_time_and_status(time_since_update, proc)
+
+            # Process IO
+            proc = self.get_io_counters(proc)
+
+            # Manage cached information
+            proc = self.maybe_add_cached_stats(is_cached, cached_attrs, proc)
+
+            # cpu_times reaches the sort (and consumers) as a dict, the shape
+            # update_list produces with namedtuple_to_dict
+            cpu_times = proc.get('cpu_times')
+            if hasattr(cpu_times, '_asdict'):
+                proc['cpu_times'] = cpu_times._asdict()
+
         # Sort the processes list by the current sort_key
         # This is needed so that cursor_position matches the displayed order (see issue #3400)
         processlist = sort_stats(processlist, sorted_by=self.sort_key, reverse=self.sort_reverse)
 
-        # Update the processcount
-        self.update_processcount(processlist)
-
-        # Loop over processes and :
-        # - add extended stats for selected process
-        # - add metadata
+        # Loop over processes and add extended stats for the selected process
         # Whether the pinned process was still running this cycle. Without it,
         # a process that exits leaves `extended_process` holding its last
         # values forever -- nothing below ever runs again for a pid that is no
@@ -706,21 +831,6 @@ class GlancesProcesses:
                 proc.update(self.set_extended_stats(proc))
                 self.extended_process = namedtuple_to_dict(proc)
                 extended_seen = True
-
-            # Meta data
-            ###########
-            proc = self.get_pid_time_and_status(time_since_update, proc)
-
-            # Process IO
-            proc = self.get_io_counters(proc)
-
-            # Manage cached information
-            proc = self.maybe_add_cached_stats(is_cached, cached_attrs, proc)
-
-            # The command line is only merged above, after the extended grab:
-            # give it to the pinned process so its title can show it.
-            if self.extended_process is not None and proc['pid'] == self.extended_process['pid']:
-                self.extended_process['cmdline'] = proc.get('cmdline')
 
         # The pinned process is gone. Forget it, rather than leave the TUI and
         # the WebUI showing its last numbers under a `extended_stats: True`
@@ -759,6 +869,8 @@ class GlancesProcesses:
         pids_running = {p['pid'] for p in processlist}
         for pid in [pid for pid in self.processlist_cache if pid not in pids_running]:
             self.processlist_cache.pop(pid, None)
+        for pid in [pid for pid in self.fixed_stats if pid not in pids_running]:
+            self.fixed_stats.pop(pid, None)
         # Same for the IO counters kept for the rate computation: without it,
         # io_old grows by one entry per pid ever seen (a slow leak on hosts
         # that spawn many short-lived processes).
@@ -788,8 +900,9 @@ class GlancesProcesses:
 
     def get_list(self, sorted=False, as_programs=False):
         """Get the processlist (sorted or not).
-        By default, return the list of threads.
-        If as_programs is True, return the list of programs."""
+
+        By default, return the list of threads. If as_programs is True, return the list of programs.
+        """
         if sorted:
             self.processlist = sort_stats(self.processlist, sorted_by=self.sort_key, reverse=self.sort_reverse)
             # One branch of sort_stats() reorders the list in place, so a changed order does
@@ -800,9 +913,11 @@ class GlancesProcesses:
         return self.processlist
 
     def _get_programs(self):
-        """Callers ask for the programs far more often than update() rebuilds the process
-        list, and walking every process each time is the bulk of the programlist refresh.
-        Both update() and a re-sort replace the list object, which is the invalidation.
+        """Return the programs list, cached until the process list object is replaced.
+
+        Callers ask for the programs far more often than update() rebuilds the process list, and walking
+        every process each time is the bulk of the programlist refresh. Both update() and a re-sort replace
+        the list object, which is the invalidation.
         """
         if self._programs_source is not self.processlist:
             self._programs = processes_to_programs(self.processlist)
@@ -832,14 +947,16 @@ class GlancesProcesses:
             self._sort_key = key
 
     def nice_decrease(self, pid):
-        """Decrease nice level
+        """Decrease nice level.
+
         On UNIX this is a number which usually goes from -20 to 20.
         The higher the nice value, the lower the priority of the process.
 
         Return True when the new level was applied, False when the OS refused
         it. The v4 curses UI ignores the return and reads the log; the v5 TUI
         tells the user on screen, which it cannot do if a refusal only ever
-        becomes a log line."""
+        becomes a log line.
+        """
         p = psutil.Process(pid)
         try:
             p.nice(p.nice() - 1)
@@ -850,12 +967,14 @@ class GlancesProcesses:
         return True
 
     def nice_increase(self, pid):
-        """Increase nice level
+        """Increase nice level.
+
         On UNIX this is a number which usually goes from -20 to 20.
         The higher the nice value, the lower the priority of the process.
 
         Return True when the new level was applied, False when the OS refused
-        it (see ``nice_decrease``)."""
+        it (see ``nice_decrease``).
+        """
         p = psutil.Process(pid)
         try:
             p.nice(p.nice() + 1)
@@ -874,13 +993,17 @@ class GlancesProcesses:
         return p.wait(timeout)
 
 
-def weighted(value):
-    """Manage None value in dict value."""
-    return -float('inf') if value is None else value
+def sort_by_these_keys(first, second, reverse=True, *, primary_key=None):
+    secondary_key = _sort_lambda(second)
 
+    def keys(process):
+        value = primary_key(process) if primary_key else process.get(first)
+        tie = secondary_key(process) if secondary_key else process.get(second)
+        # A missing primary comes last either way. A missing tie-breaker ranks
+        # below a present one without comparing, for instance, a username to a float.
+        return (value is None) != reverse, value, tie is not None, tie
 
-def sort_by_these_keys(first, second):
-    return lambda process: (weighted(process.get(first)), weighted(process.get(second)))
+    return keys
 
 
 # A row whose value is missing sorts as zero rather than raising. sort_stats catches the
@@ -916,6 +1039,7 @@ def _sort_lambda(sorted_by='cpu_percent', sorted_by_secondary='memory_percent'):
 
 def sort_stats(stats, sorted_by='cpu_percent', sorted_by_secondary='memory_percent', reverse=True):
     """Return the stats (dict) sorted by (sorted_by).
+
     A secondary sort key should be specified.
 
     Reverse the sort if reverse is True.
@@ -930,7 +1054,8 @@ def sort_stats(stats, sorted_by='cpu_percent', sorted_by_secondary='memory_perce
     if sort_lambda is not None:
         # Specific sort
         try:
-            stats = sorted(stats, key=sort_lambda, reverse=reverse)
+            key = sort_by_these_keys(sorted_by, sorted_by_secondary, reverse, primary_key=sort_lambda)
+            stats = sorted(stats, key=key, reverse=reverse)
         except Exception as e:
             # If an error is detected, fallback to cpu_percent
             logger.debug(f'Error while sorting by {sorted_by}, fallback to cpu_percent ({e})')
@@ -938,7 +1063,7 @@ def sort_stats(stats, sorted_by='cpu_percent', sorted_by_secondary='memory_perce
     else:
         # Standard sort
         try:
-            stats = sorted(stats, key=sort_by_these_keys(sorted_by, sorted_by_secondary), reverse=reverse)
+            stats = sorted(stats, key=sort_by_these_keys(sorted_by, sorted_by_secondary, reverse), reverse=reverse)
         except (KeyError, TypeError) as e:
             # Fallback to name
             logger.debug(f'Error while sorting by {sorted_by}, fallback to name ({e})')

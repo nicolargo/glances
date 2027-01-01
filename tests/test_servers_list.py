@@ -10,6 +10,7 @@
 
 from __future__ import annotations
 
+import io
 import json
 import logging
 from typing import Any
@@ -32,14 +33,22 @@ class _Config:
         return self._sections.get(section, {}).get(key)
 
 
+class _Raw:
+    def __init__(self, data: bytes) -> None:
+        self._buffer = io.BytesIO(data)
+
+    def read(self, amt: int | None = None, decode_content: bool | None = None) -> bytes:
+        return self._buffer.read(amt)
+
+
 class _Response:
     def __init__(self, status: int, body: Any = None) -> None:
         self.status_code = status
         self.ok = 200 <= status < 300
-        self._body = body
+        self.raw = _Raw(json.dumps(body).encode())
 
-    def json(self) -> Any:
-        return self._body
+    def close(self) -> None:
+        pass
 
 
 class _Server:
@@ -57,6 +66,7 @@ class _Network:
     def __init__(self, servers: dict[str, _Server]) -> None:
         self.servers = servers
         self.sent: list[tuple[str, Any]] = []
+        self.verify: list[bool | str] = []
 
     def session(self, base_url: str):
         network = self
@@ -64,7 +74,7 @@ class _Network:
         class _Session:
             verify = True
 
-            def post(self, url, auth=None, headers=None, timeout=None):
+            def post(self, url, auth=None, headers=None, timeout=None, stream=False, allow_redirects=True):
                 network.sent.append((url, auth))
                 server = network.servers[base_url]
                 if server.password is None:
@@ -73,7 +83,7 @@ class _Network:
                     _Response(200, {"access_token": "tok"}) if auth and auth[1] == server.password else _Response(401)
                 )
 
-            def get(self, url, headers=None, timeout=None):
+            def get(self, url, headers=None, timeout=None, stream=False, allow_redirects=True):
                 network.sent.append((url, headers))
                 server = network.servers[base_url]
                 if server.down:
@@ -93,6 +103,7 @@ def network(monkeypatch):
 
     def connection(base_url, **kwargs):
         conn = real(base_url, **kwargs)
+        net.verify.append(conn._session.verify)
         conn._session = net.session(base_url)
         return conn
 
@@ -149,6 +160,14 @@ def test_columns_parse_v4s_syntax(caplog):
     assert caplog.text.count("skipped") == 2
 
 
+def test_a_column_key_may_contain_a_colon(caplog):
+    """A Windows drive or a Linux interface alias is a key like any other."""
+    with caplog.at_level(logging.WARNING, logger="glances.servers_list"):
+        columns = parse_columns("fs:percent:C:\\, network:bytes_recv:eth0:1")
+    assert columns == [Column("fs", "percent", "C:\\"), Column("network", "bytes_recv", "eth0:1")]
+    assert "skipped" not in caplog.text
+
+
 # ----------------------------------------------------------- the poller
 
 
@@ -169,6 +188,22 @@ def test_an_online_server_gets_its_columns_and_their_levels(network):
     }, "gpu is not served (404): its column stays empty, the server stays online"
 
 
+def test_a_column_whose_key_has_a_colon_is_filled(network):
+    network.servers["http://alpha:61208"] = _Server(
+        {
+            "/status": {"version": "5"},
+            "/api/5/fs": {
+                "data": [{"mnt_point": "C:\\", "percent": 81.5}, {"mnt_point": "D:\\", "percent": 12.0}],
+                "_key": "mnt_point",
+                "_levels": {"C:\\": {"percent": {"level": "warning"}}},
+            },
+        }
+    )
+    entry = ServerEntry(name="alpha", port=61208)
+    sl.ServersPoller([entry], _Config(), parse_columns("fs:percent:C:\\")).poll_round()
+    assert entry.columns == {"fs:percent:C:\\": {"value": 81.5, "level": "warning"}}
+
+
 @pytest.mark.parametrize(
     ("server", "status"),
     [
@@ -180,6 +215,23 @@ def test_an_online_server_gets_its_columns_and_their_levels(network):
 )
 def test_the_status_of_a_server(network, server, status):
     assert _poll(network, server).status == status
+
+
+@pytest.mark.parametrize("levels", [[1], "x", {"total": "x"}])
+def test_one_servers_hostile_levels_do_not_end_the_round(network, levels, caplog):
+    """Audit B-18: `_levels: [1]` raised out of `poll_server`, the round died
+    there, and the healthy server after it stayed UNKNOWN."""
+    network.servers["http://hostile:61208"] = _Server(
+        {"/status": {"version": "5"}, "/api/5/cpu": {"total": 12.5, "_levels": levels}}
+    )
+    network.servers["http://sane:61208"] = _Server(dict(_API5_SERVER))
+    servers = [ServerEntry(name="hostile", port=61208), ServerEntry(name="sane", port=61208)]
+    poller = sl.ServersPoller(servers, _Config(), [Column("cpu", "total")])
+    with caplog.at_level(logging.WARNING, logger="glances.servers_list"):
+        poller.poll_round()
+    assert [s.status for s in servers] == [sl.UNKNOWN, sl.ONLINE]
+    assert servers[1].columns["cpu:total"]["value"] == 12.5
+    assert "hostile:61208 answered something unexpected" in caplog.text
 
 
 def test_a_configured_password_opens_a_protected_server(network):
@@ -382,6 +434,62 @@ def test_the_browser_keys():
     assert order_servers(servers, "list") == servers
 
 
+@pytest.mark.parametrize(
+    ("source", "status", "reached"), [("zeroconf", sl.UNSUPPORTED, False), ("static", sl.ONLINE, True)]
+)
+def test_only_a_static_server_may_redirect_the_poller(redirecting_server, source, status, reached):
+    """GHSA-jrpw-qg6j-vqv3: a Zeroconf announcer answers `/status` itself, then
+    redirects each column request to an internal service. It must reach nothing."""
+    port, hits = redirecting_server
+    entry = ServerEntry(name="127.0.0.1", port=port, source=source)
+    sl.ServersPoller([entry], _Config(), [Column("cpu", "total")]).poll_round()
+    assert entry.status == status
+    assert bool(hits) is reached
+    assert ("cpu:total" in entry.columns) is reached
+
+
+def test_run_browser_lets_only_a_static_server_redirect_the_client(monkeypatch):
+    """Opening a discovered server from the browser: its `RemoteConnection` refuses redirects too."""
+    import glances.main as main
+    from glances.outputs import browser_curses
+
+    static = ServerEntry(name="alpha", port=61208, status=sl.ONLINE)
+    found = ServerEntry(name="10.0.0.9", port=61208, status=sl.ONLINE, source="zeroconf")
+    poller = sl.ServersPoller([static, found], _Config(), [])
+    monkeypatch.setattr(sl, "build_poller", lambda *_: poller)
+    monkeypatch.setattr(poller, "start", lambda interval: None)
+    picks = iter([static, found, None])
+    monkeypatch.setattr(browser_curses.BrowserTui, "select", lambda self, message=None: next(picks))
+    opened = []
+
+    def open_client(args, config, target, username, password, follow_redirects=True):
+        opened.append((target, follow_redirects))
+
+    monkeypatch.setattr(main, "open_client", open_client)
+    args = main.build_parser().parse_args(["--browser", "--disable-autodiscover"])
+    assert main.run_browser(args, _Config()) == 0
+    assert opened == [("alpha:61208", True), ("10.0.0.9:61208", False)]
+
+
+def test_run_browser_polls_with_the_username_and_the_tls_check_of_the_client(network, monkeypatch):
+    """`-u` and `[client] ssl_verify`: without them, a server that ENTER opens is PROTECTED or OFFLINE in the list."""
+    from glances import main
+    from glances.outputs import browser_curses
+
+    network.servers["http://alpha:61208"] = _Server(dict(_API5_SERVER), password="secret")
+    monkeypatch.setattr(sl.ServersPoller, "start", lambda self, interval: self.poll_round())
+    monkeypatch.setattr(browser_curses.BrowserTui, "select", lambda self, message=None: None)
+    config = _Config(
+        serverlist={"server_1_name": "alpha"},
+        passwords={"alpha": "secret"},
+        client={"ssl_verify": "/etc/ssl/my-ca.pem"},
+    )
+    args = main.build_parser().parse_args(["--browser", "--disable-autodiscover", "-u", "admin"])
+    assert main.run_browser(args, config) == 0
+    assert {auth for url, auth in network.sent if url.endswith("/api/5/token")} == {("admin", "secret")}
+    assert network.verify == ["/etc/ssl/my-ca.pem"]
+
+
 def test_run_browser_opens_servers_and_comes_back_to_the_list(monkeypatch):
     from glances import main
     from glances.outputs import browser_curses
@@ -389,7 +497,7 @@ def test_run_browser_opens_servers_and_comes_back_to_the_list(monkeypatch):
     entries = _entries()
     alpha, gamma = entries[0], entries[2]
     poller = sl.ServersPoller(entries, _Config(passwords={"alpha": "pw-alpha"}), [])
-    monkeypatch.setattr(sl, "build_poller", lambda config: poller)
+    monkeypatch.setattr(sl, "build_poller", lambda *_: poller)
     monkeypatch.setattr(poller, "start", lambda interval: None)
     picks = iter([alpha, gamma, gamma, None])
     messages = []
@@ -403,7 +511,7 @@ def test_run_browser_opens_servers_and_comes_back_to_the_list(monkeypatch):
     monkeypatch.setattr(main.getpass, "getpass", lambda prompt: next(typed))
     opened = []
 
-    def open_client(args, config, target, username, password):
+    def open_client(args, config, target, username, password, follow_redirects=True):
         opened.append((target, username, password))
         return "refused the username or password" if password == "wrong" else None
 

@@ -302,6 +302,24 @@ def test_limits_for_never_exports_action_templates():
     assert "/usr/bin/mail -s alert ops@example.com" not in str(limits.values())
 
 
+def test_limits_for_exports_option_names_lower_cased():
+    """Option names keep their case in the config: the exported names stay
+    lower-case, as in v4, and an `_ACTION` key is still left out."""
+    config = make_config(
+        {
+            "fakescalar": {
+                "CRITICAL": "90",
+                "Critical_ACTION": "/usr/bin/mail -s alert ops@example.com",
+            }
+        }
+    )
+    plugin = FakeScalarPlugin(StatsStore(), config)
+    limits = FakeExport(config, args=None)._limits_for(plugin)
+
+    assert limits["fakescalar_critical"] == 90.0
+    assert "/usr/bin/mail -s alert ops@example.com" not in str(limits.values())
+
+
 def test_limits_for_never_exports_a_credential():
     """Audit M10: a backend usually has wider readers than the host.
 
@@ -330,6 +348,28 @@ def test_limits_for_never_exports_a_credential():
     assert limits["fakescalar_web_2_url"] == ["https://public.example:8443/health"]
     assert limits["fakescalar_careful"] == 50.0
     assert limits["fakescalar_user_careful"] == 60.0, "a `user` CPU threshold is not a credential"
+
+
+def test_limits_for_redacts_a_url_before_splitting_it_on_commas():
+    """Audit R-4: the value was split on `,` first, so `https://bob:pa,ss@h/`
+    exported `ss@h/`, and a query token holding a comma leaked its tail."""
+    config = make_config(
+        {
+            "fakescalar": {
+                "web_1_url": "https://bob:pa,ss@intranet.example/",
+                "web_2_url": "https://intranet.example/health?access_token=TOK,EN#frag",
+                "status_ok": "R, S, D",
+            }
+        }
+    )
+    plugin = FakeScalarPlugin(StatsStore(), config)
+    limits = FakeExport(config, args=None)._limits_for(plugin)
+
+    assert limits["fakescalar_web_1_url"] == ["https://intranet.example/"]
+    assert limits["fakescalar_web_2_url"] == ["https://intranet.example/health"]
+    for secret in ("bob", "pa", "ss@", "TOK", "EN"):
+        assert secret not in str(limits), secret
+    assert limits["fakescalar_status_ok"] == ["R", "S", "D"], "a plain list is still split and stripped"
 
 
 def test_limits_for_is_cached_per_plugin():
@@ -567,6 +607,30 @@ def test_normalize_for_influxdb_keeps_dotted_item_keys_as_separate_measurements(
     ]
 
 
+def test_normalize_for_influxdb_keeps_a_vlan_out_of_its_parent_interface():
+    """`eth0.100.rx` starts with `eth0.` too: it belongs to the VLAN only."""
+    exporter = make_influx_exporter()
+
+    ret = exporter.normalize_for_influxdb(
+        "network",
+        [
+            "eth0.key",
+            "eth0.interface_name",
+            "eth0.rx",
+            "eth0.100.key",
+            "eth0.100.interface_name",
+            "eth0.100.rx",
+        ],
+        ["interface_name", "eth0", 10, "interface_name", "eth0.100", 20],
+    )
+
+    assert [m["tags"]["interface_name"] for m in ret] == ["eth0", "eth0.100"]
+    assert [m["fields"] for m in ret] == [
+        {"key": "interface_name", "rx": 10.0},
+        {"key": "interface_name", "rx": 20.0},
+    ]
+
+
 def test_normalize_for_influxdb_drops_fields_left_at_none():
     """v5 keeps a rate field present with the value None on the first cycle,
     and roughly 46 optional fields (unset thresholds, unreported GPU sensors)
@@ -599,3 +663,24 @@ def test_normalize_for_influxdb_does_not_mutate_the_caller_s_values():
     exporter.normalize_for_influxdb("cpu", ["total", "idle"], points)
 
     assert points == [15.7, None]
+
+
+def test_normalize_for_influxdb_keeps_a_numeric_username_a_string():
+    """A bare numeric UID username such as '1000' must stay the string
+    '1000', not be cast to a float. Otherwise it clashes with string
+    usernames like 'root' on a stricter backend such as InfluxDB 3 (#3802)."""
+    exporter = make_influx_exporter()
+
+    ret = exporter.normalize_for_influxdb("processlist", ["username", "cpu_percent"], ["1000", 3.5])
+
+    assert ret[0]["fields"]["username"] == "1000"
+    assert isinstance(ret[0]["fields"]["username"], str)
+
+
+def test_limits_for_falls_back_on_an_empty_history_size():
+    config = make_config({"global": {"history_size": ""}})
+    exporter = FakeExport(config, args=None)
+
+    limits = exporter._limits_for(FakeScalarPlugin(StatsStore(), config))
+
+    assert limits["history_size"] == exporter._DEFAULT_HISTORY_SIZE

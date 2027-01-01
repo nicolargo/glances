@@ -11,7 +11,9 @@
 
 from __future__ import annotations
 
+import asyncio
 import logging
+import sys
 import textwrap
 from pathlib import Path
 
@@ -20,6 +22,7 @@ import pytest
 from glances.config import GlancesConfig
 from glances.folder_list import FolderList
 from glances.plugins.folders.model import PluginModel
+from glances.scheduler import AsyncScheduler
 from glances.stats_store import StatsStore
 
 
@@ -171,6 +174,37 @@ def test_mb_to_byte_conversion_boundary_just_under_stays_ok(store, config):
     assert lv["/tmp"]["size"]["level"] == "ok"
 
 
+@pytest.mark.parametrize(("size", "level"), [(10_000_000, "ok"), (10_000_001, "careful"), (50_000_000, "careful")])
+def test_a_size_equal_to_a_threshold_does_not_reach_it(store, config, size, level):
+    # v4 parity: folders compares with a strict `>` (folders/__init__.py:105-109),
+    # unlike the generic `>=` of the other plugins.
+    p = PluginModel(store, config)
+    lv = _levels(p, [_item(size=size, careful="10", warning="50", critical="100")])
+    assert lv["/tmp"]["size"]["level"] == level
+
+
+@pytest.mark.parametrize(
+    ("size", "level"), [(400_000, "ok"), (1_000_000, "careful"), (3_000_000, "warning"), (6_000_000, "critical")]
+)
+def test_a_threshold_can_be_a_fraction_of_a_megabyte(store, config, size, level):
+    p = PluginModel(store, config)
+    lv = _levels(p, [_item(size=size, careful="0.5", warning="2.5", critical="5.5")])
+    assert lv["/tmp"]["size"]["level"] == level
+
+
+def test_a_zero_threshold_is_not_ignored(store, config):
+    p = PluginModel(store, config)
+    lv = _levels(p, [_item(size=1, critical="0")])
+    assert lv["/tmp"]["size"]["level"] == "critical"
+
+
+@pytest.mark.parametrize("raw", ["-1", "-0.5", "-inf", "inf", "nan", "", "abc", "0,5"])
+def test_a_negative_or_unreadable_threshold_is_ignored(store, config, raw):
+    p = PluginModel(store, config)
+    lv = _levels(p, [_item(size=1_000_000, critical=raw)])
+    assert lv["/tmp"]["size"]["level"] == "ok"
+
+
 def test_errno_short_circuits_and_emits_no_level(store, config):
     # No thresholds configured at all -> the ladder alone would say "ok".
     # errno != 0 must still short-circuit it and emit NO _levels entry at
@@ -255,6 +289,51 @@ def test_refresh_timer_gates_the_folder_walk(tmp_path, monkeypatch):
     assert len(calls) == 2
 
 
+@pytest.mark.asyncio
+async def test_a_folder_refresh_shorter_than_the_plugin_refresh_is_honoured(store, tmp_path, monkeypatch):
+    """`folder_N_refresh` overrides `[folders] refresh`, in both directions."""
+    config = _cfg_with(
+        tmp_path,
+        monkeypatch,
+        """
+        [global]
+        refresh=0.02
+        [folders]
+        refresh=60
+        folder_1_path=/fast
+        folder_1_refresh=0
+        folder_2_path=/default
+        """,
+    )
+    calls: list[str] = []
+
+    def _spy(path):
+        calls.append(path)
+        return (4096, 0)
+
+    monkeypatch.setattr("glances.folder_list.folder_size", _spy)
+
+    scheduler = AsyncScheduler(store, config)
+    scheduler.register(PluginModel(store, config))
+    task = asyncio.create_task(scheduler.run_forever())
+    for _ in range(500):
+        if calls.count("/fast") >= 4:
+            break
+        await asyncio.sleep(0.01)
+    await scheduler.stop()
+    await task
+
+    assert calls.count("/fast") >= 4
+    assert calls.count("/default") == 1
+
+
+@pytest.mark.parametrize(("line", "expected"), [("refresh=300", 300), ("refresh_time=90", 90), ("", 60)])
+def test_a_folder_without_its_own_refresh_uses_the_plugin_refresh(store, tmp_path, monkeypatch, line, expected):
+    config = _cfg_with(tmp_path, monkeypatch, f"[folders]\n{line}\nfolder_1_path=/a\n")
+    plugin = PluginModel(store, config)
+    assert [timer.duration for timer in plugin._folders.timer_folders] == [expected]
+
+
 # ------------------------------------------------------ threshold-key warning (finding 1)
 
 
@@ -293,3 +372,127 @@ def test_unrelated_threshold_key_still_warns(tmp_path, monkeypatch, store, caplo
     warnings = [r.getMessage() for r in caplog.records if "unrecognised threshold key" in r.getMessage()]
     assert len(warnings) == 1
     assert "nonsense_careful" in warnings[0]
+
+
+# ------------------------------------------ security audit 2026-10-17 (folders)
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="MAX_PATH on Windows")
+def test_folder_size_survives_a_thousand_nested_folders(tmp_path):
+    """1 100 nested folders raised RecursionError and disabled the plugin on every cycle.
+
+    The walk must not depend on the recursion limit: it is lowered under the
+    depth instead of nesting past it, which PATH_MAX (1024 on macOS) forbids."""
+    import os
+
+    from glances.globals import folder_size
+
+    depth = 300
+    # One mkdir per level: Path.mkdir(parents=True) and os.makedirs recurse too.
+    deep = str(tmp_path)
+    for _ in range(depth):
+        deep = os.path.join(deep, "d")
+        os.mkdir(deep)
+    with open(os.path.join(deep, "f.bin"), "wb") as f:
+        f.write(b"\x00" * 4096)
+    limit = sys.getrecursionlimit()
+    sys.setrecursionlimit(depth // 2)
+    try:
+        size, err = folder_size(str(tmp_path))
+    finally:
+        sys.setrecursionlimit(limit)
+    assert size >= 4096
+    assert err == 0
+
+
+def test_folder_size_counts_every_subfolder(tmp_path):
+    """On Windows only one subfolder was counted: DirEntry.stat() has no file ids there."""
+    from glances.globals import folder_size
+
+    for name in ("a", "b", "b/c"):
+        (tmp_path / name).mkdir()
+        (tmp_path / name / "f.bin").write_bytes(b"\x00" * 1000)
+    assert folder_size(str(tmp_path)) == (3000, 0)
+
+
+def test_folder_size_counts_names_that_end_with_a_space_or_dots(tmp_path):
+    """Windows drops them from the end of a path, so another folder was looked for."""
+    from glances.globals import folder_size
+
+    # With this prefix Windows takes the names as they are.
+    root = Path("\\\\?\\" + str(tmp_path)) if sys.platform == "win32" else tmp_path
+    for name in ("photos ", "wait..."):
+        (root / name).mkdir()
+        (root / name / "f.bin").write_bytes(b"\x00" * 1000)
+    assert folder_size(str(tmp_path)) == (2000, 0)
+    assert folder_size(str(tmp_path / "wait...")) == (1000, 0)
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="junctions exist only on Windows")
+def test_folder_size_does_not_follow_junctions(tmp_path):
+    """Windows puts some that deny listing into Documents: their errno hid the size of the whole folder."""
+    import _winapi
+    import subprocess  # nosec B404
+
+    from glances.globals import folder_size
+
+    watched, other = tmp_path / "watched", tmp_path / "other"
+    for folder in (watched, other):
+        folder.mkdir()
+        (folder / "f.bin").write_bytes(b"\x00" * 1000)
+        _winapi.CreateJunction(str(folder), str(watched / f"to_{folder.name}"))
+    subprocess.run(["icacls", str(watched / "to_other"), "/deny", "*S-1-1-0:(RD)", "/L"], check=True)  # nosec B603 B607
+    assert folder_size(str(watched)) == (1000, 0)
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="junctions exist only on Windows")
+@pytest.mark.parametrize("target", ["\\\\?\\Volume{0}\\", "\\Device\\ImDisk0\\", None])
+def test_folder_size_counts_a_volume_mounted_in_a_folder(tmp_path, monkeypatch, target):
+    """Only its target tells it from a junction, which plays its part here: mounting needs administrator rights.
+
+    None: something else took the place of the link after it was listed."""
+    import _winapi
+
+    from glances.globals import folder_size
+
+    def readlink(path):
+        if target is None:
+            raise ValueError("not a symbolic link")
+        return target
+
+    watched, volume = tmp_path / "watched", tmp_path / "volume"
+    for folder in (watched, volume):
+        folder.mkdir()
+    (volume / "f.bin").write_bytes(b"\x00" * 1000)
+    _winapi.CreateJunction(str(volume), str(watched / "disk"))
+    monkeypatch.setattr("os.readlink", readlink)
+    assert folder_size(str(watched)) == (1000, 0)
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="symbolic links need a privilege on Windows")
+def test_folder_size_does_not_follow_links_and_keeps_its_errno_contract(tmp_path):
+    from glances.globals import folder_size
+
+    (tmp_path / "f.bin").write_bytes(b"\x00" * 10)
+    (tmp_path / "loop").symlink_to(tmp_path)
+    size, err = folder_size(str(tmp_path))
+    assert size >= 10
+    assert err == 0
+    size, err = folder_size(str(tmp_path / "missing"))
+    assert size == 0
+    assert err != 0
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="symbolic links need a privilege on Windows")
+def test_folder_size_counts_the_link_even_when_its_target_disappears(tmp_path):
+    from glances.globals import folder_size
+
+    target = tmp_path / "data"
+    target.write_bytes(b"\x00" * 4096)
+    link = tmp_path / "copy"
+    link.symlink_to(target.name)
+    link_size = link.lstat().st_size
+
+    assert folder_size(tmp_path) == (4096 + link_size, 0)
+    target.unlink()
+    assert folder_size(tmp_path) == (link_size, 0)

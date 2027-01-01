@@ -21,7 +21,7 @@ All the stats are available in the command line through the use of the
 For a plugin with several items (network interfaces, file systems,
 containers, processes...), the stats are the ones of the item in alert.
 
-Additionaly to the stats of the current plugin, the following variables are
+Additionally to the stats of the current plugin, the following variables are
 also available:
 
 - ``{{_glances_timestamp}}``: current time in ISO 8601 format (UTC)
@@ -89,7 +89,7 @@ critical is reached, create a shell script ``/etc/glances/actions.d/fs-critical.
 
     #!/bin/bash
     # Usage: fs-critical.sh <time> <device_name> <percent>
-    echo "$1 $2 $3" > /tmp/fs.alert
+    echo "$1 $2 $3" > /var/log/glances/fs.alert
     python /etc/glances/actions.d/fs-critical.py
 
 Then reference it in the configuration file:
@@ -107,9 +107,9 @@ Within ``/etc/glances/actions.d/fs-critical.py``:
     import subprocess
     from requests import get
 
-    fs_alert = open('/tmp/fs.alert', 'r').readline().strip().split(' ')
-    device = fs_alert[0]
-    percent = fs_alert[1]
+    fs_alert = open('/var/log/glances/fs.alert', 'r').readline().strip().split(' ')
+    device = fs_alert[1]
+    percent = fs_alert[2]
     system = subprocess.check_output(['uname', '-rn']).decode('utf-8').strip()
     ip = get('https://api.ipify.org').text
 
@@ -142,6 +142,25 @@ seconds, in the ``[alerts]`` section:
 
     [alerts]
     action_timeout=60
+
+A few rules keep a command safe when the values come from monitored data
+(process names, container names, mount points):
+
+- ``{{name}}`` HTML-escapes the value (``a&b`` becomes ``a&amp;b``); write
+  ``{{{name}}}`` (triple braces) for a name or a path.
+- A value always lands in exactly one argument of the command, whatever it
+  contains, but a value starting with ``-`` is still read as an option by the
+  command: write ``ls -- {{{name}}}``.
+- An operator within single or double quotes is plain text:
+  ``notify-send "cpu > 90"`` is not a redirection.
+- A quoted string is a part of the argument it touches, as in a shell:
+  ``--title="CPU high"`` is one argument.
+- One redirection per command, either ``>`` (truncate) or ``>>`` (append).
+  Write the file in a folder owned by the user running Glances
+  (``/var/log/glances`` in the examples), never in a shared folder such as
+  ``/tmp``. The target is never written through a symbolic link, and a
+  rendered value in the target may only pick a file name: the command is
+  refused when it introduces a ``/``, a ``..`` component or a NUL.
 
 With ``--disable-config-exec``, the shell operators (``&&``, ``|``,
 ``>``) of an action command are no longer interpreted, as for the AMP

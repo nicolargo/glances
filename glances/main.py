@@ -40,6 +40,7 @@ from __future__ import annotations
 import argparse
 import asyncio
 import contextlib
+import gc
 import getpass
 import importlib
 import logging
@@ -52,17 +53,20 @@ from typing import TYPE_CHECKING, Any
 
 import glances.exports as _exports_pkg
 import glances.plugins as _plugins_pkg
-from glances import __version__
+from glances import __apiversion__, __version__, psutil_version
 from glances.actions import discover_actions
 from glances.alerts import GlancesAlerts
 from glances.config import ConfigFileError, GlancesConfig
 from glances.exports.export_base import GlancesExportBase
+from glances.globals import WINDOWS
 from glances.history import HistoryStore, resolve_history_size
+from glances.logger import LOG_FILENAME
 from glances.plugins.plugin.base import GlancesPluginBase
 from glances.processes import glances_processes, sort_processes_stats_list
 from glances.scheduler import AsyncScheduler
 from glances.security import hash_password, verify_password
 from glances.stats_store import StatsStore
+from glances.theme import tui_theme
 
 # Shell completion (`--print-completion`), v4 parity (`main.py:17-22`). Optional:
 # shtab is not installed on Windows, and the option is then simply absent.
@@ -100,6 +104,19 @@ def _global_refresh(config: GlancesConfig) -> float:
     return float(value)
 
 
+def _interrupt() -> None:
+    """Send SIGINT to Glances itself, to quit as Ctrl-C does.
+
+    On Windows, `os.kill` does not send SIGINT: it terminates the process at
+    once, without the cleanup and with the exit code 2. Elsewhere it is needed:
+    called from a thread, `raise_signal` would not wake up the main one.
+    """
+    if WINDOWS:
+        signal.raise_signal(signal.SIGINT)
+    else:
+        os.kill(os.getpid(), signal.SIGINT)
+
+
 def modules_list() -> str:
     """`--modules-list` (v4 `standalone.py:122-125`): every plugin and exporter, enabled or not.
 
@@ -116,9 +133,19 @@ def modules_list() -> str:
         for info in pkgutil.iter_modules([root])
         if info.ispkg
         and info.name.startswith("glances_")
-        and os.path.isfile(os.path.join(root, info.name, "export.py"))
+        # iter_modules, not a file test: in a zip or a frozen binary the modules are not files
+        and any(m.name == "export" for m in pkgutil.iter_modules([os.path.join(root, info.name)]))
     )
     return f"Plugins list: {', '.join(plugins)}\nExporters list: {', '.join(exporters)}"
+
+
+def _dialable_host(host: str) -> str:
+    """The bind address as a client would type it in a URL.
+
+    A wildcard bind is not somewhere a client can go, so it becomes localhost; IPv6 is bracketed.
+    """
+    target = "localhost" if host in ("0.0.0.0", "::", "") else host
+    return f"[{target}]" if ":" in target else target
 
 
 def open_web_ui(host: str, port: int, scheme: str = "http") -> None:
@@ -129,13 +156,67 @@ def open_web_ui(host: str, port: int, scheme: str = "http") -> None:
     """
     import webbrowser
 
-    target = "localhost" if host in ("0.0.0.0", "::", "") else host
-    if ":" in target:
-        target = f"[{target}]"
+    target = _dialable_host(host)
     try:
         webbrowser.open(f"{scheme}://{target}:{port}/", new=2, autoraise=True)
     except webbrowser.Error as exc:
         logger.warning("--open-web-browser: could not open a browser (%s)", exc)
+
+
+def log_browser_url(app: Any, host: str, port: int, scheme: str = "http") -> None:
+    """`-s --browser`: say where the server list is served.
+
+    Only when `/browser` is mounted: `--disable-webui` or missing WebUI
+    assets leave it out (`glances/webserver.py:_wire_webui`).
+    """
+    if any(getattr(route, "path", None) == "/browser" for route in app.routes):
+        prefix = getattr(app.state, "url_prefix", "")
+        logger.info("Glances browser available at %s://%s:%d%s/browser", scheme, host, port, prefix)
+
+
+def log_mcp_url(app: Any, host: str, port: int, scheme: str = "http") -> None:
+    """`-s --enable-mcp`: say where MCP clients connect, and how.
+
+    Only when `attach_mcp` mounted the endpoint (`app.state.mcp_path`):
+    Streamable HTTP at the path itself, SSE at `<path>/sse` for older
+    clients. A wildcard bind is shown as localhost, which is also what
+    `[outputs] mcp_allowed_hosts` accepts by default; any other host it would
+    refuse gets a WARNING, since the URL would not work as shown.
+    """
+    mcp_path = getattr(app.state, "mcp_path", None)
+    if mcp_path is None:
+        return
+    target = _dialable_host(host)
+    url = f"{scheme}://{target}:{port}{getattr(app.state, 'url_prefix', '')}{mcp_path}"
+    logger.info("MCP server available at %s (Streamable HTTP) and %s/sse (SSE)", url, url)
+    example = f"opencode mcp add glances --url {url}"
+    if getattr(app.state, "jwt_handler", None) is not None:
+        example += " --header 'Authorization=Basic <base64 of user:password>'"
+    logger.info("MCP client example (OpenCode): %s", example)
+    allowed = app.state.mcp_server.mcp_allowed_hosts
+    if allowed != ["*"] and target.strip("[]") not in allowed:
+        logger.warning(
+            "MCP: %s is not in [outputs] mcp_allowed_hosts (%s): clients using this URL will be refused. "
+            "Add it to mcp_allowed_hosts in glances.conf.",
+            target,
+            ",".join(allowed),
+        )
+
+
+class _VersionAction(argparse.Action):
+    """`-V`: print the version block as is (argparse's own `version` action re-wraps it)."""
+
+    def __init__(self, option_strings, dest=argparse.SUPPRESS, default=argparse.SUPPRESS, help=None):
+        super().__init__(option_strings, dest=dest, default=default, nargs=0, help=help)
+
+    def __call__(self, parser, namespace, values, option_string=None):
+        print(
+            f"Glances version:\t{__version__}\n"
+            f"Glances API version:\t{__apiversion__}\n"
+            f"PsUtil version:\t\t{psutil_version}\n"
+            f"Log file:\t\t{LOG_FILENAME}"
+        )
+        parser.exit()
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -681,8 +762,8 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "-V",
         "--version",
-        action="version",
-        version=f"Glances {__version__}",
+        action=_VersionAction,
+        help="show program's version number and exit",
     )
     return parser
 
@@ -777,9 +858,10 @@ def _console_handlers() -> list[logging.StreamHandler]:
 
 
 def setup_logging(debug: bool, server: bool = False) -> None:
-    """Configure logging from v4's own configuration: a rotating file handler
-    that takes everything, plus a console handler whose level depends on
-    whether a curses TUI is going to own the terminal.
+    """Configure logging from v4's own configuration.
+
+    A rotating file handler takes everything, plus a console handler whose level depends on whether a
+    curses TUI is going to own the terminal.
 
     **In TUI mode the console threshold is not a preference, it is a
     correctness requirement.** stderr *is* the terminal curses is painting, so
@@ -1106,6 +1188,14 @@ def attach_history(plugins: list[GlancesPluginBase], config: GlancesConfig, args
         plugin.history = history
 
 
+def attach_alerts(plugins: list[GlancesPluginBase], alerts: GlancesAlerts) -> None:
+    """Hand the alerts engine to every plugin with a ``set_alerts()`` method (``llm_reporter``)."""
+    for plugin in plugins:
+        set_alerts = getattr(plugin, "set_alerts", None)
+        if set_alerts is not None:
+            set_alerts(alerts)
+
+
 def tui_view_options(args: argparse.Namespace) -> dict[str, Any]:
     """The TUI's display options from the command line, shared by the local and the client TUI."""
     from glances.outputs.glances_curses import STARTUP_HIDE_KEYS
@@ -1131,6 +1221,20 @@ def tui_view_options(args: argparse.Namespace) -> dict[str, Any]:
         "arrow_keys_sort": getattr(args, "arrow_keys_sort", False),
         "programs": getattr(args, "programs", False),
     }
+
+
+def _load_server_webserver():
+    """Import the server-only web stack with actionable missing-extra guidance."""
+    try:
+        webserver = importlib.import_module("glances.webserver")
+    except ModuleNotFoundError as error:
+        logger.critical(
+            "REST API server mode needs additional dependencies (missing %s). "
+            "Install them with: pip install 'glances[server]'",
+            error.name,
+        )
+        raise SystemExit(2) from None
+    return webserver.attach_mcp, webserver.build_app, webserver.register_plugin
 
 
 def assemble(
@@ -1207,6 +1311,7 @@ def assemble(
         logger.debug("Discovered %d v5 plugins: %s", len(plugins), ", ".join(p.plugin_name for p in plugins))
 
     attach_history(plugins, config, args)
+    attach_alerts(plugins, alerts)
 
     scheduler = AsyncScheduler(store, config, alerts=alerts)
     for plugin in plugins:
@@ -1218,6 +1323,8 @@ def assemble(
         scheduler.register_exporter(exporter)
     # The TUI's `g` key asks the graph exporter for its charts (v4 parity).
     graph = next((e for e in exporters if e.export_name == "graph"), None)
+    # Its `H` key asks the llm_reporter plugin for a report, when it is enabled.
+    llm_reporter = next((p for p in plugins if p.plugin_name == "llm_reporter"), None)
 
     host = args.bind or config.get("outputs", "bind_address", _DEFAULT_BIND_ADDRESS)
     port = args.port or config.get("outputs", "port", _DEFAULT_PORT)
@@ -1230,7 +1337,7 @@ def assemble(
         # ``-s`` is headless per G2 design alignment point 1.
         # Local import — pulling FastAPI/pydantic in costs ~9 MB of RSS and
         # ~0.14s of CPU, and the TUI mode below never touches any of it.
-        from glances.webserver import attach_mcp, build_app, register_plugin
+        attach_mcp, build_app, register_plugin = _load_server_webserver()
 
         if args.api_doc is not None:
             config._merged.setdefault("outputs", {})["api_doc"] = bool(args.api_doc)
@@ -1247,7 +1354,9 @@ def assemble(
             # `-s --browser`: the server polls [serverlist] for /api/5/serverslist.
             from glances.servers_list import build_poller
 
-            app.state.servers_poller = build_poller(config)
+            app.state.servers_poller = build_poller(
+                config, getattr(args, "username", None) or "glances", _client_ssl_verify(config)
+            )
             start_discovery(app.state.servers_poller, args)
             app.state.servers_poller.start(_global_refresh(config))
         # Plugin registry is now populated — mount MCP if the gate is on.
@@ -1264,7 +1373,7 @@ def assemble(
             stdout_json=args.stdout_json,
             stdout_csv=args.stdout_csv,
             stop_after=getattr(args, "stop_after", None),
-            on_quit=lambda: os.kill(os.getpid(), signal.SIGINT),
+            on_quit=_interrupt,
         )
     elif not getattr(args, "no_tui", False):
         # TUI mode: no FastAPI app, no uvicorn — only the curses thread
@@ -1313,8 +1422,9 @@ def assemble(
             registry=registry,
             fields_by_plugin=fields_by_plugin,
             refresh_interval=refresh,
-            on_quit=lambda: os.kill(os.getpid(), signal.SIGINT),
+            on_quit=_interrupt,
             generate_graph=graph.request if graph is not None else None,
+            request_llm_report=llm_reporter.request_report if llm_reporter is not None else None,
             **tui_view_options(args),
         )
 
@@ -1351,7 +1461,9 @@ async def measure_memory_leak(
 
     Every plugin is refreshed in lock-step (`run_cycle`), never through
     `run_forever()`: a snapshot of the running loops counts whatever the
-    plugins hold at that instant, which swamps any real growth.
+    plugins hold at that instant, which swamps any real growth. A garbage
+    collection before each snapshot keeps the unreachable cycles the
+    collector has not yet freed out of it too.
     """
 
     async def refresh() -> None:
@@ -1363,8 +1475,10 @@ async def measure_memory_leak(
     own = [tracemalloc.Filter(False, tracemalloc.__file__)]
     try:
         await refresh()
+        gc.collect()
         begin = tracemalloc.take_snapshot().filter_traces(own)
         await refresh()
+        gc.collect()
         end = tracemalloc.take_snapshot().filter_traces(own)
     finally:
         await scheduler.stop()
@@ -1439,25 +1553,27 @@ def run_browser(args: argparse.Namespace, config: GlancesConfig) -> int:
     from glances.outputs.browser_curses import BrowserTui
     from glances.servers_list import PROTECTED, build_poller
 
-    poller = build_poller(config)
+    username = args.username or "glances"
+    poller = build_poller(config, username, _client_ssl_verify(config))
     discovery = start_discovery(poller, args)
     poller.start(_global_refresh(config))
     options = tui_view_options(args)
     browser = BrowserTui(
         poller,
-        theme=str(config.get("outputs", "theme", "dark")).strip().lower(),
+        theme=tui_theme(config.get("outputs", "theme", "dark")),
         disable_bold=options["disable_bold"],
         disable_bg=options["disable_bg"],
     )
-    username = args.username or "glances"
     message = None
     try:
         while (server := browser.select(message)) is not None:
             message = None
             password = poller.password_for(server)
             if password is None and server.status == PROTECTED:
-                password = getpass.getpass(f"Password for {username}@{server.alias or server.name}: ") or None
-            error = open_client(args, config, server.target, username, password)
+                password = _ask_browser_password(server, username)
+            error = open_client(
+                args, config, server.target, username, password, follow_redirects=server.source == "static"
+            )
             if error is not None:
                 message = f"{server.alias or server.name}: {error}"
             elif password is not None:
@@ -1471,6 +1587,23 @@ def run_browser(args: argparse.Namespace, config: GlancesConfig) -> int:
     return 0
 
 
+def _ask_browser_password(server: Any, username: str) -> str | None:
+    """Name where the password goes in the prompt, not only the alias.
+
+    A Zeroconf announcement can claim any name (audit A7). Plain HTTP is said before the prompt, on the
+    terminal: client.py's WARNING is in the log only.
+    """
+    from urllib.parse import urlsplit
+
+    from glances.client import parse_target
+
+    parts = urlsplit(parse_target(server.target)[0])
+    if parts.scheme == "http":
+        print(f"Warning: the password is sent over clear HTTP to {parts.netloc}", file=sys.stderr)
+    prompt = f"Password for {username}@{server.alias or server.name} ({parts.netloc}, {parts.scheme}): "
+    return getpass.getpass(prompt) or None
+
+
 def start_discovery(poller: Any, args: argparse.Namespace) -> Any:
     """Add the v5 servers announced on the LAN to the browser's list (P3-5), unless `--disable-autodiscover`."""
     if getattr(args, "disable_autodiscover", False):
@@ -1482,13 +1615,19 @@ def start_discovery(poller: Any, args: argparse.Namespace) -> Any:
 
 
 def open_client(
-    args: argparse.Namespace, config: GlancesConfig, target: str, username: str, password: str | None
+    args: argparse.Namespace,
+    config: GlancesConfig,
+    target: str,
+    username: str,
+    password: str | None,
+    follow_redirects: bool = True,
 ) -> str | None:
     """The client TUI on `target`, until the user quits it (`q`, ESC) or Ctrl-C.
 
     Returns why it could not open (a refused password, not a Glances v5
     server), or None. `-c` exits on that message; the browser shows it and
-    goes back to its list.
+    goes back to its list. The browser passes `follow_redirects=False` for a
+    discovered server: it must not pick the URL requested (GHSA-jrpw-qg6j-vqv3).
     """
     from glances.client import (
         DEFAULT_TIMEOUT,
@@ -1500,7 +1639,6 @@ def open_client(
         parse_target,
         remote_plugins,
     )
-    from glances.outputs.glances_curses import Tui
 
     base_url, host = parse_target(target)
     connection = RemoteConnection(
@@ -1509,6 +1647,7 @@ def open_client(
         password=password,
         timeout=float(config.get("client", "timeout", DEFAULT_TIMEOUT)),
         verify=_client_ssl_verify(config),
+        follow_redirects=follow_redirects,
     )
     store = StatsStore()
     hidden = {cls.plugin_name for _name, cls in discover_plugin_classes() if not cls.DISPLAY_IN_TUI}
@@ -1532,22 +1671,31 @@ def open_client(
     if getattr(args, "time", None) is not None and args.time > 0:
         config._merged.setdefault("global", {})["refresh"] = float(args.time)
     refresh = _global_refresh(config)
-    options = tui_view_options(args)
-    tui = Tui(
-        store=store,
-        # The server's alert block, mirrored: no local engine, no actions.
-        alerts=source.alerts,
-        config=config,
-        registry=source.registry,
-        fields_by_plugin=source.fields_by_plugin,
-        refresh_interval=float(config.get("outputs", "tui_refresh_interval", refresh)),
-        # `e` pins on the server; `k`, `+` and `-` are refused (they would
-        # act on this machine); the process filter applies locally.
-        remote=source,
-        **options,
-    )
+    # `-c --quiet`: no screen, the exports alone (v4 #1139). The browser needs its screen.
+    quiet = bool(getattr(args, "client", None)) and getattr(args, "no_tui", False)
+    tui = None
+    if not quiet:
+        # Local import: curses is only needed when the TUI is on (as in `assemble`).
+        from glances.outputs.glances_curses import Tui
+
+        options = tui_view_options(args)
+        tui = Tui(
+            store=store,
+            # The server's alert block, mirrored: no local engine, no actions.
+            alerts=source.alerts,
+            config=config,
+            registry=source.registry,
+            fields_by_plugin=source.fields_by_plugin,
+            refresh_interval=float(config.get("outputs", "tui_refresh_interval", refresh)),
+            # `e` pins on the server; `k`, `+` and `-` are refused (they would
+            # act on this machine); the process filter applies locally.
+            remote=source,
+            # `H` asks the server's llm_reporter plugin, which holds the API key.
+            request_llm_report=source.request_llm_report,
+            **options,
+        )
     exports = None
-    if exporters:
+    if exporters or quiet:
         from glances.exports.export_base import resolve_export_refresh
 
         exports = _client_exports(
@@ -1555,6 +1703,8 @@ def open_client(
             exporters,
             lambda: remote_plugins(source.schema, store, config, not_exportable),
             resolve_export_refresh(config, refresh),
+            # The TUI counts its own refreshes for `--stop-after`.
+            stop_after=getattr(args, "stop_after", None) if quiet else None,
         )
     try:
         asyncio.run(_serve_client(source, tui, refresh, exports))
@@ -1571,6 +1721,8 @@ def open_client(
 async def _serve_client(source: Any, tui: Any, refresh: float, exports: Any = None) -> None:
     """The client's poller, its exports and the TUI thread, until the TUI ends (`q`, ESC) or Ctrl-C.
 
+    Without a TUI (`--quiet`), until the exports end (`--stop-after`) or Ctrl-C.
+
     The TUI thread's end is the signal, not a SIGINT: the browser opens one
     client after the other in the same process, and quitting one returns to
     its list (v4 parity).
@@ -1578,12 +1730,16 @@ async def _serve_client(source: Any, tui: Any, refresh: float, exports: Any = No
     tasks = [asyncio.create_task(source.run_forever(refresh))]
     if exports is not None:
         tasks.append(asyncio.create_task(exports))
-    tui.start()
     try:
-        await asyncio.to_thread(tui.join)
+        if tui is None:
+            await tasks[-1]
+        else:
+            tui.start()
+            await asyncio.to_thread(tui.join)
     finally:
-        tui.stop()
-        await asyncio.to_thread(tui.join, 2.0)
+        if tui is not None:
+            tui.stop()
+            await asyncio.to_thread(tui.join, 2.0)
         for task in tasks:
             task.cancel()
             with contextlib.suppress(asyncio.CancelledError, Exception):
@@ -1591,7 +1747,9 @@ async def _serve_client(source: Any, tui: Any, refresh: float, exports: Any = No
         await asyncio.to_thread(source.unpin_on_exit)
 
 
-async def _client_exports(source: Any, exporters: list[Any], build_plugins: Any, interval: float) -> None:
+async def _client_exports(
+    source: Any, exporters: list[Any], build_plugins: Any, interval: float, stop_after: int | None = None
+) -> None:
     """`--export` under `-c` (issue #1527): the server's stats, exported from the client.
 
     The plugins are built from the server's schema once it is known (the
@@ -1600,8 +1758,9 @@ async def _client_exports(source: Any, exporters: list[Any], build_plugins: Any,
     TUI shows but a backend must not record again as new points.
     """
     plugins: list[Any] = []
+    cycles = 0
     try:
-        while True:
+        while stop_after is None or cycles < stop_after:
             await asyncio.sleep(interval)
             if not source.connected:
                 continue
@@ -1612,6 +1771,7 @@ async def _client_exports(source: Any, exporters: list[Any], build_plugins: Any,
                     await asyncio.to_thread(exporter.update, plugins)
                 except Exception as e:
                     logger.warning("Export %s failed: %s", exporter.export_name or type(exporter).__name__, e)
+            cycles += 1
     finally:
         for exporter in exporters:
             with contextlib.suppress(Exception):
@@ -1673,6 +1833,23 @@ def server_ssl_options(config: GlancesConfig) -> dict[str, str]:
     return options
 
 
+def server_proxy_options(config: GlancesConfig) -> dict[str, Any]:
+    """`[outputs] forwarded_allow_ips`, as `uvicorn.Config` takes it.
+
+    uvicorn trusts `X-Forwarded-For` from 127.0.0.1 by default, so any local
+    client could rotate the header and escape the failed-authentication limit,
+    or lock a third party out (security audit 2026-10-17, A1). Proxy headers
+    are therefore ignored unless the operator names the proxies. The `Server`
+    banner is never sent.
+    """
+    options: dict[str, Any] = {"proxy_headers": False, "server_header": False}
+    allowed = str(config.get("outputs", "forwarded_allow_ips", "") or "").strip()
+    if allowed:
+        options["proxy_headers"] = True
+        options["forwarded_allow_ips"] = allowed
+    return options
+
+
 # --------------------------------------------------------------- serve
 
 
@@ -1728,6 +1905,7 @@ async def serve(
                 port=port,
                 log_level="warning",
                 access_log=False,
+                **server_proxy_options(app.state.config),
                 **(ssl or {}),
             )
             server = uvicorn.Server(uvi_config)
@@ -1759,7 +1937,26 @@ async def serve(
 # --------------------------------------------------------------- main
 
 
+def _restore_library_path() -> None:
+    """Undo the LD_LIBRARY_PATH change of the PyInstaller bootloader.
+
+    It points at the bundled libraries, and every command started by Glances
+    (AMPs, actions, virsh, ping, smartctl...) would inherit it and load them
+    instead of the system ones. The loader has already read it for this
+    process, so only the children are concerned.
+    """
+    if not hasattr(sys, "_MEIPASS"):
+        return
+    original = os.environ.get("LD_LIBRARY_PATH_ORIG")
+    if original is None:
+        os.environ.pop("LD_LIBRARY_PATH", None)
+    else:
+        os.environ["LD_LIBRARY_PATH"] = original
+
+
 def main(argv: list[str] | None = None) -> int:
+    """Run Glances with the given command line and return the exit code."""
+    _restore_library_path()
     args = build_parser().parse_args(argv)
     # `server` decides the console verbosity: only the TUI needs the terminal
     # kept clean, and `-s` never starts one (`assemble`).
@@ -1804,11 +2001,18 @@ def main(argv: list[str] | None = None) -> int:
 
     if args.server:
         scheme = "https" if ssl else "http"
-        logger.info("Starting Glances v5 REST API on %s://%s:%d", scheme, host, port)
+        logger.info("Starting Glances %s server on %s://%s:%d", __version__, scheme, host, port)
+        if getattr(args, "browser", False):
+            log_browser_url(app, host, port, scheme)
+        log_mcp_url(app, host, port, scheme)
         if getattr(args, "open_web_browser", False):
             open_web_ui(host, port, scheme)
     else:
-        logger.info("Starting Glances v5 in TUI mode (no REST API bound).")
+        logger.info("Starting Glances %s in TUI mode (no REST API bound).", __version__)
+    if tui is not None and signal.getsignal(signal.SIGINT) is signal.SIG_IGN:
+        # A shell script starts its background commands with SIGINT ignored,
+        # and `_interrupt` needs it to end this process (`--stop-after`, `q`).
+        signal.signal(signal.SIGINT, signal.default_int_handler)
     try:
         asyncio.run(serve(args, app, scheduler, host, port, tui, ssl))
     except KeyboardInterrupt:

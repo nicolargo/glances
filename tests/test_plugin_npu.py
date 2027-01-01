@@ -232,3 +232,22 @@ async def test_card_drivers_parse_tests_data(store, config, vendor, card_cls, ex
     p._backends = [card]
     out = await p._grab_stats()
     assert out[0] == expected
+
+
+def test_intel_npu_ignores_other_accelerators(tmp_path):
+    device = tmp_path / "sys/class/accel/accel0/device"
+    device.mkdir(parents=True)
+    (device / "vendor").write_text("0x1022\n")
+
+    assert not IntelNPU(npu_root_folder=str(tmp_path)).is_available()
+
+
+def test_intel_npu_finds_card_after_other_accelerator(tmp_path, monkeypatch):
+    (tmp_path / "vendor").write_text("0x1022\n")
+    intel = _NPU_DATA / "intel/sys/class/accel/accel0/device"
+    # glob does not guarantee the order of accelerators.
+    with monkeypatch.context() as patch:
+        patch.setattr("glances.plugins.npu.cards.intel.glob.glob", lambda _: [str(tmp_path), str(intel)])
+        card = IntelNPU()
+
+    assert card.get_device_stats()["name"] == "Intel NPU (Meteor Lake)"

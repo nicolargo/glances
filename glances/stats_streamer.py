@@ -12,16 +12,13 @@ from glances.logger import logger
 
 
 class ThreadedIterableStreamer:
-    """
-    Utility class to stream an iterable using a background / daemon Thread
+    """Utility class to stream an iterable using a background / daemon Thread
 
     Use `ThreadedIterableStreamer.stats` to access the latest streamed results
     """
 
     def __init__(self, iterable, initial_stream_value=None, sleep_duration=0.1):
-        """
-        iterable: an Iterable instance that needs to be streamed
-        """
+        """iterable: an Iterable instance that needs to be streamed"""
         self._iterable = iterable
         # Iterable results are stored here
         self._raw_result = initial_stream_value
@@ -31,8 +28,6 @@ class ThreadedIterableStreamer:
         self._stopper = threading.Event()
         # Lock to avoid the daemon thread updating stats when main thread reads the stats
         self.result_lock = threading.Lock()
-        # Last result streamed time (initial val 0)
-        self._last_update_time = 0
         # Time to sleep before next iteration
         self._sleep_duration = sleep_duration
 
@@ -43,7 +38,7 @@ class ThreadedIterableStreamer:
         self._stopper.set()
 
     def stopped(self):
-        """Return True is the thread is stopped."""
+        """Return True if the thread is stopped, or if the iterable has ended."""
         return self._stopper.is_set()
 
     def _stream_results(self):
@@ -63,6 +58,7 @@ class ThreadedIterableStreamer:
 
         except Exception as e:
             logger.debug(f"docker plugin - Exception thrown during run ({e})")
+        finally:
             self.stop()
 
     def _pre_update_hook(self):
@@ -71,15 +67,9 @@ class ThreadedIterableStreamer:
 
     def _post_update_hook(self):
         """Hook that runs after worker thread updates the raw_stats"""
-        self._last_update_time = time.time()
         self.result_lock.release()
 
     @property
     def stats(self):
         """Raw Stats getter."""
         return self._raw_result
-
-    @property
-    def last_update_time(self):
-        """Raw Stats getter."""
-        return self._last_update_time

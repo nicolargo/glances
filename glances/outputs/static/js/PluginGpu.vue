@@ -9,7 +9,10 @@
 			<dl>
 				<template v-for="row in summaryRows" :key="row.field">
 					<dt class="gl-header">{{ row.label }}</dt>
-					<dd :class="levelClass(itemLevel(payload, firstId, row.field))">
+					<dd
+						v-history="cards.length === 1 ? { plugin: 'gpu', field: row.field, item: firstId } : null"
+						:class="levelClass(itemLevel(payload, firstId, row.field))"
+					>
 						{{ row.value }}
 					</dd>
 				</template>
@@ -28,8 +31,10 @@
 					<!-- The tier goes on the <span>, not the <td>: a prominent badge's
 					background would otherwise fill the whole cell, 9ch floor and
 					padding included, instead of the value's text. -->
-					<td v-for="column in valueColumns" :key="column.field" class="gl-num">
-						<span :class="cellClassFor(payload, card, column.field)">{{
+					<!-- `column.label` ("mem") is plain text outside the <span>: like
+					every other plugin, only the value carries the alert tier. -->
+					<td v-for="column in valueColumns" :key="column.field" class="gl-num" :style="{ '--gl-gpu-chars': column.chars }">
+						{{ column.label ? `${column.label} ` : "" }}<span v-history="{ plugin: 'gpu', field: column.field, item: card.gpu_id }" :class="cellClassFor(payload, card, column.field)">{{
 							column.format(card[column.field])
 						}}</span>
 					</td>
@@ -47,6 +52,7 @@ import { cellClassFor } from "./columns.js";
 import { PLUGIN_PROPS } from "./plugin_props.js";
 
 const HEADER_FALLBACK = "GPU";
+const HEADER_MAX = 17;
 
 function mean(cards, key) {
 	const values = cards.map((c) => c && c[key]).filter((v) => typeof v === "number");
@@ -56,6 +62,13 @@ function mean(cards, key) {
 // Mirrors _format_value() in gpu/render_curses.py. gpu's missing marker is
 // "N/A", not the "-" every other v5 formatter uses, which is why this lives
 // here rather than in format.js.
+// Mirrors _shows_temperature() in gpu/render_curses.py: `hide_temperature`
+// is set by the model when the sensors plugin already shows the card's
+// temperature, or when `[gpu] hide_temperature` is on.
+function showsTemperature(card) {
+	return !card.hide_temperature;
+}
+
 function gpuValue(value, unit = "%") {
 	return typeof value === "number" ? `${Math.round(value)}${unit}` : "N/A";
 }
@@ -70,16 +83,20 @@ export default {
 		},
 		// Mirrors _build_header(): one card -> its name; several cards all
 		// reporting the same name -> "{N} {name}"; otherwise "{N} GPUs". The
-		// TUI's 17-character slice is NOT reproduced -- it is a terminal-width
-		// constraint, and the browser truncates with the layout (design spec
-		// §8.4).
+		// TUI's 17-character cap is reproduced, cut on a word boundary so
+		// the header never overflows the stat columns.
 		title() {
 			const cards = this.cards;
 			if (!cards.length) return HEADER_FALLBACK;
 			const first = cards[0].name || HEADER_FALLBACK;
-			if (cards.length === 1) return first;
-			const same = cards.every((c) => (c.name || HEADER_FALLBACK) === first);
-			return same ? `${cards.length} ${first}` : `${cards.length} GPUs`;
+			let header = first;
+			if (cards.length > 1) {
+				const same = cards.every((c) => (c.name || HEADER_FALLBACK) === first);
+				header = same ? `${cards.length} ${first}` : `${cards.length} GPUs`;
+			}
+			if (header.length <= HEADER_MAX) return header;
+			const head = header.slice(0, HEADER_MAX + 1);
+			return head.includes(" ") ? head.slice(0, head.lastIndexOf(" ")) : header.slice(0, HEADER_MAX);
 		},
 		isSummary() {
 			return this.cards.length === 1 || !!this.serverArgs.meangpu;
@@ -101,6 +118,7 @@ export default {
 				value: gpuValue(mean(cards, field)),
 			}));
 
+			if (!cards.some(showsTemperature)) return rows;
 			const fahrenheit = !!this.serverArgs.fahrenheit;
 			let temp = mean(cards, "temperature");
 			if (temp !== null && fahrenheit) temp = toFahrenheit(temp);
@@ -115,18 +133,18 @@ export default {
 			});
 			return rows;
 		},
-		// v4 quirk, reproduced on purpose: multi mode shows NO temperature at
-		// all -- only the name, `proc` and the conditional `mem`. Summary mode
-		// shows all three. Do not "fix" this without changing the TUI first.
+		// Multi mode shows the name, `proc`, the conditional `mem` and the
+		// conditional temperature -- exactly as _multi_rows() does.
 		//
 		// #3631: a card reporting nothing still shows N/A -- hiding the cell
-		// per card would misalign heterogeneous rows. The whole column is
-		// dropped only when NO card reports memory, which keeps every row
-		// aligned and makes the plugin narrower.
+		// per card would misalign heterogeneous rows. The mem / temperature
+		// column is dropped only when NO card reports it, which keeps every
+		// row aligned and makes the plugin narrower.
 		//
 		// There is no header row, and the word "mem" is written INSIDE each
-		// memory cell -- both exactly as _multi_rows() does (it emits no
-		// header at all, and line 116 writes f" mem {value}"). A <thead> here
+		// memory cell, before the value -- both exactly as _multi_rows() does
+		// (it emits no header at all, and a "mem" cell precedes the value).
+		// The label is left uncoloured: only the value takes the tier. A <thead> here
 		// would show `name` and `proc`, two labels the terminal never
 		// displays. The card-name column IS capped at 9 characters in the
 		// template -- the TUI's own cut
@@ -134,9 +152,19 @@ export default {
 		// call after the maintainer's smoke test found the uncapped name
 		// pushed every value column to the far edge of its 9ch floor.
 		valueColumns() {
-			const cols = [{ field: "proc", format: (v) => gpuValue(v), numeric: true }];
+			// `chars`: the column's widest possible value, its width floor.
+			const cols = [{ field: "proc", format: (v) => gpuValue(v), numeric: true, chars: 4 }];
 			if (this.cards.some((c) => c.mem != null)) {
-				cols.push({ field: "mem", format: (v) => `mem ${gpuValue(v)}`, numeric: true });
+				cols.push({ field: "mem", label: "mem", format: (v) => gpuValue(v), numeric: true, chars: 8 });
+			}
+			if (this.cards.some((c) => showsTemperature(c) && c.temperature != null)) {
+				const fahrenheit = !!this.serverArgs.fahrenheit;
+				cols.push({
+					field: "temperature",
+					format: (v) => gpuValue(typeof v === "number" && fahrenheit ? toFahrenheit(v) : v, fahrenheit ? "F" : "C"),
+					numeric: true,
+					chars: 4,
+				});
 			}
 			return cols;
 		},
@@ -167,21 +195,15 @@ export default {
 	--gl-name-width: calc(9 * var(--gl-col));
 }
 /* The global `.gl-num` 9ch floor is wrong for THIS table: it is wider than
-   any value gpu ever renders, and with the name column no longer eating the
-   row's width () that slack pushed every value to the far
-   edge of a 9-character column. The previous round zeroed the floor
-   entirely, which overshot the other way -- with nothing to floor on, the
-   column resizes with the text every tick ("9%" -> "100%", or "mem 9%" ->
-   "mem 100%"), so the numbers jitter on refresh instead of the row growing
-   once and holding.
-   8ch is the actual worst case, not a guess: `valueColumns()` formats `proc`
-   as a bare `gpuValue()` ("100%", 4 characters -- matching the TUI's
-   `{:>3.0f}%` in render_curses.py `_format_value()`), but `mem`'s format
-   function prepends the literal "mem " *inside* the same `.gl-num` cell
-   ("mem 100%", 8 characters) -- this selector floors both columns, so it
-   must fit the wider of the two. Right-alignment and tabular-nums are
-   unchanged: only the width floor moves. */
+   any value gpu ever renders and pushed every value to the far edge of its
+   column. With no floor at all the column resizes with the text every tick
+   ("9%" -> "100%"), so the numbers jitter. Each column is therefore floored
+   at its own widest value, in TUI columns (`--gl-col`, never `ch`, whose
+   font-fallback value is 0.5em): 4 for `proc` ("100%") and the temperature
+   ("212F", "N/A"), 8 for `mem`, whose cell writes the literal "mem "
+   inside the cell ("mem 100%"). `--gl-gpu-chars` comes from
+   `valueColumns()`. Right-alignment and tabular-nums are unchanged. */
 .gl-plugin table td.gl-num {
-	min-width: 8ch;
+	min-width: calc(var(--gl-gpu-chars) * var(--gl-col));
 }
 </style>

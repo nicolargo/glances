@@ -13,6 +13,8 @@ Each client library is faked: the tests assert on what reaches it.
 
 from __future__ import annotations
 
+import re
+
 import pytest
 
 from tests.export_fakes import HOSTILE_NAME, fake_module, make_config, missing_module, plugins
@@ -61,6 +63,61 @@ def test_graphite_sends_numbers_under_v4_names(monkeypatch):
     assert all(" " not in name for name in sent), "no space in a Graphite name"
 
 
+def test_graphite_reconnects_after_a_lost_connection(monkeypatch):
+    class _Server(_Recorder):
+        up = True
+
+        def send_dict(self, metrics):
+            if not self.up or self.broken:
+                self.broken = True
+                raise OSError("connection reset")
+            self.calls.append(("send_dict", (metrics,), {}))
+
+        def reconnect(self):
+            self.calls.append(("reconnect", (), {}))
+            if not self.up:
+                raise OSError("connection refused")
+            self.broken = False
+
+        broken = False
+
+    fake_module(monkeypatch, "graphitesend", GraphiteClient=_Server)
+    from glances.exports.glances_graphite.export import Export
+
+    config = make_config({"graphite": {"host": "carbon", "port": "2003"}})
+    exporter = Export(config)
+    client = _Recorder.instances[0]
+
+    def cycle():
+        client.calls.clear()
+        exporter.update(plugins(config))
+        return [method for method, _, _ in client.calls]
+
+    healthy = cycle()
+    assert healthy and set(healthy) == {"send_dict"}
+    client.up = False
+    assert cycle() == []
+    # One try per cycle while the server is down
+    assert cycle() == ["reconnect"]
+    client.up = True
+    assert cycle() == ["reconnect", *healthy]
+    assert cycle() == healthy
+
+
+def test_graphite_and_statsd_names_cannot_carry_a_second_metric():
+    """Audit B-20: a newline or a space in a monitored name (a mount point, a
+    process) ended the line, and the rest was read as another metric."""
+    from glances.exports.glances_graphite.export import normalize as graphite
+    from glances.exports.glances_statsd.export import normalize as statsd
+
+    injected = "eth0\nglances.cpu.total 99 0\n.rx"
+    assert graphite(injected) == "eth0_glances.cpu.total_99_0_.rx"
+    assert statsd("fs./home:1|g\nevil:1|g.percent") == "fs._home1_g_evil1_g.percent", "v4 drops `:`, then the whitelist"
+    for fn in (graphite, statsd):
+        assert re.fullmatch(r"[A-Za-z0-9_.-]+", fn(f"fakecollection.{HOSTILE_NAME}.rx"))
+        assert fn("fakecollection.eth0.rx") == "fakecollection.eth0.rx", "a sane name is untouched"
+
+
 # ----------------------------------------------------------------- statsd
 
 
@@ -94,6 +151,26 @@ def test_opentsdb_sends_prefixed_points_with_tags_and_drains_on_exit(monkeypatch
     assert (("glances.fakescalar.total", 12.5), {"env": "prod", "dc": "par"}) in sends
     exporter.exit()
     assert client.calls[-1][0] == "wait"
+
+
+def test_opentsdb_names_cannot_carry_a_second_command(monkeypatch):
+    """Audit B-20, the exporter it missed: OpenTSDB metric names are normalized."""
+    # potsdb refuses a metric name outside `[A-Za-z0-9_./-]` with an `assert`,
+    # so a space in a monitored name (a mount point, a process) dropped the
+    # rest of the plugin's points, and under `python -O` the name went out as
+    # it was, a newline ending the `put` line.
+    from glances.exports.glances_opentsdb.export import Export, normalize
+
+    assert normalize("glances.fs./mnt/my disk.percent") == "glances.fs./mnt/my_disk.percent"
+    assert normalize("glances.fs.x\nput evil 0 1 host=h\n.percent") == "glances.fs.x_put_evil_0_1_host_h_.percent"
+    assert normalize("glances.fakecollection.eth0.rx") == "glances.fakecollection.eth0.rx", "a sane name is untouched"
+
+    fake_module(monkeypatch, "potsdb", Client=_Recorder)
+    config = make_config({"opentsdb": {"host": "tsdb", "port": "4242"}})
+    Export(config).update(plugins(config))
+    names = [args[0] for method, args, _ in _Recorder.instances[0].calls if method == "send"]
+    assert names and all(re.fullmatch(r"[A-Za-z0-9_./-]+", name) for name in names)
+    assert normalize(f"glances.fakecollection.{HOSTILE_NAME}.rx") in names, "the hostile item is still exported"
 
 
 # ---------------------------------------------------------------- riemann

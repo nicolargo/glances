@@ -1,5 +1,5 @@
 .\" Man page generated from reStructuredText
-.\" by the Docutils 0.22.4 manpage writer.
+.\" by the Docutils 0.23.2 manpage writer.
 .
 .
 .nr rst2man-indent-level 0
@@ -28,7 +28,7 @@ level margin: \\n[rst2man-indent\\n[rst2man-indent-level]]
 .\" new: \\n[rst2man-indent\\n[rst2man-indent-level]]
 .in \\n[rst2man-indent\\n[rst2man-indent-level]]u
 ..
-.TH "GLANCES" "1" "Oct 11, 2026" "5.0.0b1" "Glances"
+.TH "GLANCES" "1" "Dec 24, 2026" "5.0.1" "Glances"
 .SH NAME
 glances \- An eye on your system
 .SH SYNOPSIS
@@ -557,6 +557,10 @@ Show/hide GPU stats
 Show/hide the help screen (scroll it with \fBUP\fP/\fBDOWN\fP, \fBj\fP/\fBk\fP,
 \fBPAGE\-UP\fP/\fBPAGE\-DOWN\fP and \fBHOME\fP)
 .TP
+.B \fBH\fP
+Request an AI health report and show it in a window over the stats
+(needs the \fBllm_reporter\fP plugin; \fBH\fP, \fBq\fP or \fBESC\fP close it)
+.TP
 .B \fBi\fP
 Sort processes by I/O rate
 .TP
@@ -759,13 +763,20 @@ when \fBXDG_CONFIG_HOME\fP is not set);
 Files are not merged: a user file hides the system\-wide one entirely. Running
 without any configuration file is valid, the built\-in defaults are used.
 .sp
-A file that exists but cannot be read or parsed stops Glances: it is never
-skipped silently (it could hold the \fB[outputs] password\fP).
+A file that exists but cannot be read or parsed stops Glances, and so does a
+\fB\-C\fP path that does not exist: it is never skipped silently (it could hold
+the \fB[outputs] password\fP). When Glances runs as root, a user configuration
+file that is not owned by root, or that is writable by its group or others,
+is ignored with a warning (\fBsudo \-E\fP keeps the invoking user’s \fBHOME\fP) and
+the system\-wide file is used instead.
 .sp
 Any option can then be overridden with an environment variable named
 \fBGLANCES_<SECTION>__<KEY>\fP (note the double underscore), for example
 \fBGLANCES_OUTPUTS__BIND_ADDRESS=0.0.0.0\fP\&. This is handy in containers.
-Options given on the command line override both.
+Options given on the command line override both. Every option can be set
+this way, the security ones included (\fBpassword\fP, \fBauth_fail_per_minute\fP,
+the \fB*_action\fP commands): the environment of the Glances process is
+trusted as much as its configuration file.
 .sp
 \fBglances \-\-issue\fP shows which configuration file was loaded.
 .SH SYNTAX
@@ -776,7 +787,11 @@ The file is segmented by sections composed of key/value pairs.
 .sp
 For example “refresh=2” is a key/value pair. refresh is the key and 2 is the value.
 .sp
-Key is always a string.
+Key is always a string. Keys are matched with their exact case first, so keys
+built from item names that differ only by case (\fB/srv/Data_percent_critical\fP
+and \fB/srv/data_percent_critical\fP) each apply to their own item. Otherwise
+the case is ignored (\fBCRITICAL=90\fP works), unless several keys then match:
+none of them is used and a warning is logged.
 .sp
 Value is one of the followings types:
 .INDENT 0.0
@@ -824,14 +839,20 @@ than a second one concerning the user interface:
 #\-\-\-\-\-\-\-\-\-\-\-\-\-\-\-\-\-\-\-\-
 # Separator in the Curses interface (between top and others plugins)
 separator=True
+# Set the Curses and WebUI interface left menu plugin list (comma\-separated)
+#left_menu=network,ports,wifi,connections,diskio,fs,irq,folders,raid,smart,sensors
 # Limit the number of processes to display (in the WebUI)
 max_processes_display=25
 # Plugin title colour in the Curses interface, tuned for your terminal
 # background. \(dqdark\(dq (default) is bold white, suited to the dark
 # backgrounds most terminals use; \(dqlight\(dq is a dark grey for a white
 # background. No single colour is legible on both, hence the switch.
-# The WebUI uses the same key to pick its dark or light theme.
+# The WebUI uses the same key to pick its theme: dark, light (\(dqwhite\(dq is
+# an alias), or the path of a CSS file with your own colours and font
+# (see conf/sample_theme.css). The TUI ignores a CSS file (dark).
 #theme=light
+#theme=white
+#theme=./conf/sample_theme.css
 # Options for the server (glances \-s / \-w)
 #\-\-\-\-\-\-\-\-\-\-\-\-\-\-\-\-\-\-\-\-\-\-\-\-\-\-\-\-\-\-\-\-\-\-\-\-\-\-\-\-\-
 # Address and TCP port the server listens on (\-\-bind / \-\-port)
@@ -840,7 +861,7 @@ max_processes_display=25
 #port=61208
 # PBKDF2 hash of the REST API / WebUI password, printed by
 # \(dqglances \-\-set\-password\(dq (never the clear password)
-#password=<salt>$<pbkdf2 hex digest>
+#password=pbkdf2_sha256$600000$<salt>$<hex digest>
 # User name expected with the password (default: glances)
 #username=glances
 # Serve the interactive API documentation: Swagger UI at /docs and ReDoc at
@@ -851,6 +872,19 @@ max_processes_display=25
 # Overridden on the command line by \-\-api\-doc / \-\-no\-api\-doc.
 # Default is True
 #api_doc=False
+# Folder of the WebUI static files (#2021). For a system whose Glances package
+# does not ship the WebUI: download it into a folder, laid out as
+# <folder>/static/public and <folder>/static/templates, and set this key.
+# The WebUI must match the Glances version: a v4 WebUI does not work with v5.
+# A folder that holds no WebUI is ignored, with a warning.
+# Default is the WebUI installed with Glances
+#webui_root_path=
+# Serve Glances under a URL prefix, for a reverse proxy that forwards the path
+# as it received it (e.g. https://example.com/glances/ \-> http://glances:61208/glances/).
+# Every route moves under the prefix, /status and /healthz included.
+# A proxy that strips the prefix itself needs no setting here.
+# Default is no prefix (/)
+#url_prefix=/glances/
 # CORS options
 # Comma separated list of origins that should be permitted to make cross\-origin requests.
 # Default is no list: no CORS header is sent
@@ -868,6 +902,16 @@ max_processes_display=25
 #rate_limit_burst=0
 # DNS rebinding protection (allowed HTTP Host headers)
 #webui_allowed_hosts=localhost,127.0.0.1,myserver.example.com
+#
+# Clickjacking protection
+# The WebUI is served with X\-Frame\-Options: DENY, so no web page can embed it
+# in a frame. Comma\-separated list of the origins allowed to embed it instead
+# (a self\-hosted dashboard such as Organizr): each entry is a CSP source,
+# https://dashboard.example.com, *.home.example or \(aqself\(aq. When the list is
+# set, the server sends Content\-Security\-Policy: frame\-ancestors with these
+# sources in place of X\-Frame\-Options: DENY.
+# Default is no list: framing is refused.
+#frame_ancestors=https://dashboard.example.com
 .EE
 .UNINDENT
 .UNINDENT
@@ -895,13 +939,16 @@ $ glances \-\-set\-password
 .UNINDENT
 .sp
 and paste the printed value into \fB[outputs] password\fP\&. The key holds a
-PBKDF2 hash (\fB<salt>$<hex digest>\fP), never the clear password: Glances
-never writes to \fBglances.conf\fP itself. Hashes made by Glances 4 are not
-compatible and must be generated again. The user name is \fBglances\fP unless
+PBKDF2 hash (\fBpbkdf2_sha256$<iterations>$<salt>$<hex digest>\fP), never the
+clear password: Glances never writes to \fBglances.conf\fP itself. Hashes made
+by Glances 4 are not compatible and must be generated again; the
+\fB<salt>$<hex digest>\fP values of Glances 5.0.0b1 are still accepted. The user name is \fBglances\fP unless
 \fBusername\fP is set. Clients authenticate with HTTP Basic, or with a JWT
-Bearer token obtained from \fB/api/5/token\fP; \fBjwt_secret_key\fP (a random
-key per run when unset, so tokens do not survive a restart) and
-\fBjwt_expire_minutes\fP (default \fB60\fP) configure the tokens.
+Bearer token obtained from \fB/api/5/token\fP; \fBjwt_secret_key\fP (at least
+32 characters, for example \fBpython3 \-c \(dqimport secrets;
+print(secrets.token_urlsafe(32))\(dq\fP; a random key per run when unset or too
+short, so tokens do not survive a restart) and \fBjwt_expire_minutes\fP
+(default \fB60\fP, at most \fB1440\fP) configure the tokens.
 .sp
 \fBRate limiting.\fP Requests are counted per client address (an IPv6 client
 per /64):
@@ -910,7 +957,9 @@ per /64):
 \fBauth_fail_per_minute\fP (default \fB10\fP, \fB0\fP disables it): failed
 authentications allowed per minute. Past the limit, the address gets HTTP
 429 before its credentials are checked; requests carrying credentials
-already known good are still served.
+already known good are still served. Whatever the address, at most 32
+password checks are pending at a time: past that, a new login gets HTTP 503
+and does not count as a failure.
 .IP \(bu 2
 \fBrate_limit_per_minute\fP (default \fB0\fP, off): general limit, in requests
 per minute. A WebUI tab polls about 30 times a minute, a \fBglances \-c\fP
@@ -918,6 +967,12 @@ client about 90.
 .IP \(bu 2
 \fBrate_limit_burst\fP (default \fB0\fP, meaning one minute’s worth): requests
 allowed at once.
+.IP \(bu 2
+\fBforwarded_allow_ips\fP (default empty): behind a reverse proxy, the
+comma\-separated addresses of the proxies whose \fBX\-Forwarded\-For\fP header
+gives the real client address. When empty, the header is ignored and every
+request counts for the address it came from, so a local client cannot
+rotate the header to escape the limits.
 .UNINDENT
 .sp
 \fB/status\fP and \fB/healthz\fP are never limited.
@@ -931,6 +986,46 @@ a warning. Set it behind a reverse proxy that forwards its own \fBHost\fP, and
 on any internet\-facing deployment. The MCP endpoint has its own list,
 \fBmcp_allowed_hosts\fP\&.
 .sp
+\fBReverse proxy under a path.\fP To publish Glances at
+\fBhttps://example.com/glances/\fP, either:
+.INDENT 0.0
+.IP \(bu 2
+let the proxy strip the prefix: the WebUI loads its assets and the API with
+relative URLs, so nothing is set on the Glances side. Only the API
+documentation (\fB/docs\fP, \fB/redoc\fP) does not follow: it loads
+\fB/openapi.json\fP from the root. With nginx (mind both final slashes):
+.INDENT 2.0
+.INDENT 3.5
+.sp
+.EX
+location /glances/ {
+    proxy_pass http://127.0.0.1:61208/;
+}
+.EE
+.UNINDENT
+.UNINDENT
+.IP \(bu 2
+or forward the path unchanged and set \fBurl_prefix=/glances/\fP: every route
+moves under the prefix, \fB/status\fP and \fB/healthz\fP included, and
+\fB/glances\fP redirects to \fB/glances/\fP\&. With nginx:
+.INDENT 2.0
+.INDENT 3.5
+.sp
+.EX
+location /glances/ {
+    proxy_pass http://127.0.0.1:61208;
+}
+.EE
+.UNINDENT
+.UNINDENT
+.UNINDENT
+.sp
+In both cases, set \fBwebui_allowed_hosts\fP to the \fBHost\fP the proxy
+forwards, and \fBforwarded_allow_ips\fP to the proxy’s address. A
+\fBglances \-c\fP client reaches a prefixed server with its full URL, port
+included (a URL without a port means 61208), for example
+\fBglances \-c https://example.com:443/glances/\fP\&.
+.sp
 \fBTLS.\fP Set both \fBssl_keyfile\fP and \fBssl_certfile\fP (and
 \fBssl_keyfile_password\fP when the key is encrypted) to serve HTTPS. Setting
 only one of them, or a file that cannot be read, stops the server instead of
@@ -942,11 +1037,26 @@ headers \fBAuthorization\fP and \fBContent\-Type\fP).
 \fBcors_allow_credentials\fP (default \fBFalse\fP) is ignored when the list
 contains \fB*\fP, which the CORS specification forbids.
 .sp
+\fBClickjacking.\fP Every response carries \fBX\-Frame\-Options: DENY\fP, so no web
+page can embed the WebUI. \fBframe_ancestors\fP lists the origins allowed to
+embed it instead (a self\-hosted dashboard such as Organizr): with the key set,
+the server sends \fBContent\-Security\-Policy: frame\-ancestors\fP with those
+sources and drops the \fBX\-Frame\-Options\fP header, a browser that reads both
+following the CSP. Each entry is a CSP source: an origin
+(\fBhttps://dashboard.example.com\fP), a host or wildcard (\fB*.home.example\fP),
+or \fB\(aqself\(aq\fP\&. An entry that is none of those is ignored with a warning; when
+no valid source is left, framing stays denied.
+.sp
 \fBConfiguration endpoint.\fP \fB/api/5/config\fP serves the configuration. When
 no password is set, it only exposes the options the WebUI needs
-(\fB[global] refresh\fP and \fB[outputs] theme\fP, \fBmax_processes_display\fP,
-\fBapi_doc\fP). With a password, authenticated clients get the whole
-configuration, secrets (passwords, tokens, keys…) redacted.
+(\fB[global] refresh\fP and \fB[outputs] max_processes_display\fP,
+\fBapi_doc\fP, \fBleft_menu\fP). The WebUI theme is served apart, by \fB/api/5/theme\fP, because
+\fB[outputs] theme\fP can be a file path. With a password, authenticated clients get the whole
+configuration, with the options whose \fIname\fP designates a secret (passwords,
+tokens, keys…) and the credentials embedded in URL values redacted. A
+secret written inside another value (an action command line, an AMP
+command) is served as is to an authenticated client: there is a single
+role, the operator.
 .sp
 Each plugin, export module, and application monitoring process (AMP) can
 have a section. Below is an example for the CPU plugin:

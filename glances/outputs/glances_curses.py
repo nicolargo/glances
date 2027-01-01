@@ -25,17 +25,19 @@ from __future__ import annotations
 import curses
 import logging
 import os
+import textwrap
 import threading
 import time
 from collections.abc import Callable
 from dataclasses import dataclass, field, replace
+from datetime import datetime
 from itertools import zip_longest
 from typing import TYPE_CHECKING, Any, ClassVar
 
 import psutil
 
 from glances import __version__
-from glances.client import RemoteError, RemoteSource
+from glances.client import NotFound, RemoteError, RemoteSource
 from glances.filter import GlancesFilter
 from glances.outputs.curses_renderer import (
     HEADER_SLOT_RIGHT,
@@ -47,11 +49,14 @@ from glances.outputs.curses_renderer import (
     PluginBlock,
     Row,
     build_frame,
+    parse_left_menu,
     plan_right_column,
+    slot_for,
     with_truncation_counter,
 )
 from glances.plugins.processlist.render_curses import process_extra_rows, summarise
 from glances.processes import glances_processes, sort_processes_stats_list, sort_stats
+from glances.theme import tui_theme
 
 if TYPE_CHECKING:
     from glances.alerts import GlancesAlerts
@@ -124,6 +129,11 @@ STARTUP_HIDE_KEYS: dict[str, tuple[str, ...]] = {
 
 _COLOR_PAIRS: dict[ColorRole, int] = {}
 
+# DEC private mode 2026 (synchronized output), written to the fd curses uses.
+_STDOUT_FD = 1
+_SYNC_OUTPUT_BEGIN = b"\x1b[?2026h"
+_SYNC_OUTPUT_END = b"\x1b[?2026l"
+
 
 @dataclass
 class ViewState:
@@ -141,6 +151,7 @@ class ViewState:
     - ``programs=False`` — process list shows threads, not the per-program
       aggregation (hotkey ``j``).
     - ``show_help=False`` — the help overlay is hidden (hotkey ``h``).
+    - ``show_llm_report=False`` — the LLM report window is closed (hotkey ``H``).
     - ``hidden_plugins=set()`` — nothing hidden by the user (SHOW/HIDE keys).
     - ``cursor_position=0`` — the process list's first row (UP / DOWN).
     - ``extended=False`` — no extended stats block (hotkey ``e``).
@@ -161,6 +172,7 @@ class ViewState:
     process_short_name: bool = True
     programs: bool = False
     show_help: bool = False
+    show_llm_report: bool = False
     hidden_plugins: set[str] = field(default_factory=set)
     # Process-selection cursor (2.X-b): an index into the order the process
     # block is CURRENTLY DRAWING, not into the store's list and not a pid.
@@ -205,6 +217,65 @@ class ViewState:
 def _safe_curses_wrapper(fn):
     """`curses.wrapper` wrapper — separated so tests can monkeypatch it."""
     curses.wrapper(fn)
+
+
+def _llm_age(seconds: int) -> str:
+    """``25 s``, ``4 min``, ``2 h``, ``3 d``: how old a report is, in its largest unit."""
+    if seconds < 60:
+        return f"{seconds} s"
+    if seconds < 3600:
+        return f"{seconds // 60} min"
+    if seconds < 86400:
+        return f"{seconds // 3600} h"
+    return f"{seconds // 86400} d"
+
+
+def _llm_time(iso: Any) -> str | None:
+    """The local time of the stats a report describes: ``HH:MM:SS``, with the date when not today."""
+    try:
+        when = datetime.fromisoformat(iso).astimezone()
+    except (TypeError, ValueError):
+        return None
+    return when.strftime("%H:%M:%S" if when.date() == datetime.now().astimezone().date() else "%Y-%m-%d %H:%M")
+
+
+def llm_report_lines(state: dict[str, Any] | None, unicode_ok: bool = True) -> list[tuple[str, ColorRole]]:
+    """The LLM report window's lines, unwrapped: what the plugin's state says, then the report.
+
+    ``state`` is the llm_reporter payload (`PluginModel._payload`). While a
+    report is being written, the previous one is not shown: it no longer
+    describes the system. Otherwise the report comes with its time and age,
+    after the error of the last request, if any.
+    """
+    dots = "…" if unicode_ok else "..."
+    if not isinstance(state, dict):
+        return [("No report yet.", ColorRole.DEFAULT)]
+    model = state.get("model")
+    if state.get("state") == "starting":
+        return [(f"Waiting for the end of Glances' startup{dots}", ColorRole.HEADER)]
+    if state.get("state") == "generating":
+        return [(f"Generating the report{f' with {model}' if model else ''}{dots}", ColorRole.HEADER)]
+    lines: list[tuple[str, ColorRole]] = []
+    if state.get("error"):
+        lines.append((str(state["error"]), ColorRole.WARNING))
+    report = state.get("report")
+    if isinstance(report, str) and report:
+        heading = "Generated"
+        when = _llm_time(state.get("generated_at"))
+        if when:
+            heading += f" at {when}"
+        if isinstance(state.get("age"), int):
+            heading += f", {_llm_age(state['age'])} ago"
+        if model:
+            heading += f", by {model}"
+        lines.append((heading, ColorRole.HEADER))
+    available_in = state.get("available_in")
+    if isinstance(available_in, int) and available_in > 0:
+        lines.append((f"A new report can be requested in {available_in} s.", ColorRole.DEFAULT))
+    if isinstance(report, str) and report:
+        lines.append(("", ColorRole.DEFAULT))
+        lines += [(line, ColorRole.DEFAULT) for line in report.splitlines()]
+    return lines or [("No report yet.", ColorRole.DEFAULT)]
 
 
 class Tui(threading.Thread):
@@ -313,6 +384,11 @@ class Tui(threading.Thread):
             "action": "generate_graph",
             "group": "MISCELLANEOUS",
             "desc": "Generate graphs (--export graph)",
+        },
+        "H": {
+            "action": "llm_report",
+            "group": "MISCELLANEOUS",
+            "desc": "Request an AI health report",
         },
         "k": {
             "action": "kill_process",
@@ -469,6 +545,12 @@ class Tui(threading.Thread):
     # Guard-rail: a key-driven repaint happens at most once per this window —
     # instant when idle, coalesced under rapid key mashing.
     _MIN_KEY_REPAINT_INTERVAL = 1.0
+    # The command column's horizontal scroll gets its own, much shorter
+    # window: a held arrow auto-repeats at ~30 Hz, and at the 1 s guard-rail
+    # each visible step was a jump of ~30 characters. 25 frames/s reads as
+    # continuous motion while a frame (~10 ms at 200x60) still leaves the
+    # core mostly idle, and a slower machine still coalesces.
+    _MIN_SCROLL_REPAINT_INTERVAL = 0.04
     # Upper bound on a single blocking ``getch`` so an external ``stop()`` is
     # honoured promptly even when the next scheduled repaint is far off.
     _MAX_GETCH_BLOCK = 0.25
@@ -508,6 +590,7 @@ class Tui(threading.Thread):
         programs: bool = False,
         remote: RemoteSource | None = None,
         generate_graph: Callable[[], str] | None = None,
+        request_llm_report: Callable[[], Any] | None = None,
         disable_cursor: bool = False,
         arrow_keys_sort: bool = False,
     ) -> None:
@@ -529,6 +612,13 @@ class Tui(threading.Thread):
         self._client_filter = GlancesFilter()
         # `g` (v4 parity): the graph exporter's `request`, None when it is off.
         self._generate_graph = generate_graph
+        # `H`: asks the llm_reporter plugin for a report (`request_report`, or the
+        # server's in client mode) and returns its state. None when it is disabled.
+        self._request_llm_report = request_llm_report
+        # The state the last `H` returned, shown until the store holds a newer one
+        # (`_llm_report_state`); the window's vertical scroll.
+        self._llm_response: dict[str, Any] | None = None
+        self._llm_scroll = 0
         self.refresh_interval = refresh_interval
         # Fired once when the user quits the TUI via `q`/ESC, so the main
         # asyncio loop (uvicorn) can shut down too. Without this, closing
@@ -539,7 +629,7 @@ class Tui(threading.Thread):
         # light amber tuned for the dark backgrounds most terminals use;
         # ``light`` swaps to a dark amber for white backgrounds. A single
         # colour cannot clear 4.6:1 on both, hence the key.
-        self._theme = str(self.config.get("outputs", "theme", "dark")).strip().lower()
+        self._theme = tui_theme(self.config.get("outputs", "theme", "dark"))
         self._stop_event = threading.Event()
         # User-toggled view options (percpu / short-name / programs),
         # driven by the hotkey dispatch table. ``programs`` starts from the
@@ -571,10 +661,12 @@ class Tui(threading.Thread):
         self._view.diskio_iops = bool(diskio_iops)
         # -0 / --disable-irix seeds `0`.
         self._view.load_irix = bool(load_irix)
+        # `[outputs] left_menu`: custom left-sidebar plugin list and order (None = LEFT_SLOT).
+        self._left_menu = parse_left_menu(self.config.get("outputs", "left_menu", []))
         # -2 / -3 / -5 / --disable-process / --light: their keys, pressed once.
         for flag in startup_hidden_flags:
             for key in self._STARTUP_HIDE_KEYS.get(flag, ()):
-                self._view.hidden_plugins.update(self._HOTKEYS[key]["hide"])
+                self._view.hidden_plugins.update(self._hide_targets(self._HOTKEYS[key]["hide"]))
         # --disable-bold / --disable-bg (+ `[outputs] disable_bg`, v4
         # `glances_curses.py:226`): applied when the colours are initialised.
         # Each flag can only turn its feature OFF, whatever the file says.
@@ -642,12 +734,21 @@ class Tui(threading.Thread):
 
     # ----------------------------------------------------------- input
 
+    def _hide_targets(self, names: tuple[str, ...]) -> tuple[str, ...]:
+        if names is LEFT_SLOT and self._left_menu is not None:
+            registered_left = {name for name, _ in self.registry if slot_for(name) == "left"}
+            allowed = registered_left or frozenset(LEFT_SLOT)
+            return tuple(name for name in self._left_menu if name in allowed)
+        return names
+
     def _handle_key(self, key: int) -> str:
         """Dispatch a single keypress. Returns one of:
 
         - ``"quit"``    — ``q`` / ESC: the loop should shut down.
         - ``"changed"`` — a mapped key mutated the view state or sort key
           (the caller should repaint, rate-limited).
+        - ``"scrolled"`` — the command column scrolled: same as
+          ``"changed"``, on the short ``_MIN_SCROLL_REPAINT_INTERVAL``.
         - ``"repaint"`` — a help-overlay key (open / close / scroll) or a
           terminal resize (``curses.KEY_RESIZE``): the caller should repaint
           *immediately*, bypassing the key throttle (the help frame is static
@@ -673,6 +774,9 @@ class Tui(threading.Thread):
         # closing only — q / ESC / h close the help instead of quitting.
         if self._view.show_help:
             return self._handle_help_key(key)
+        # The LLM report window too: closing and scrolling only.
+        if self._view.show_llm_report:
+            return self._handle_llm_report_key(key)
 
         if key == 27:  # ESC always quits (not a printable hotkey).
             return "quit"
@@ -702,7 +806,9 @@ class Tui(threading.Thread):
             # its FIRST member, so a compound key (`f` → fs+folders) can never
             # land half-hidden however its members were toggled individually
             # beforehand.
-            names = action["hide"]
+            names = self._hide_targets(action["hide"])
+            if not names:
+                return "ignored"
             if names[0] in self._view.hidden_plugins:
                 self._view.hidden_plugins.difference_update(names)
             else:
@@ -716,7 +822,16 @@ class Tui(threading.Thread):
     # Verbs that need the terminal, so they are deferred to `_run_pending`
     # rather than executed in this pure function (design 5.4).
     _MODAL_VERBS = frozenset(
-        {"kill_process", "nice_increase", "nice_decrease", "extended", "edit_filter", "reset_minmax", "generate_graph"}
+        {
+            "kill_process",
+            "nice_increase",
+            "nice_decrease",
+            "extended",
+            "edit_filter",
+            "reset_minmax",
+            "generate_graph",
+            "llm_report",
+        }
     )
     # Of those, the ones that CHANGE the process. `e` only looks at it, which
     # is why it is allowed to look at Glances itself (`_selected_process`).
@@ -770,14 +885,14 @@ class Tui(threading.Thread):
             if self._view.command_offset == 0:
                 return "ignored"
             self._view.command_offset -= 1
-            return "changed"
+            return "scrolled"
         if verb == "command_right":
             # No ceiling: the longest argument string on screen is not known
             # until the frame is built, and clamping to it would make the key
             # stop working because of a row the user cannot see. Scrolling
             # past the end shows an empty column, which is self-correcting.
             self._view.command_offset += 1
-            return "changed"
+            return "scrolled"
         if verb == "refresh":
             # v4's `_handle_refresh` (`glances_curses.py:432-433`). Silent by
             # nature: nothing visible happens until the next collection cycle,
@@ -834,6 +949,70 @@ class Tui(threading.Thread):
             self._help_scroll = 0
             return "repaint"
         return "ignored"
+
+    def _handle_llm_report_key(self, key: int) -> str:
+        """Dispatch a keypress while the LLM report window is open.
+
+        Like the help overlay: ``H`` / ``q`` / ESC close it, the arrow, vim
+        and page keys scroll it (clamped in ``_paint_llm_report``).
+        """
+        if key in (ord("q"), 27, ord("H")):
+            self._view.show_llm_report = False
+            return "repaint"
+        steps = {
+            curses.KEY_DOWN: 1,
+            ord("j"): 1,
+            curses.KEY_UP: -1,
+            ord("k"): -1,
+            curses.KEY_NPAGE: self._HELP_PAGE_STEP,
+            curses.KEY_PPAGE: -self._HELP_PAGE_STEP,
+        }
+        if key in steps:
+            self._llm_scroll = max(0, self._llm_scroll + steps[key])
+            return "repaint"
+        if key == curses.KEY_HOME:
+            self._llm_scroll = 0
+            return "repaint"
+        return "ignored"
+
+    def _open_llm_report(self, stdscr) -> None:
+        """`H`: ask for a report, then open the window that follows it."""
+        if self._request_llm_report is None:
+            self._popup_info(
+                stdscr,
+                "The AI report is disabled.\n\nSet disable=False in the [llm_reporter]\nsection of glances.conf.",
+            )
+            return
+        try:
+            response = self._request_llm_report()
+        except NotFound:
+            self._popup_info(stdscr, "The AI report is disabled on the server.")
+            return
+        except RemoteError as e:
+            # The reason (an unreachable server, refused credentials...) can be wider
+            # than any popup, which is then not shown at all: it goes to the log.
+            logger.warning("TUI: the AI report request to the server failed: %s", e)
+            self._popup_info(stdscr, "The AI report request to the server failed:\nsee the Glances log.")
+            return
+        self._llm_response = response if isinstance(response, dict) else None
+        self._llm_scroll = 0
+        self._view.show_llm_report = True
+
+    def _llm_report_state(self) -> dict[str, Any] | None:
+        """The newer of the state `H` returned and the store's (by ``revision``); the store's on a tie.
+
+        The store lags a request by up to a refresh (the plugin publishes on its
+        tick, a client polls its server): without this, the window would show
+        the state from before the request for one refresh. On a tie, the store's
+        copy is the live one: its age moves on.
+        """
+        stored = self.store.get("llm_reporter")
+        candidates = [state for state in (stored, self._llm_response) if isinstance(state, dict)]
+        if not candidates:
+            return None
+        return max(
+            candidates, key=lambda state: state.get("revision") if isinstance(state.get("revision"), int) else -1
+        )
 
     # An escape sequence ncurses handed back unassembled, mapped to the key
     # it stands for. `\x1bOA` is what a terminal sends for Up in APPLICATION
@@ -931,9 +1110,10 @@ class Tui(threading.Thread):
     _POPUP_MIN_WIDTH = 60
 
     def _ordered_process_items(self, snapshot: dict[str, Any]) -> list[dict[str, Any]]:
-        """The process items in render order, filtered exactly as the
-        renderer filters them — so index *i* here is the row the renderer
-        draws at *i*."""
+        """The process items in render order, filtered exactly as the renderer filters them.
+
+        So index *i* here is the row the renderer draws at *i*.
+        """
         payload = snapshot.get(self._cursor_block_name())
         data = payload.get("data") if isinstance(payload, dict) else None
         if not isinstance(data, list):
@@ -1119,6 +1299,9 @@ class Tui(threading.Thread):
         if verb == "edit_filter":
             self._edit_filter(stdscr)
             return
+        if verb == "llm_report":
+            self._open_llm_report(stdscr)
+            return
         if verb == "generate_graph":
             if self._generate_graph is None:
                 self._popup_info(stdscr, "The graph export is off.\n\nStart Glances with --export graph.")
@@ -1190,7 +1373,8 @@ class Tui(threading.Thread):
             glances_processes.extended_process = None
         return None
 
-    _FILTER_PROMPT = "Process filter (regex, empty to clear): "
+    # Short enough for the popup (prompt, `_INPUT_FIELD`, borders) to fit in 80 columns.
+    _FILTER_PROMPT = "Filter (regex, empty to clear): "
     _FILTER_HELP = (
         "Examples:  python  |  .*python.*  |  name:.*nautilus.*\n           cmdline:.*glances.*  |  username:^root"
     )
@@ -1281,6 +1465,7 @@ class Tui(threading.Thread):
     # ^H, which some still do.
     _INPUT_SUBMIT = (ord("\n"), curses.KEY_ENTER, 10, 13)
     _INPUT_ERASE = (curses.KEY_BACKSPACE, 127, 8)
+    _INPUT_CLEAR = 21  # Ctrl-U
 
     def _popup_input(self, stdscr, message: str, value: str = "") -> str | None:
         """Ask for a line of text. Returns it, or None if the user cancelled.
@@ -1327,6 +1512,9 @@ class Tui(threading.Thread):
                     return None
                 if key in self._INPUT_SUBMIT:
                     return text
+                if key == self._INPUT_CLEAR:
+                    text = ""
+                    continue
                 if key in self._INPUT_ERASE:
                     text = text[:-1]
                     continue
@@ -1409,6 +1597,10 @@ class Tui(threading.Thread):
             # Seed so the first keypress is eligible for an instant repaint.
             last_change_paint = now - self._MIN_KEY_REPAINT_INTERVAL
             dirty = False
+            # Throttle window of the pending change: the strictest of the
+            # keys pressed since the last paint, so a scroll arrow cannot
+            # lift the guard-rail of another key queued with it.
+            change_interval = self._MIN_SCROLL_REPAINT_INTERVAL
             # Startup catch-up: the frame just painted was built *before* the
             # scheduler ran a single plugin update, so it carries headers and
             # no stats. Until every displayed plugin has published (or the
@@ -1422,7 +1614,7 @@ class Tui(threading.Thread):
             while not self._stop_event.is_set():
                 now = time.monotonic()
                 next_regular = last_paint + self.refresh_interval
-                next_change = last_change_paint + self._MIN_KEY_REPAINT_INTERVAL if dirty else float("inf")
+                next_change = last_change_paint + change_interval if dirty else float("inf")
                 block = max(0.0, min(min(next_regular, next_change) - now, self._MAX_GETCH_BLOCK))
                 if in_startup:
                     block = min(block, self._STARTUP_POLL_INTERVAL)
@@ -1457,7 +1649,11 @@ class Tui(threading.Thread):
                         last_change_paint = now - self._MIN_KEY_REPAINT_INTERVAL
                         dirty = False
                         continue
-                    if result == "changed":
+                    if result in ("changed", "scrolled"):
+                        if not dirty:
+                            change_interval = self._MIN_SCROLL_REPAINT_INTERVAL
+                        if result == "changed":
+                            change_interval = self._MIN_KEY_REPAINT_INTERVAL
                         dirty = True
                     # Loop back to recompute the block; a due (or rate-limited)
                     # repaint happens on the next timeout, not on every keystroke.
@@ -1466,7 +1662,9 @@ class Tui(threading.Thread):
                 # getch timed out — repaint only if a paint is actually due
                 # (a capped block may expire before the next paint is due).
                 now = time.monotonic()
-                regular_due, change_due = self._repaint_decision(now, last_paint, last_change_paint, dirty)
+                regular_due, change_due = self._repaint_decision(
+                    now, last_paint, last_change_paint, dirty, change_interval
+                )
                 data_due = in_startup and self.store.revision != last_revision
                 if regular_due or change_due or data_due:
                     last_revision = self.store.revision
@@ -1504,24 +1702,28 @@ class Tui(threading.Thread):
         return all(name in published for name, _ in self.registry)
 
     def _repaint_decision(
-        self, now: float, last_paint: float, last_change_paint: float, dirty: bool
+        self, now: float, last_paint: float, last_change_paint: float, dirty: bool, interval: float | None = None
     ) -> tuple[bool, bool]:
         """Return ``(regular_due, change_due)`` for the repaint policy. Pure.
 
         - ``regular_due``: the periodic ``refresh_interval`` cadence elapsed.
         - ``change_due``: a pending key change exists AND at least
           ``_MIN_KEY_REPAINT_INTERVAL`` has passed since the last key-driven
-          repaint (the once-per-second guard-rail).
+          repaint (the once-per-second guard-rail), or ``interval`` when
+          the pending change asks for a shorter one (command scroll).
         """
+        if interval is None:
+            interval = self._MIN_KEY_REPAINT_INTERVAL
         regular_due = (now - last_paint) >= self.refresh_interval
-        change_due = dirty and (now - last_change_paint) >= self._MIN_KEY_REPAINT_INTERVAL
+        change_due = dirty and (now - last_change_paint) >= interval
         return regular_due, change_due
 
     def _repaint(self, stdscr) -> None:
         """Build the current frame and paint it to the terminal.
 
         When the help overlay is open it fully replaces the stats frame
-        (mirrors v4, where ``help_tag`` swaps the whole screen)."""
+        (mirrors v4, where ``help_tag`` swaps the whole screen).
+        """
         if self._view.show_help:
             self._paint_help(stdscr)
         else:
@@ -1529,7 +1731,19 @@ class Tui(threading.Thread):
             frame = self._build_fitted_frame(max_x, max_y)
             self._note_cursor_bound(frame)
             self._paint(stdscr, frame)
-        stdscr.refresh()
+            if self._view.show_llm_report:
+                self._paint_llm_report(stdscr)
+        # ncurses emits a frame as many small writes and, when process rows
+        # reorder, scrolls whole screen rows before repairing them: a terminal
+        # drawing mid-frame shows ghost lines. Synchronized output makes it
+        # hold the display until the frame is complete; terminals without
+        # the mode ignore the sequences. curses has nothing buffered outside
+        # `refresh()`, so raw writes to its fd bracket the frame exactly.
+        os.write(_STDOUT_FD, _SYNC_OUTPUT_BEGIN)
+        try:
+            stdscr.refresh()
+        finally:
+            os.write(_STDOUT_FD, _SYNC_OUTPUT_END)
 
     # Name of the process block the cursor addresses, per view mode. `j`
     # swaps which of the two is in the frame (`_frame_for_view`), and the
@@ -1643,10 +1857,11 @@ class Tui(threading.Thread):
         )
 
     def _live_snapshot(self) -> dict[str, Any]:
-        """The store snapshot, process collections re-sorted by the engine's
-        *current* sort key so a key change is reflected on the very next
-        repaint, without waiting for the engine's next update cycle to
-        re-sort the store, then narrowed by the client-mode filter.
+        """The store snapshot, re-sorted and narrowed by the client-mode filter.
+
+        Process collections are re-sorted by the engine's *current* sort key so a key change is reflected on
+        the very next repaint, without waiting for the engine's next update cycle to re-sort the store. The
+        client-mode filter is applied last.
 
         Inside a fit (`_build_fitted_frame`) it is computed once and reused by
         every rebuild, as long as neither the store nor the sort changed.
@@ -1819,16 +2034,19 @@ class Tui(threading.Thread):
         return frame
 
     # RIGHT-column blocks whose height the vertical budget controls. Anything
-    # else in the column (currently `processcount`) is non-elastic.
+    # else in the column (currently `processcount`) is non-elastic. `amps`
+    # stays listed so it is kept out of static_heights (it is passed as
+    # amps_height), even though the budget no longer truncates it.
     _ELASTIC_RIGHT = frozenset({"vms", "containers", "processlist", "programlist", "alert", "amps"})
 
     def _fit_right_column(self, view: dict[str, Any], frame: Frame, max_y: int) -> Frame:
-        """Give each RIGHT-column block the number of rows the terminal height
-        allows, then rebuild once if that changes anything.
+        """Give each RIGHT-column block the number of rows the terminal height allows.
+
+        Rebuilds once if that changes anything.
 
         Mirrors ``_fit_right_width`` on the vertical axis: the plan is
-        computed by the pure ``plan_right_column`` solver from the real item
-        counts (``PluginBlock.data_count``), so a single rebuild settles it.
+        computed by the pure ``plan_right_column`` solver from the displayable item
+        counts (capped by ``max_display``) (``PluginBlock.data_count``), so a single rebuild settles it.
         """
         _, body_height = self._body_geometry(frame, max_y)
         if body_height <= 0:
@@ -1850,7 +2068,7 @@ class Tui(threading.Thread):
             n_vms=count("vms"),
             n_containers=count("containers"),
             n_processes=n_processes,
-            n_alerts=count("alert"),
+            n_alerts=count("alert") if "alert" in by_name else None,
             n_ongoing=by_name["alert"].data_pinned if "alert" in by_name else 0,
             # The `e` block and the filtered summary sit inside the process
             # block but cost rows the solver's "one line per data row" model
@@ -1864,7 +2082,7 @@ class Tui(threading.Thread):
         # the item count renders exactly the same block, and rebuilding for
         # that would cost one extra frame on every single cycle.
         def effective(budget: dict[str, int], name: str) -> int:
-            available = count(name) if name != "amps" else (by_name["amps"].height if "amps" in by_name else 0)
+            available = count(name)
             quota = budget.get(name)
             return available if quota is None else min(available, quota)
 
@@ -1880,13 +2098,13 @@ class Tui(threading.Thread):
     _LIVE_SORT_PLUGINS = ("processlist", "programlist")
 
     def _apply_live_sort(self, snapshot: dict[str, Any]) -> None:
-        """Re-sort process collections in-place on the *snapshot* by the
-        engine's current sort key.
+        """Re-sort process collections in-place on the *snapshot* by the engine's current sort key.
 
         ``store.as_dict()`` is a shallow copy — the payload objects are shared
         with the store. We therefore never mutate a payload: we replace the
         snapshot's entry with a fresh dict holding a freshly sorted list
-        (``sort_stats`` returns a new list), leaving the store untouched."""
+        (``sort_stats`` returns a new list), leaving the store untouched.
+        """
         key = getattr(glances_processes, "sort_key", None)
         if not key:
             return
@@ -1925,7 +2143,8 @@ class Tui(threading.Thread):
 
         Carries the boolean switches plus the engine's current sort key /
         auto-sort flag (read back here so the processlist renderer can mark
-        the active sort column without importing the engine itself)."""
+        the active sort column without importing the engine itself).
+        """
         return {
             "process_short_name": self._view.process_short_name,
             "programs": self._view.programs,
@@ -1939,11 +2158,11 @@ class Tui(threading.Thread):
 
     # Pre-fit row budget: a cost bound only. The vertical fit pass replaces it
     # with the exact, height-driven budget — but without it the first frame of
-    # every cycle would render every process and every container just to throw
-    # the rows away.
+    # every cycle would render every process just to throw the rows away.
+    # vms and containers are deliberately absent: the plan never caps them
+    # (spec 4.1), so a pre-fit cap would make the fit pass rebuild the frame
+    # every cycle on a host with many containers.
     _PREFIT_ROW_BUDGET = {
-        "vms": 10,
-        "containers": 10,
         "processlist": 20,
         "programlist": 20,
         "alert": 10,
@@ -1956,7 +2175,8 @@ class Tui(threading.Thread):
         quicklook keys consumed by ``build_frame`` (``full_quicklook``
         hides TOP siblings) and the quicklook renderer (``percpu`` draws
         per-core bars, ``quicklook_width`` sizes them). ``max_x`` is the
-        terminal width, known only at paint time."""
+        terminal width, known only at paint time.
+        """
         view = self._render_view()
         if self._remote is not None:
             view["client_status"], view["client_host"], view["client_last_update"] = self._remote.status()
@@ -1997,6 +2217,8 @@ class Tui(threading.Thread):
         # cannot be a back door onto the live ViewState (the fit loops copy
         # and mutate `view` freely).
         view["user_hidden"] = frozenset(self._view.hidden_plugins)
+        if self._left_menu is not None:
+            view["left_menu"] = self._left_menu
         # Full mode: bars span (almost) the whole width; compact: a column.
         view["quicklook_width"] = max(20, max_x - 8) if self._full_quicklook else self._QUICKLOOK_COMPACT_WIDTH
         view["row_budget"] = dict(self._PREFIT_ROW_BUDGET)
@@ -2071,8 +2293,9 @@ class Tui(threading.Thread):
 
     @staticmethod
     def _sidebar_split(frame: Frame, max_x: int) -> int:
-        """Width allocated to the left sidebar — bounded like v4
-        (`_left_sidebar_min_width=23`, `_left_sidebar_max_width=34`).
+        """Width allocated to the left sidebar.
+
+        Bounded like v4 (`_left_sidebar_min_width=23`, `_left_sidebar_max_width=34`).
 
         An EMPTY left column takes no width at all. v4's minimum is a floor
         for a column that HAS content, not a reservation: without this guard
@@ -2104,12 +2327,12 @@ class Tui(threading.Thread):
     _HEADER_GAP = 3
 
     def _paint_header(self, stdscr, blocks: list[PluginBlock], y0: int, max_x: int) -> int:
-        """Paint the header line (v4 parity): the blocks of `HEADER_SLOT_LEFT`
-        packed from the left edge, the blocks of `HEADER_SLOT_RIGHT`
-        right-aligned as one group (v4 paints `system … ip … uptime` this way,
-        `glances_curses.py` `__display_top`; v5 appends `now` at the far right).
-        Returns the header height (0 when empty, else the tallest block
-        painted — normally 1).
+        """Paint the header line (v4 parity).
+
+        The blocks of `HEADER_SLOT_LEFT` are packed from the left edge, the blocks of `HEADER_SLOT_RIGHT`
+        right-aligned as one group (v4 paints `system … ip … uptime` this way, `glances_curses.py`
+        `__display_top`; v5 appends `now` at the far right). Returns the header height (0 when empty, else
+        the tallest block painted — normally 1).
 
         The layout is generic (not ip- or now-specific): slot membership and
         order are owned by `HEADER_SLOT_*`; this painter just lays out whatever
@@ -2150,8 +2373,9 @@ class Tui(threading.Thread):
         return height
 
     def _paint_top_row(self, stdscr, blocks: list[PluginBlock], y0: int, max_x: int) -> int:
-        """Paint TOP blocks side-by-side. Returns the height of the row
-        (the tallest block painted).
+        """Paint TOP blocks side-by-side.
+
+        Returns the height of the row (the tallest block painted).
 
         Distribution rule (v4 fidelity):
         - first block flush-left (x=0),
@@ -2203,8 +2427,7 @@ class Tui(threading.Thread):
         return [base + (1 if i < extra else 0) for i in range(n_gaps)]
 
     def _paint_sidebar(self, stdscr, blocks: list[PluginBlock], y0: int, x0: int, width: int, height: int) -> None:
-        """Stack blocks vertically; each block separated by one empty line
-        (v4 sidebar parity)."""
+        """Stack blocks vertically; each block separated by one empty line (v4 sidebar parity)."""
         if width <= 0 or height <= 0:
             return
         y = y0
@@ -2285,9 +2508,11 @@ class Tui(threading.Thread):
         return min(widest, width) if fit_to_term else widest
 
     def _paint_row(self, stdscr, row: Row, y: int, x0: int, width: int) -> int:
-        """Paint a single row's cells. One space separates adjacent cells,
-        except a ``glue`` cell which is painted flush against the previous
-        one (no separator). Returns width consumed."""
+        """Paint a single row's cells.
+
+        One space separates adjacent cells, except a ``glue`` cell which is painted flush against the
+        previous one (no separator). Returns width consumed.
+        """
         x = x0
         limit = x0 + width
         for i, cell in enumerate(row.cells):
@@ -2369,7 +2594,8 @@ class Tui(threading.Thread):
 
         v5 reads at most one file (``GlancesConfig.loaded_sources``).
         Wrapped defensively: the help overlay must never crash on a config
-        object that lacks the attribute (e.g. a test stub)."""
+        object that lacks the attribute (e.g. a test stub).
+        """
         try:
             sources = self.config.loaded_sources
         except Exception:
@@ -2383,7 +2609,8 @@ class Tui(threading.Thread):
 
         Each sample word carries the real ``ColorRole`` / decoration so the
         user sees exactly what each colour means on their terminal (v4's
-        "Colors binding" section, adapted to v5's smaller palette)."""
+        "Colors binding" section, adapted to v5's smaller palette).
+        """
         levels = Row(
             cells=[
                 Cell(text="OK", color=ColorRole.OK),
@@ -2452,9 +2679,10 @@ class Tui(threading.Thread):
         return rows, col_w
 
     def _paint_help(self, stdscr) -> None:
-        """Paint the help overlay: title, then a scrollable document holding
-        the config path, the two-column key list, the doc link and the colour
-        legend.
+        """Paint the help overlay.
+
+        Title, then a scrollable document holding the config path, the two-column key list, the doc link and
+        the colour legend.
 
         Mirrors v4's help, then improves on it: the key list is generated from
         the dispatch table (exhaustive) and, when the whole document does not
@@ -2499,6 +2727,57 @@ class Tui(threading.Thread):
 
         if max_scroll > 0:
             self._paint_help_footer(stdscr, max_y - 1, max_x, start, body_h, total, max_scroll)
+
+    # The LLM report window: at most this wide, and not drawn at all narrower than
+    # the minimum (the stats stay alone on screen).
+    _LLM_REPORT_MAX_WIDTH = 100
+    _LLM_REPORT_MIN_WIDTH = 30
+
+    def _paint_llm_report(self, stdscr) -> None:
+        """Paint the LLM report window, centred over the stats frame just painted.
+
+        A bordered box as tall as its text, up to the terminal's height; the
+        text (state lines, then the report, wrapped) scrolls inside it, with
+        the help overlay's keys. Repainted on every refresh, so it follows the
+        state: "Generating…", then the report.
+        """
+        max_y, max_x = stdscr.getmaxyx()
+        width = min(max_x - 4, self._LLM_REPORT_MAX_WIDTH)
+        if width < self._LLM_REPORT_MIN_WIDTH or max_y < 5:
+            return
+        text_w = width - 4
+        rows = [
+            Row(cells=[Cell(text=part, color=role)])
+            for text, role in llm_report_lines(self._llm_report_state(), self._unicode)
+            for part in (textwrap.wrap(text, text_w, replace_whitespace=False) or [""])
+        ]
+        height = min(max_y - 2, len(rows) + 2)
+        body_h = height - 2
+        max_scroll = max(0, len(rows) - body_h)
+        self._llm_scroll = max(0, min(self._llm_scroll, max_scroll))
+        start = self._llm_scroll
+        try:
+            win = stdscr.derwin(height, width, (max_y - height) // 2, (max_x - width) // 2)
+            win.erase()
+            win.border()
+        except curses.error:  # pragma: no cover — terminal-dependent
+            return
+        title = f" AI report {'·' if self._unicode else '-'} H/q/Esc to close "
+        try:
+            win.addnstr(0, 2, title, width - 4, curses.A_BOLD if _STYLE["bold"] else 0)
+        except curses.error:
+            pass
+        for i, row in enumerate(rows[start : start + body_h]):
+            self._paint_row(win, row, 1 + i, 2, text_w)
+        if max_scroll > 0:
+            arrow = "↓" if start == 0 else "↑" if start >= max_scroll else "↑↓"
+            if not self._unicode:
+                arrow = "v" if start == 0 else "^" if start >= max_scroll else "^v"
+            footer = f" {arrow} {start + 1}-{min(start + body_h, len(rows))}/{len(rows)} "
+            try:
+                win.addnstr(height - 1, max(2, width - 2 - len(footer)), footer, width - 4)
+            except curses.error:
+                pass
 
     @staticmethod
     def _paint_help_footer(stdscr, y: int, max_x: int, start: int, body_h: int, total: int, max_scroll: int) -> None:

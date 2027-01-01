@@ -19,10 +19,10 @@ TL;DR
     >>> from glances import api
     >>> gl = api.GlancesAPI()
     >>> gl.cpu
-    {'cpucore': 4,
+    {'cpucore': 16,
      'ctx_switches': 0.0,
      'guest': 0.0,
-     'idle': 64.7,
+     'idle': 86.3,
      'interrupts': 0.0,
      'iowait': 0.0,
      'irq': 0.0,
@@ -30,30 +30,30 @@ TL;DR
      'soft_interrupts': 0.0,
      'steal': 0.0,
      'syscalls': 0.0,
-     'system': 5.9,
-     'time_since_update': 0.07694467100009206,
-     'total': 35.3,
-     'user': 29.4}
+     'system': 2.9,
+     'time_since_update': 0.4371658079980989,
+     'total': 13.7,
+     'user': 10.8}
     >>> gl.cpu["total"]
-    35.3
+    13.7
     >>> gl.mem["used"]
-    914624512
+    8816857088
     >>> gl.auto_unit(gl.mem["used"])
-    '872M'
+    '8.21G'
     >>> gl.network.keys()
-    ['eth0']
-    >>> gl.network["eth0"]
-    {'bytes_recv': 10149.496791124793,
-     'bytes_recv_cumul': 232524860,
-     'bytes_sent': 944.805060950968,
-     'bytes_sent_cumul': 242831957,
+    ['wlp0s20f3', 'tailscale0']
+    >>> gl.network["wlp0s20f3"]
+    {'bytes_recv': 454.6156976096096,
+     'bytes_recv_cumul': 4183973550,
+     'bytes_sent': 553.4451970899595,
+     'bytes_sent_cumul': 127230354,
      'bytes_speed_rate_per_sec': 0.0,
      'dropped_in': 0.0,
      'dropped_out': 0.0,
      'errors_in': 0.0,
      'errors_out': 0.0,
      'hidden': False,
-     'interface_name': 'eth0',
+     'interface_name': 'wlp0s20f3',
      'is_up': True}
 
 On demand, or in the background
@@ -129,7 +129,7 @@ Glances amps
      'regex': True,
      'result': None,
      'result_float': None,
-     'timer': 0.09551787376403809}
+     'timer': 0.48745274543762207}
 
 Amps fields:
 
@@ -183,7 +183,7 @@ Glances core
 .. code-block:: python
 
     >>> gl.core
-    {'log': 4, 'phys': 4, 'time_since_update': 0.08141684400015947}
+    {'log': 16, 'phys': 10, 'time_since_update': 0.4415473690023646}
 
 Core fields:
 
@@ -196,10 +196,10 @@ Glances cpu
 .. code-block:: python
 
     >>> gl.cpu
-    {'cpucore': 4,
+    {'cpucore': 16,
      'ctx_switches': 0.0,
      'guest': 0.0,
-     'idle': 64.7,
+     'idle': 86.3,
      'interrupts': 0.0,
      'iowait': 0.0,
      'irq': 0.0,
@@ -207,14 +207,14 @@ Glances cpu
      'soft_interrupts': 0.0,
      'steal': 0.0,
      'syscalls': 0.0,
-     'system': 5.9,
-     'time_since_update': 0.07694467100009206,
-     'total': 35.3,
-     'user': 29.4}
+     'system': 2.9,
+     'time_since_update': 0.4371658079980989,
+     'total': 13.7,
+     'user': 10.8}
 
 Cpu fields:
 
-* ``total``: Sum of all CPU percentages (except idle). (unit is *percent*)
+* ``total``: Sum of all CPU percentages (except idle and iowait). (unit is *percent*)
 * ``system``: Percent time spent in kernel space. System CPU time is the time spent running code in the operating system kernel. (unit is *percent*)
 * ``user``: Percent time spent in user space. User CPU time is the time spent on the processor running the program's code (or code in libraries). (unit is *percent*)
 * ``iowait``: (Linux) Percent time spent by the CPU waiting for I/O operations to complete. (unit is *percent*)
@@ -249,22 +249,22 @@ Glances diskio
 .. code-block:: python
 
     >>> gl.diskio.keys()
-    ['vda', 'vdb', 'vdc', 'vdd', 'vde', 'vdf', 'zram0']
-    >>> gl.diskio['vda']
-    {'disk_name': 'vda',
+    ['nvme0n1', 'nvme0n1p1', 'nvme0n1p2', 'nvme0n1p3', 'dm-0', 'dm-1']
+    >>> gl.diskio['nvme0n1']
+    {'disk_name': 'nvme0n1',
      'hidden': False,
-     'read_bytes': 0.0,
-     'read_bytes_cumul': 1223902208,
-     'read_count': 0.0,
-     'read_count_cumul': 54966,
+     'read_bytes': 445066.35799167765,
+     'read_bytes_cumul': 33496173568,
+     'read_count': 63.38428763716112,
+     'read_count_cumul': 2116890,
      'read_latency': 0,
-     'read_time': 0.0,
-     'write_bytes': 0.0,
-     'write_bytes_cumul': 1698881536,
-     'write_count': 0.0,
-     'write_count_cumul': 32907,
+     'read_time': 4.52744911694008,
+     'write_bytes': 18099365.22499489,
+     'write_bytes_cumul': 36779533312,
+     'write_count': 541.0301694743396,
+     'write_count_cumul': 3040591,
      'write_latency': 0,
-     'write_time': 0.0}
+     'write_time': 192.4165874699534}
 
 Diskio fields:
 
@@ -306,17 +306,16 @@ Glances fs
 .. code-block:: python
 
     >>> gl.fs.keys()
-    ['/', '/opt/rclone', '/opt/claude-code', '/opt/env-runner',
-     '/mnt/skills/public', '/mnt/skills/examples']
+    ['/']
     >>> gl.fs['/']
-    {'device_name': '/dev/vda',
-     'free': 29795254272,
+    {'device_name': '/dev/mapper/ubuntu--vg-ubuntu--lv',
+     'free': 420014768128,
      'fs_type': 'ext4',
      'mnt_point': '/',
-     'options': 'rw,relatime,discard,no_prefetch_block_bitmaps,resv_strict,resuid=65534,resgid=65534',
-     'percent': 27.6,
-     'size': 270553174016,
-     'used': 11338821632}
+     'options': 'rw,relatime',
+     'percent': 55.9,
+     'size': 1003736440832,
+     'used': 532659167232}
 
 Fs fields:
 
@@ -342,7 +341,15 @@ Glances gpu
 .. code-block:: python
 
     >>> gl.gpu.keys()
-    []
+    ['intel0', 'intel1']
+    >>> gl.gpu['intel0']
+    {'fan_speed': None,
+     'gpu_id': 'intel0',
+     'hide_temperature': True,
+     'mem': 5,
+     'name': 'UHD Graphics',
+     'proc': 0,
+     'temperature': None}
 
 Gpu fields:
 
@@ -351,6 +358,7 @@ Gpu fields:
 * ``proc``: GPU processor consumption. (unit is *percent*)
 * ``mem``: GPU memory consumption. (unit is *percent*)
 * ``temperature``: GPU temperature. (unit is *celsius*)
+* ``hide_temperature``: Display hint: the temperature is not shown for this card (already in sensors, or [gpu] hide\_temperature). (unit is *bool*)
 * ``fan_speed``: GPU fan speed. (unit is *percent*)
 
 Gpu limits:
@@ -368,10 +376,10 @@ Glances ip
 .. code-block:: python
 
     >>> gl.ip
-    {'address': '192.0.2.2',
+    {'address': '192.168.1.44',
      'mask': '255.255.255.0',
      'mask_cidr': 24,
-     'time_since_update': 0.08423473499988177}
+     'time_since_update': 0.4252620829938678}
 
 Ip fields:
 
@@ -388,11 +396,11 @@ Glances load
 .. code-block:: python
 
     >>> gl.load
-    {'cpucore': 4,
-     'min1': 0.85791015625,
-     'min15': 1.087890625,
-     'min5': 1.34228515625,
-     'time_since_update': 0.084564071999921}
+    {'cpucore': 16,
+     'min1': 0.74072265625,
+     'min15': 0.8046875,
+     'min5': 0.78466796875,
+     'time_since_update': 0.4254840669964324}
 
 Load fields:
 
@@ -415,18 +423,18 @@ Glances mem
 .. code-block:: python
 
     >>> gl.mem
-    {'active': 1285890048,
-     'available': 15960305664,
-     'buffers': 297066496,
-     'cached': 2069483520,
-     'free': 13895008256,
-     'inactive': 1408208896,
-     'percent': 5.4,
-     'shared': 14733312,
-     'slab': 168710144,
-     'time_since_update': 0.07441861000006611,
-     'total': 16874930176,
-     'used': 914624512}
+    {'active': 7627272192,
+     'available': 7063195648,
+     'buffers': 241098752,
+     'cached': 5897338624,
+     'free': 891711488,
+     'inactive': 4409290752,
+     'percent': 55.5,
+     'shared': 855396352,
+     'slab': 2024898560,
+     'time_since_update': 0.4071372589969542,
+     'total': 15880052736,
+     'used': 8816857088}
 
 Mem fields:
 
@@ -456,13 +464,13 @@ Glances memswap
 .. code-block:: python
 
     >>> gl.memswap
-    {'free': 0,
-     'percent': 0.0,
+    {'free': 2409205760,
+     'percent': 43.9,
      'sin': 0.0,
      'sout': 0.0,
-     'time_since_update': 0.08488404099989566,
-     'total': 0,
-     'used': 0}
+     'time_since_update': 0.42537473399715964,
+     'total': 4294963200,
+     'used': 1885757440}
 
 Memswap fields:
 
@@ -486,19 +494,19 @@ Glances network
 .. code-block:: python
 
     >>> gl.network.keys()
-    ['eth0']
-    >>> gl.network['eth0']
-    {'bytes_recv': 10149.496791124793,
-     'bytes_recv_cumul': 232524860,
-     'bytes_sent': 944.805060950968,
-     'bytes_sent_cumul': 242831957,
+    ['wlp0s20f3', 'tailscale0']
+    >>> gl.network['wlp0s20f3']
+    {'bytes_recv': 454.6156976096096,
+     'bytes_recv_cumul': 4183973550,
+     'bytes_sent': 553.4451970899595,
+     'bytes_sent_cumul': 127230354,
      'bytes_speed_rate_per_sec': 0.0,
      'dropped_in': 0.0,
      'dropped_out': 0.0,
      'errors_in': 0.0,
      'errors_out': 0.0,
      'hidden': False,
-     'interface_name': 'eth0',
+     'interface_name': 'wlp0s20f3',
      'is_up': True}
 
 Network fields:
@@ -531,9 +539,9 @@ Glances now
 .. code-block:: python
 
     >>> gl.now
-    {'custom': '2026-10-11 15:21:44 UTC',
-     'iso': '2026-10-11T15:21:44+00:00',
-     'time_since_update': 0.0831626059998598}
+    {'custom': '2026-12-24 18:13:07 CET',
+     'iso': '2026-12-24T18:13:07+01:00',
+     'time_since_update': 0.42455504900135566}
 
 Now fields:
 
@@ -546,25 +554,25 @@ Glances percpu
 .. code-block:: python
 
     >>> gl.percpu.keys()
-    [0, 1, 2, 3]
+    [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15]
     >>> gl.percpu[0]
     {'cpu_number': 0,
      'guest': 0.0,
      'guest_nice': 0.0,
-     'idle': 75.0,
+     'idle': 81.8,
      'iowait': 0.0,
      'irq': 0.0,
      'nice': 0.0,
      'softirq': 0.0,
      'steal': 0.0,
-     'system': 0.0,
-     'total': 25.0,
-     'user': 25.0}
+     'system': 9.1,
+     'total': 18.2,
+     'user': 9.1}
 
 Percpu fields:
 
 * ``cpu_number``: CPU core number (zero-based logical core index). (unit is *number*)
-* ``total``: Sum of CPU percentages (except idle) for this core. (unit is *percent*)
+* ``total``: Sum of CPU percentages (except idle and iowait) for this core. (unit is *percent*)
 * ``system``: Percent time spent in kernel space on this core. System CPU time is the time spent running code in the operating system kernel. (unit is *percent*)
 * ``user``: Percent time spent in user space on this core. User CPU time is the time spent on the processor running the program's code. (unit is *percent*)
 * ``idle``: Percent time this core was idle. (unit is *percent*)
@@ -598,12 +606,12 @@ Glances ports
     ['port_0']
     >>> gl.ports['port_0']
     {'description': 'DefaultGateway',
-     'host': '192.0.2.1',
+     'host': '192.168.1.254',
      'indice': 'port_0',
      'port': 0,
      'refresh': 30,
      'rtt_warning': None,
-     'status': None,
+     'status': 0.004057,
      'timeout': 3}
 
 Ports fields:
@@ -626,13 +634,13 @@ Glances processcount
 
     >>> gl.processcount
     {'auto_sort': True,
-     'pid_max': 32768,
-     'running': 1,
-     'sleeping': 36,
+     'pid_max': 4194304,
+     'running': 0,
+     'sleeping': 328,
      'sort_key': 'cpu_percent',
-     'thread': 128,
-     'time_since_update': 0.04919852599959995,
-     'total': 85}
+     'thread': 1904,
+     'time_since_update': 0.4017245169961825,
+     'total': 489}
 
 Processcount fields:
 
@@ -650,42 +658,71 @@ Glances processlist
 .. code-block:: python
 
     >>> gl.processlist.keys()
-    [27399, 27382, 120, 87, 27380, 1, 82, 27381, 83, 2, 3, 4, 5, 6, 7, 8, 10, 13,
-     14, 15, 16, 17, 18, 19, 20, 21, 22, 24, 25, 26, 27, 28, 29, 30, 31, 32, 34, 35,
-     36, 37, 38, 39, 40, 41, 42, 44, 46, 47, 48, 49, 50, 51, 52, 53, 54, 55, 56, 57,
-     58, 59, 60, 61, 62, 63, 64, 67, 68, 69, 76, 77, 79, 80, 4530, 5452, 7996, 9314,
-     11797, 17198, 19363, 21777, 21874, 22156, 23044, 26236, 28559]
-    >>> gl.processlist[27399]
-    {'cmdline': ['/tmp/claude-0/-home-user-glances/e9f514df-ce0c-51e4-ae2a-cfc1eafb2ab6/scratchpad/venv/bin/python',
-                 '-m',
-                 'glances.api_doc',
-                 '-C',
-                 'conf/glances.conf'],
-     'cpu_num': 2,
-     'cpu_percent': 80.8,
-     'cpu_times': {'children_system': 0.01,
-                   'children_user': 0.0,
+    [10180, 542822, 11426, 128, 415833, 523554, 178672, 12451, 12040, 12032, 441145,
+     518297, 3614, 8280, 10621, 416453, 12053, 13560, 416948, 10618, 538249, 416203,
+     538809, 542689, 541710, 478231, 10630, 542788, 501702, 4241, 534581, 534678,
+     535719, 3615, 10104, 3297, 8703, 8679, 12022, 416656, 635, 10582, 416549, 8449,
+     8360, 8537, 368432, 9705, 8462, 3627, 8613, 7702, 9680, 3426, 3600, 1, 7696,
+     8373, 4273, 4262, 7709, 9952, 8406, 3326, 9676, 3280, 10703, 10566, 8744, 8636,
+     8594, 8352, 368352, 416631, 9730, 8405, 7646, 3649, 478362, 8780, 3616, 3549,
+     8420, 3430, 415869, 416645, 416632, 7700, 9668, 706, 8263, 8408, 7371, 4403,
+     3256, 533616, 9504, 540685, 8398, 8396, 68192, 8476, 3547, 8564, 682, 8695,
+     3334, 3329, 8394, 8443, 8395, 3267, 8453, 416263, 534839, 8633, 8393, 3301,
+     8460, 7896, 4278, 473607, 8765, 3548, 8320, 8254, 8632, 8602, 8435, 3303, 7818,
+     8411, 3319, 8851, 8329, 8403, 8260, 368423, 8592, 8828, 7695, 4209, 8840,
+     10287, 8237, 8413, 8361, 7822, 8835, 3255, 7869, 10960, 13038, 3321, 676, 8238,
+     8239, 679, 8327, 68834, 24340, 68741, 416663, 7701, 68839, 68495, 56817, 3261,
+     542784, 417625, 7705, 4866, 3294, 3063, 3073, 4269, 7674, 542787, 4267, 7829,
+     4514, 4282, 10194, 4136, 4271, 24341, 10402, 316573, 316824, 4515, 316574,
+     316403, 316401, 2, 3, 4, 5, 6, 7, 8, 10, 13, 14, 15, 16, 17, 18, 19, 20, 21,
+     22, 23, 24, 25, 27, 28, 29, 30, 31, 33, 34, 35, 36, 37, 39, 40, 41, 42, 43, 45,
+     46, 47, 48, 49, 51, 52, 53, 54, 55, 57, 58, 59, 60, 61, 63, 64, 65, 66, 67, 69,
+     70, 71, 72, 73, 75, 76, 77, 78, 79, 81, 82, 83, 84, 85, 87, 88, 89, 90, 91, 93,
+     94, 95, 96, 97, 99, 100, 101, 102, 103, 105, 106, 107, 108, 109, 111, 112, 113,
+     114, 115, 116, 117, 118, 121, 122, 123, 124, 125, 126, 127, 133, 134, 135, 136,
+     137, 138, 139, 140, 141, 143, 144, 145, 146, 147, 148, 152, 155, 156, 157, 158,
+     175, 260, 263, 266, 267, 268, 269, 275, 319, 320, 324, 485, 486, 487, 488, 497,
+     524, 525, 527, 528, 535, 537, 555, 558, 559, 665, 666, 667, 678, 710, 711, 712,
+     713, 842, 947, 948, 1115, 1128, 1159, 1160, 1161, 1163, 1170, 1171, 1268, 1338,
+     1339, 1340, 1341, 1342, 1343, 1344, 1345, 1346, 1347, 1348, 1349, 1350, 1351,
+     1352, 1353, 1686, 1708, 1737, 1845, 2127, 2319, 2320, 2321, 2322, 2323, 2324,
+     2325, 2326, 2327, 2328, 2329, 2330, 2331, 2332, 2333, 2334, 2335, 2336, 2337,
+     2426, 4358, 4492, 4493, 4494, 4495, 4496, 4497, 4498, 4500, 4501, 4502, 4503,
+     4504, 4505, 4506, 4507, 4508, 5368, 68515, 317209, 408245, 446368, 465880,
+     466535, 467659, 468319, 468482, 473317, 484000, 484150, 484898, 485246, 485282,
+     489568, 490166, 490608, 491080, 495460, 495809, 496613, 496751, 500850, 501188,
+     502021, 502104, 502106, 502209, 502456, 504281, 504484, 508760, 508779, 508781,
+     508782, 508783, 508798, 509139, 509514, 511922, 517830, 517918, 518425, 518431,
+     518885, 523514, 523517, 523542, 523545, 523551, 523556, 523557, 529605, 530576,
+     534079, 535233, 535260, 535366, 535698, 537244, 538471, 541663, 541709, 541819,
+     542765]
+    >>> gl.processlist[10180]
+    {'cmdline': ['/snap/firefox/8995/usr/lib/firefox/firefox'],
+     'cpu_num': 12,
+     'cpu_percent': 73.8,
+     'cpu_times': {'children_system': 1.34,
+                   'children_user': 0.32,
                    'iowait': 0.0,
-                   'system': 0.09,
-                   'user': 0.32},
-     'gids': {'effective': 0, 'real': 0, 'saved': 0},
-     'io_counters': [0, 245760, 0, 245760, 1],
+                   'system': 893.89,
+                   'user': 3365.42},
+     'gids': {'effective': 1000, 'real': 1000, 'saved': 1000},
+     'io_counters': [3007960064, 5343981568, 3007841280, 5330206720, 1],
      'key': 'pid',
-     'memory_info': {'data': 81723392,
+     'memory_info': {'data': 1210478592,
                      'dirty': 0,
                      'lib': 0,
-                     'rss': 55128064,
-                     'shared': 18956288,
-                     'text': 2752512,
-                     'vms': 448512000},
-     'memory_percent': 0.3266861754391415,
-     'name': 'python',
+                     'rss': 741560320,
+                     'shared': 180191232,
+                     'text': 475136,
+                     'vms': 21717270528},
+     'memory_percent': 4.6697598070243584,
+     'name': 'firefox',
      'nice': 0,
-     'num_threads': 6,
-     'pid': 27399,
+     'num_threads': 130,
+     'pid': 10180,
      'status': 'S',
-     'time_since_update': 0.08295726776123047,
-     'username': 'root'}
+     'time_since_update': 0.424053430557251,
+     'username': 'nicolargo'}
 
 Processlist fields:
 
@@ -706,6 +743,7 @@ Processlist fields:
 * ``time_since_update``: Wall-clock interval since the previous engine refresh (seconds). (unit is *second*)
 * ``key``: Name of the primary key field (always \`\`pid\`\`). (unit is *string*)
 * ``cpucore``: Number of logical CPU cores (divisor of the Irix-mode CPU%). (unit is *number*)
+* ``disable_virtual_memory``: Hide the VIRT column (\`[processlist] disable\_virtual\_memory\`). (unit is *boolean*)
 
 Processlist limits:
 
@@ -762,55 +800,155 @@ Glances programlist
 .. code-block:: python
 
     >>> gl.programlist.keys()
-    ['python', 'npm exec block-no-verify@1.1.2', 'claude', 'environment-manager',
-     'bash', 'process_api', '6', 'sh', 'kthreadd', 'pool_workqueue_release',
-     'kworker/R-rcu_gp', 'kworker/R-sync_wq', 'kworker/R-kvfree_rcu_reclaim',
-     'kworker/R-slub_flushwq', 'kworker/R-netns', 'kworker/0:0H-events_highpri',
-     'kworker/R-mm_percpu_wq', 'ksoftirqd/0', 'rcu_preempt',
+    ['firefox', 'python', 'WebExtensions', 'irq/9-acpi', 'zed-editor',
+     'kworker/u64:16-kcryptd-252:0-1', 'Isolated Web Co', 'protonvpn-app',
+     'multipassd', 'gnome-shell', 'Privileged Cont', 'claude', 'dropbox',
+     'MainThread', 'terminator', 'Isolated Servic', 'claude-agent-acp',
+     'Web Content', 'gjs', 'RDD Process', 'uv', 'python3', 'dockerd', 'tailscaled',
+     'fwupd', 'snapd', 'localsearch-3', 'evolution-calendar-factory',
+     'Utility Process', 'systemd-journald', 'Socket Process', 'update-notifier',
+     'evolution-source-registry', 'goa-daemon', 'cups-browsed',
+     'xdg-desktop-portal-gnome', 'evolution-alarm-notify', 'containerd',
+     'wireplumber', 'mutter-x11-frames', 'NetworkManager', 'systemd', 'pipewire',
+     'libvirtd', 'ollama', 'pipewire-pulse', 'xdg-desktop-portal-gtk', 'gsd-power',
+     'udisksd', 'xdg-desktop-portal', 'polkitd', 'snap', 'forkserver',
+     'evolution-addressbook-factory', 'snap-store', 'ibus-extension-gtk3',
+     'gnome-shell-calendar-server', 'cupsd', 'gvfsd-recent', 'ibus-x11',
+     'gsd-media-keys', 'colord', 'gvfsd-wsdd', 'gvfs-udisks2-volume-monitor',
+     'unattended-upgr', 'upowerd', 'gsd-sharing', 'wpa_supplicant', 'gvfsd-dnssd',
+     'gvfsd-network', 'gnome-keyring-daemon', 'gsd-xsettings', 'systemd-resolved',
+     'gnome-session-service', 'gsd-print-notifications', 'gdm-session-worker',
+     'gdm3', 'dbus-daemon', 'bash', 'gvfsd-trash', 'sleep', 'gsd-housekeeping',
+     'gsd-datetime', 'gvfsd-http', 'gsd-disk-utility-notify', 'ModemManager',
+     'gsd-printer', 'systemd-udevd', 'Xwayland', 'virtlogd', 'virtlockd',
+     'gsd-a11y-settings', 'gsd-sound', 'gsd-color', 'iio-sensor-proxy',
+     'gsd-usb-protection', 'gvfsd-metadata', 'ibus-daemon', 'accounts-daemon',
+     'gsd-wwan', 'gnome-session-init-worker', 'snmpd', 'zed', 'ibus-engine-simple',
+     'boltd', 'at-spi-bus-launcher', 'gvfsd', 'goa-identity-service', 'ibus-portal',
+     'gsd-smartcard', 'switcheroo-control', 'xdg-document-portal', 'gsd-rfkill',
+     'systemd-logind', 'gvfs-mtp-volume-monitor', 'at-spi2-registryd',
+     'gsd-keyboard', 'gvfsd-fuse', 'dbus', 'ibus-memconf',
+     'gvfs-gphoto2-volume-monitor', 'thermald', 'gvfs-afc-volume-monitor',
+     'snapd-desktop-integration', 'gcr-ssh-agent', 'gsd-screensaver-proxy',
+     'dconf-service', 'xdg-permission-store', 'gvfs-goa-volume-monitor',
+     'bluetoothd', 'gdm-wayland-session', 'ssh-agent', 'systemd-machined',
+     'systemd-timesyncd', 'gnome-session-ctl', 'systemd-oomd', 'sd_dummy',
+     'avahi-daemon', 'sd_espeak-ng', 'uuidd', 'mpris-proxy', 'speech-dispatcher',
+     'rsyslogd', 'fsidd', 'make', 'taplo', 'rtkit-daemon', 'smartd', 'rpcbind',
+     'nfsdcld', 'cron', '(sd-pam)', 'sh', 'rpc.idmapd', 'fusermount3', 'dnsmasq',
+     'rpc.statd', 'user-session-helper', 'rpc.mountd', 'crashhelper',
+     'run-cups-browse', 'cups-proxyd', 'run-cupsd', 'kthreadd',
+     'pool_workqueue_release', 'kworker/R-rcu_gp', 'kworker/R-sync_wq',
+     'kworker/R-kvfree_rcu_reclaim', 'kworker/R-slub_flushwq', 'kworker/R-netns',
+     'kworker/0:0H-kblockd', 'kworker/R-mm_percpu_wq', 'ksoftirqd/0', 'rcu_preempt',
      'rcu_exp_par_gp_kthread_worker/0', 'rcu_exp_gp_kthread_worker', 'migration/0',
-     'cpuhp/0', 'cpuhp/1', 'migration/1', 'ksoftirqd/1',
-     'kworker/1:0H-events_highpri', 'cpuhp/2', 'migration/2', 'ksoftirqd/2',
-     'kworker/2:0-slub_flushwq', 'kworker/2:0H-events_highpri', 'cpuhp/3',
-     'migration/3', 'ksoftirqd/3', 'kworker/3:0H-events_highpri', 'kdevtmpfs',
-     'kworker/R-inet_frag_wq', 'rcu_tasks_kthread', 'rcu_tasks_rude_kthread',
-     'rcu_tasks_trace_kthread', 'kauditd', 'khungtaskd', 'oom_reaper',
-     'kworker/R-writeback', 'kcompactd0', 'ksmd', 'khugepaged', 'kworker/R-kblockd',
-     'kworker/1:1-events_freezable', 'kworker/2:1-mm_percpu_wq',
-     'kworker/3:1-mm_percpu_wq', 'watchdogd', 'kworker/R-quota_events_unbound',
-     'kworker/2:1H-kblockd', 'kswapd0', 'kworker/R-xfsalloc',
-     'kworker/R-xfs_mru_cache', 'kworker/u17:0', 'kworker/R-kthrotld',
-     'irq/24-ACPI:Ged', 'irq/25-ACPI:Ged', 'hwrng', 'kworker/R-kstrp',
-     'kworker/1:1H-kblockd', 'kworker/0:1H-kblockd', 'kworker/3:1H-kblockd',
-     'kworker/0:2-events', 'kworker/R-ext4-rsv-conversion',
-     'kworker/u16:0-iou_exit', 'kworker/u16:1-iou_exit', 'kworker/u16:6-iou_exit',
-     'kworker/0:1-events', 'kworker/u16:9-iou_exit', 'kworker/3:2',
-     'kworker/u16:2-kvfree_rcu_reclaim', 'kworker/u16:7-iou_exit',
-     'kworker/u16:3-flush-254:0', 'kworker/u16:4-iou_exit', 'kworker/u16:5',
-     'kworker/u16:8-iou_exit', 'kworker/1:0-mm_percpu_wq']
-    >>> gl.programlist['python']
-    {'cmdline': ['python'],
-     'cpu_percent': 80.8,
-     'cpu_times': {'children_system': 0.01,
-                   'children_user': 0.0,
+     'kprobe-optimizer', 'idle_inject/0', 'cpuhp/0', 'cpuhp/2', 'idle_inject/2',
+     'migration/2', 'ksoftirqd/2', 'kworker/2:0H-kblockd', 'cpuhp/4',
+     'idle_inject/4', 'migration/4', 'ksoftirqd/4', 'kworker/4:0H-kblockd',
+     'cpuhp/6', 'idle_inject/6', 'migration/6', 'ksoftirqd/6',
+     'kworker/6:0H-kblockd', 'cpuhp/8', 'idle_inject/8', 'migration/8',
+     'ksoftirqd/8', 'kworker/8:0H-kblockd', 'cpuhp/10', 'idle_inject/10',
+     'migration/10', 'ksoftirqd/10', 'kworker/10:0H-kblockd', 'cpuhp/12',
+     'idle_inject/12', 'migration/12', 'ksoftirqd/12', 'kworker/12:0H-kblockd',
+     'cpuhp/13', 'idle_inject/13', 'migration/13', 'ksoftirqd/13',
+     'kworker/13:0H-kblockd', 'cpuhp/14', 'idle_inject/14', 'migration/14',
+     'ksoftirqd/14', 'kworker/14:0H-kblockd', 'cpuhp/15', 'idle_inject/15',
+     'migration/15', 'ksoftirqd/15', 'kworker/15:0H-kblockd', 'cpuhp/1',
+     'idle_inject/1', 'migration/1', 'ksoftirqd/1', 'kworker/1:0H-kblockd',
+     'cpuhp/3', 'idle_inject/3', 'migration/3', 'ksoftirqd/3',
+     'kworker/3:0H-kblockd', 'cpuhp/5', 'idle_inject/5', 'migration/5',
+     'ksoftirqd/5', 'kworker/5:0H-kblockd', 'cpuhp/7', 'idle_inject/7',
+     'migration/7', 'ksoftirqd/7', 'kworker/7:0H-kblockd', 'cpuhp/9',
+     'idle_inject/9', 'migration/9', 'ksoftirqd/9', 'kworker/9:0H-kblockd',
+     'cpuhp/11', 'idle_inject/11', 'migration/11', 'ksoftirqd/11',
+     'kworker/11:0H-kblockd', 'kdevtmpfs', 'kworker/R-inet_frag_wq',
+     'rcu_tasks_kthread', 'rcu_tasks_rude_kthread', 'kauditd', 'khungtaskd',
+     'oom_reaper', 'kworker/R-writeback', 'kcompactd0', 'ksmd', 'khugepaged',
+     'kworker/R-kblockd', 'kworker/R-blkcg_punt_bio', 'kworker/R-kintegrityd',
+     'kworker/R-tpm_dev_wq', 'kworker/R-ata_sff', 'kworker/R-md_bitmap',
+     'kworker/R-md_llbitmap_io', 'kworker/R-md_llbitmap_unplug',
+     'kworker/R-edac-poller', 'kworker/R-devfreq_wq', 'watchdogd',
+     'kworker/R-quota_events_unbound', 'kswapd0', 'ecryptfs-kthread',
+     'kworker/R-kthrotld', 'irq/123-pciehp', 'irq/124-pciehp',
+     'kworker/R-acpi_thermal_pm', 'hwrng', 'kworker/R-hfi-updates', 'kworker/R-mld',
+     'kworker/R-ipv6_addrconf', 'kworker/R-kstrp', 'kworker/R-charger_manager',
+     'irq/178-VEN_04F3:00', 'spi0', 'kworker/R-nvme-wq', 'kworker/R-nvme-reset-wq',
+     'kworker/R-nvme-delete-wq', 'kworker/R-nvme-auth-wq',
+     'kworker/R-USBC000:00-con1', 'kworker/R-USBC000:00-con2',
+     'kworker/R-USBC000:00-con3', 'kworker/6:1H-kblockd',
+     'kworker/R-kdmflush/252:0', 'kworker/R-kcryptd_io-252:0-1',
+     'kworker/R-kcryptd-252:0-1', 'dmcrypt_write/252:0', 'kworker/R-kdmflush/252:1',
+     'kworker/0:1H-kblockd', 'kworker/15:1H-i915_cleanup', 'kworker/14:1H-kblockd',
+     'kworker/13:1H-i915_cleanup', 'kworker/4:1H-kblockd',
+     'kworker/2:1H-i915_cleanup', 'kworker/5:1H-kblockd', 'jbd2/dm-1-8',
+     'kworker/R-ext4-rsv-conversion', 'kworker/11:1H-kblockd',
+     'kworker/10:1H-kblockd', 'kworker/8:1H-i915_cleanup', 'kworker/1:1H-kblockd',
+     'kworker/7:1H-kblockd', 'kworker/12:1H-kblockd', 'kworker/3:1H-kblockd',
+     'psimon', 'irq/16-processor_thermal_device_pci', 'jbd2/nvme0n1p2-8',
+     'kworker/R-ttm', 'kworker/R-cfg80211', 'card1-crtc0', 'card1-crtc1',
+     'card1-crtc2', 'card1-crtc3', 'kworker/R-rpciod', 'kworker/R-xprtiod',
+     'irq/203-iwlwifi:default_queue', 'irq/204-iwlwifi:queue_1',
+     'irq/205-iwlwifi:queue_2', 'irq/206-iwlwifi:queue_3',
+     'irq/207-iwlwifi:queue_4', 'irq/208-iwlwifi:queue_5',
+     'irq/209-iwlwifi:queue_6', 'irq/210-iwlwifi:queue_7',
+     'irq/211-iwlwifi:queue_8', 'irq/212-iwlwifi:queue_9',
+     'irq/213-iwlwifi:queue_10', 'irq/214-iwlwifi:queue_11',
+     'irq/215-iwlwifi:queue_12', 'irq/216-iwlwifi:queue_13',
+     'irq/217-iwlwifi:queue_14', 'irq/218-iwlwifi:exception', 'irq/200-mei_gsc',
+     'irq/201-mei_gsc', 'irq/197-cs35l41 IRQ1 Controller', 'irq/233-AudioDSP',
+     'spl_system_task', 'spl_delay_taskq', 'spl_dynamic_tas', 'spl_kmem_cache',
+     'zvol_tq-0', 'zvol_tq-1', 'zvol_tq-2', 'arc_prune', 'arc_evict', 'arc_flush',
+     'arc_reap', 'dbu_evict', 'dbuf_evict', 'z_vdev_file', 'l2arc_feed',
+     'kworker/9:1H-kblockd', 'lockd', 'nfsd', 'krfcommd', 'sd_espeak-ng-mb',
+     'kworker/5:2-mm_percpu_wq', 'kworker/10:1-events', 'kworker/7:2-events',
+     'kworker/u64:10-kcryptd-252:0-1', 'kworker/9:3-events',
+     'kworker/14:0-kdmflush/252:0', 'kworker/0:4-events', 'irq/202-mei_me',
+     'kworker/11:0', 'kworker/15:2-events', 'kworker/13:2-events',
+     'kworker/11:1-mm_percpu_wq', 'kworker/u64:5-kcryptd-252:0-1',
+     'kworker/2:2-events', 'kworker/u64:14-kcryptd-252:0-1',
+     'kworker/3:2-i915-unordered', 'kworker/12:1-events',
+     'kworker/15:0-cgroup_bpf_destroy', 'kworker/u64:4-kcryptd-252:0-1',
+     'kworker/1:2-mm_percpu_wq', 'kworker/u65:0-hci0', 'kworker/0:0-events',
+     'kworker/14:1', 'kworker/u65:1-rb_allocator', 'kworker/10:2-kdmflush/252:0',
+     'kworker/8:0-events', 'kworker/6:0-events', 'kworker/13:1-events',
+     'kworker/9:0-events', 'kworker/4:2-events', 'kworker/3:1-mm_percpu_wq',
+     'kworker/u64:7-kcryptd-252:0-1', 'kworker/u64:9-kcryptd-252:0-1',
+     'kworker/u64:11-events_unbound', 'kworker/u64:13-kcryptd-252:0-1',
+     'kworker/2:1-events', 'kworker/12:2-events', 'kworker/8:1-events',
+     'kworker/u64:15-kcryptd-252:0-1', 'kworker/6:1-mm_percpu_wq',
+     'kworker/5:1-events', 'kworker/1:0-kdmflush/252:0', 'kworker/u65:2-hci0',
+     'kworker/11:2-cgroup_release', 'kworker/u64:0-kcryptd-252:0-1',
+     'kworker/u64:2-kcryptd-252:0-1', 'kworker/u64:3-kcryptd-252:0-1',
+     'kworker/u64:6-kcryptd-252:0-1', 'kworker/u64:12-kcryptd-252:0-1',
+     'kworker/u64:18-kcryptd-252:0-1', 'kworker/u64:19-kcryptd-252:0-1',
+     'kworker/4:0-events', 'kworker/9:2-mm_percpu_wq', 'kworker/7:0',
+     'kworker/5:0-mm_percpu_wq', 'kworker/0:1', 'kworker/u65:3-rb_allocator',
+     'kworker/12:0', 'kworker/8:2-events', 'kworker/13:0', 'kworker/15:1-events',
+     'kworker/6:2', 'kworker/4:1', 'kworker/9:1-events']
+    >>> gl.programlist['firefox']
+    {'cmdline': ['firefox'],
+     'cpu_percent': 73.8,
+     'cpu_times': {'children_system': 1.34,
+                   'children_user': 0.32,
                    'iowait': 0.0,
-                   'system': 0.09,
-                   'user': 0.32},
-     'io_counters': [0, 245760, 0, 245760, 1],
-     'memory_info': {'data': 81723392,
+                   'system': 893.89,
+                   'user': 3365.42},
+     'io_counters': [3007960064, 5343981568, 3007841280, 5330206720, 1],
+     'memory_info': {'data': 1210478592,
                      'dirty': 0,
                      'lib': 0,
-                     'rss': 55128064,
-                     'shared': 18956288,
-                     'text': 2752512,
-                     'vms': 448512000},
-     'memory_percent': 0.3266861754391415,
-     'name': 'python',
+                     'rss': 741560320,
+                     'shared': 180191232,
+                     'text': 475136,
+                     'vms': 21717270528},
+     'memory_percent': 4.6697598070243584,
+     'name': 'firefox',
      'nice': 0,
      'nprocs': 1,
-     'num_threads': 6,
+     'num_threads': 130,
      'status': 'S',
-     'time_since_update': 0.08295726776123047,
-     'username': 'root'}
+     'time_since_update': 0.424053430557251,
+     'username': 'nicolargo'}
 
 Programlist fields:
 
@@ -828,6 +966,7 @@ Programlist fields:
 * ``io_counters``: Aggregated I/O counters (concatenated per-child blocks). (unit is *byte*)
 * ``time_since_update``: Wall-clock interval since the previous engine refresh (seconds). (unit is *second*)
 * ``cpucore``: Number of logical CPU cores (divisor of the Irix-mode CPU%). (unit is *number*)
+* ``disable_virtual_memory``: Hide the VIRT column (\`[processlist] disable\_virtual\_memory\`). (unit is *boolean*)
 
 Programlist limits:
 
@@ -843,7 +982,7 @@ Glances psutilversion
 .. code-block:: python
 
     >>> gl.psutilversion
-    {'time_since_update': 0.05629989600038243, 'version': '7.2.2'}
+    {'time_since_update': 0.4058925999997882, 'version': '7.2.2'}
 
 Psutilversion fields:
 
@@ -856,22 +995,37 @@ Glances quicklook
 
     >>> gl.quicklook
     {'bar_char': '▪',
-     'cpu': 35.3,
-     'cpu_hz_current': 2799998000,
-     'cpu_log_core': 4,
-     'cpu_name': 'Intel(R) Xeon(R) Processor @ 2.80GHz',
-     'cpu_phys_core': 4,
-     'load': 27.2,
+     'cpu': 13.7,
+     'cpu_hz': 4475000000,
+     'cpu_hz_current': 1091528875,
+     'cpu_log_core': 16,
+     'cpu_name': '13th Gen Intel(R) Core(TM) i7-13620H',
+     'cpu_phys_core': 10,
+     'gpu_mem': 2.5,
+     'gpu_proc': 0.0,
+     'load': 5.0,
      'max_cpu_display': 4,
-     'mem': 5.4,
-     'percpu': [{'cpu_number': 0, 'level': 'ok', 'total': 25.0},
-                {'cpu_number': 1, 'level': 'warning', 'total': 80.0},
-                {'cpu_number': 2, 'level': 'ok', 'total': 16.7},
-                {'cpu_number': 3, 'level': 'ok', 'total': 0.0}],
-     'percpu_other': None,
+     'mem': 55.5,
+     'percpu': [{'cpu_number': 0, 'level': 'ok', 'total': 18.2},
+                {'cpu_number': 1, 'level': 'ok', 'total': 0.0},
+                {'cpu_number': 2, 'level': 'ok', 'total': 8.3},
+                {'cpu_number': 3, 'level': 'ok', 'total': 0.0},
+                {'cpu_number': 4, 'level': 'critical', 'total': 100.0},
+                {'cpu_number': 5, 'level': 'ok', 'total': 7.7},
+                {'cpu_number': 6, 'level': 'careful', 'total': 69.2},
+                {'cpu_number': 7, 'level': 'ok', 'total': 0.0},
+                {'cpu_number': 8, 'level': 'ok', 'total': 8.3},
+                {'cpu_number': 9, 'level': 'ok', 'total': 0.0},
+                {'cpu_number': 10, 'level': 'ok', 'total': 7.7},
+                {'cpu_number': 11, 'level': 'ok', 'total': 0.0},
+                {'cpu_number': 12, 'level': 'ok', 'total': 0.0},
+                {'cpu_number': 13, 'level': 'ok', 'total': 8.3},
+                {'cpu_number': 14, 'level': 'ok', 'total': 8.3},
+                {'cpu_number': 15, 'level': 'ok', 'total': 8.3}],
+     'percpu_other': {'level': 'ok', 'total': 4.05},
      'stats_list': ['cpu', 'mem', 'load'],
-     'swap': 0.0,
-     'time_since_update': 0.05632940499981487}
+     'swap': 43.9,
+     'time_since_update': 0.4055701940014842}
 
 Quicklook fields:
 
@@ -910,12 +1064,21 @@ Glances sensors
 .. code-block:: python
 
     >>> gl.sensors.keys()
-    []
+    ['Ambient (mean)', 'BAT BAT0', 'CPU', 'CPU Fan', 'Composite', 'Core (mean)',
+     'HDD', 'Package id 0', 'SODIMM', 'Sensor (mean)', 'Video Fan',
+     'dell_smm (mean)', 'i915 0', 'iwlwifi_1 0', 'temp']
+    >>> gl.sensors['Ambient (mean)']
+    {'critical': None,
+     'label': 'Ambient (mean)',
+     'type': 'temperature_core',
+     'unit': 'C',
+     'value': 39,
+     'warning': 0}
 
 Sensors fields:
 
 * ``label``: Sensor label. (unit is *string*)
-* ``type``: Sensor type (temperature\_core, fan\_speed, temperature\_hdd, battery). (unit is *string*)
+* ``type``: Sensor type (temperature\_core, fan\_speed, battery). (unit is *string*)
 * ``unit``: Sensor unit. (unit is *string*)
 * ``value``: Sensor value. (unit is *number*)
 * ``warning``: Hardware warning threshold. (unit is *number*)
@@ -928,13 +1091,13 @@ Glances system
 .. code-block:: python
 
     >>> gl.system
-    {'hostname': 'vm',
-     'hr_name': 'Ubuntu 24.04 64bit / Linux 6.18.44-fc-v114',
-     'linux_distro': 'Ubuntu 24.04',
+    {'hostname': 'nicolargo-xps15',
+     'hr_name': 'Ubuntu 26.04 64bit / Linux 7.0.0-44-generic',
+     'linux_distro': 'Ubuntu 26.04',
      'os_name': 'Linux',
-     'os_version': '6.18.44-fc-v114',
+     'os_version': '7.0.0-44-generic',
      'platform': '64bit',
-     'time_since_update': 0.05610885599980975}
+     'time_since_update': 0.21628358899761224}
 
 System fields:
 
@@ -951,7 +1114,7 @@ Glances uptime
 .. code-block:: python
 
     >>> gl.uptime
-    {'seconds': 4267, 'time_since_update': 0.05849941799988301}
+    {'seconds': 350130, 'time_since_update': 0.21657230599521426}
 
 Uptime fields:
 
@@ -963,7 +1126,7 @@ Glances version
 .. code-block:: python
 
     >>> gl.version
-    {'time_since_update': 0.05873382699974172, 'version': '5.0.0b1'}
+    {'time_since_update': 0.21675497999967774, 'version': '5.0.1'}
 
 Version fields:
 
@@ -975,7 +1138,9 @@ Glances wifi
 .. code-block:: python
 
     >>> gl.wifi.keys()
-    []
+    ['wlp0s20f3']
+    >>> gl.wifi['wlp0s20f3']
+    {'quality_level': -72.0, 'quality_link': 38.0, 'ssid': 'wlp0s20f3'}
 
 Wifi fields:
 
@@ -991,32 +1156,32 @@ Human-readable units, as the terminal interface shows them:
 .. code-block:: python
 
     >>> gl.auto_unit(gl.mem["used"])
-    '872M'
+    '8.21G'
 
 A percentage as a text bar:
 
 .. code-block:: python
 
     >>> gl.bar(gl.mem["percent"])
-    '■□□□□□□□□□□□□□□□□□'
+    '■■■■■■■■■■□□□□□□□□'
 
 The top processes (the API's own process is left out):
 
 .. code-block:: python
 
     >>> gl.top_process()
-    [{'cpu_percent': 80.7,
-      'memory_percent': 0.5609904812207028,
-      'name': 'npm exec block-no-verify@1.1.2',
-      'pid': 27382},
-     {'cpu_percent': 0.0,
-      'memory_percent': 2.965443452392511,
-      'name': 'claude',
-      'pid': 120},
-     {'cpu_percent': 0.0,
-      'memory_percent': 0.3061272044459806,
-      'name': 'environment-manager',
-      'pid': 87}]
+    [{'cpu_percent': 73.8,
+      'memory_percent': 4.6697598070243584,
+      'name': 'firefox',
+      'pid': 10180},
+     {'cpu_percent': 46.8,
+      'memory_percent': 9.62095102201051,
+      'name': 'WebExtensions',
+      'pid': 11426},
+     {'cpu_percent': 2.5,
+      'memory_percent': 2.2089437978047783,
+      'name': 'zed-editor',
+      'pid': 415833}]
 
 Reference
 ---------

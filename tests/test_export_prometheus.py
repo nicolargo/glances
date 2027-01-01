@@ -260,17 +260,121 @@ def test_prometheus_sanitises_characters_forbidden_in_metric_names(prometheus_cl
     assert gauge.last_labels == {"src": "glances", "mnt_point": "/media/data"}
 
 
-def test_prometheus_sets_an_unlabelled_gauge_when_the_labels_are_malformed(prometheus_client):
-    """A primary key value containing a comma breaks the `k:v,k:v` label
-    syntax, so parse_tags() returns {}. Calling labels() on a gauge with no
-    label names would raise, so the value is set directly instead."""
+def test_prometheus_sanitises_the_backslash_of_a_windows_drive(prometheus_client):
+    # The keys of `C:\` in glances.conf are exported too. prometheus_client < 0.22
+    # refuses a name with a backslash, which ended the export of the plugin.
+    from glances.exports.glances_prometheus.export import Export
+
+    exporter = Export(make_config(PROM_SECTION), args=None)
+    exporter.keys_name = {"fs": "mnt_point"}
+    exporter.export("fs", ["C:\\.fs_c:\\_percent_careful"], [40.0])
+
+    gauge = prometheus_client.created["glances_fs_fs_c___percent_careful"]
+    assert gauge.last_labels == {"src": "glances", "mnt_point": "C:\\"}
+
+
+def test_prometheus_a_key_holding_dots_is_one_label_value(prometheus_client):
+    """A VLAN interface (`eth0.100`) or a mount point with a dot keeps the
+    metric name of its plugin and carries its full key as the label value,
+    like any other item."""
+    from glances.exports.glances_prometheus.export import Export
+
+    exporter = Export(make_config(PROM_SECTION), args=None)
+    exporter.keys_name = {"network": "interface_name", "fs": "mnt_point"}
+    exporter.export("network", ["eth0.rx", "eth0.100.rx"], [1.0, 2.0])
+    exporter.export("fs", ["/mnt/v1.2.percent"], [42.0])
+
+    assert "glances_network_eth0_100_rx" not in prometheus_client.created
+    gauge = prometheus_client.created["glances_network_rx"]
+    assert gauge.last_labels == {"src": "glances", "interface_name": "eth0.100"}
+    assert gauge.values == [1.0, 2.0]
+
+    assert "glances_fs__mnt_v1_2_percent" not in prometheus_client.created
+    gauge = prometheus_client.created["glances_fs_percent"]
+    assert gauge.last_labels == {"src": "glances", "mnt_point": "/mnt/v1.2"}
+
+
+def test_prometheus_a_key_holding_a_comma_is_one_label_value(prometheus_client):
+    """Audit B-20: `a,b` appended to the `k:v,k:v` label string made it
+    malformed, the gauge was created without label names, and the next item
+    of the plugin raised on labels(): the plugin lost its cycle."""
     from glances.exports.glances_prometheus.export import Export
 
     exporter = Export(make_config(PROM_SECTION), args=None)
     exporter.keys_name = {"containers": "name"}
-    exporter.export("containers", ["a,b.cpu_percent"], [7.0])
+    exporter.export("containers", ["a,b.cpu_percent", "c.cpu_percent"], [7.0, 8.0])
 
     gauge = prometheus_client.created["glances_containers_cpu_percent"]
+    assert gauge.labelnames == ["src", "name"]
+    assert gauge.last_labels == {"src": "glances", "name": "c"}
+    assert gauge.values == [7.0, 8.0]
+
+
+def test_prometheus_a_key_cannot_overwrite_a_configured_label(prometheus_client):
+    """Audit B-20: an interface named `eth0,src:spoofed` re-parsed as labels
+    replaced the configured `src`."""
+    from glances.exports.glances_prometheus.export import Export
+
+    exporter = Export(make_config(PROM_SECTION), args=None)
+    exporter.keys_name = {"network": "interface_name"}
+    exporter.export("network", ["eth0,src:spoofed.rx"], [1.0])
+
+    gauge = prometheus_client.created["glances_network_rx"]
+    assert gauge.last_labels == {"src": "glances", "interface_name": "eth0,src:spoofed"}
+
+
+def test_prometheus_sets_an_unlabelled_gauge_without_labels_nor_key(prometheus_client):
+    """No configured label and a scalar field: the gauge has no label names,
+    and calling labels() on it would raise, so the value is set directly."""
+    from glances.exports.glances_prometheus.export import Export
+
+    exporter = Export(make_config({"prometheus": dict(PROM_SECTION["prometheus"], labels="")}), args=None)
+    exporter.export("cpu", ["total"], [7.0])
+
+    gauge = prometheus_client.created["glances_cpu_total"]
     assert gauge.labelnames == []
     assert gauge.last_labels is None
     assert gauge.values == [7.0]
+
+
+async def test_prometheus_removes_the_series_of_an_item_that_is_gone(prometheus_client, monkeypatch):
+    """A stopped container or an unplugged disk must not keep its last value."""
+    from glances.exports.glances_prometheus.export import Export
+
+    config = make_config(PROM_SECTION)
+    plugin = FakeCollectionPlugin(StatsStore(), config)
+    exporter = Export(config, args=None)
+    removed = []
+    monkeypatch.setattr(
+        FakeGauge, "remove", lambda self, *values: removed.append(f"{self.name} {values[-1]}"), raising=False
+    )
+
+    payloads = iter([[{"name": "eth0", "rx": 10}, {"name": "usb0", "rx": 20}], [{"name": "eth0", "rx": 11}], []])
+    monkeypatch.setattr(plugin, "get_export", lambda: next(payloads))
+
+    exporter.update([plugin])
+    assert removed == []
+    exporter.update([plugin])
+    assert "glances_fakecollection_rx usb0" in removed
+    assert not [series for series in removed if series.endswith("eth0")]
+    exporter.update([plugin])
+    assert "glances_fakecollection_rx eth0" in removed
+
+
+def test_prometheus_exports_booleans_but_skips_text(prometheus_client, monkeypatch):
+    """Network is_up must reach the numeric filter as a bool, even when False."""
+    from glances.exports.glances_prometheus.export import Export
+
+    config = make_config(PROM_SECTION)
+    plugin = FakeCollectionPlugin(StatsStore(), config)
+    exporter = Export(config)
+    states = iter((True, False))
+    monkeypatch.setattr(plugin, "get_export", lambda: [{"name": "eth0", "is_up": next(states), "label": "true"}])
+
+    exporter.update([plugin])
+    exporter.update([plugin])
+
+    gauge = prometheus_client.created["glances_fakecollection_is_up"]
+    assert gauge.values == [1.0, 0.0]
+    assert gauge.last_labels == {"src": "glances", "name": "eth0"}
+    assert "glances_fakecollection_label" not in prometheus_client.created

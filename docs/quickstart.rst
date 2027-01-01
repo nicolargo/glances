@@ -22,7 +22,7 @@ and simply run:
 
 Glances should start (press 'q' or 'ESC' to exit):
 
-.. image:: _static/screenshot-wide.png
+.. image:: _static/glances-tui-with-alert.png
 
 It is also possible to display RAW (Python) stats directly to stdout using:
 
@@ -64,7 +64,7 @@ Use ``--stop-after <n>`` to stop after n refreshes.
 Server Mode (REST API and Web UI)
 ---------------------------------
 
-.. image:: _static/screenshot-web.png
+.. image:: _static/glances-webui-with-alert.png
 
 If you want to remotely monitor a machine called ``server``, from any
 device with a web browser, just run the server with the ``-s`` option
@@ -195,6 +195,12 @@ up/down keys and open one with ENTER. It is also possible to sort the server usi
 
 ``UNSUPPORTED`` means that something answers on the port, but not the Glances
 v5 API (a Glances v4 server, for example).
+
+A server discovered on the network is listed as ``<name> (zeroconf <address>)``
+and opened at that address: anyone on the network can announce under any name,
+so check the address before typing a password (it is sent over clear HTTP).
+An announcement that uses the name or alias of a ``[serverlist]`` server is
+ignored.
 
 To start the WebUI Central Glances Browser, use the following option:
 
