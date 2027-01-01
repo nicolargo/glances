@@ -610,6 +610,9 @@ class Tui(threading.Thread):
         # Client mode filters the list it received, locally: the server's
         # engine filter is global to every client (Phase 3 design §4.1).
         self._client_filter = GlancesFilter()
+        if remote is not None and glances_processes.process_filter is not None:
+            # `-f/--process-filter`, set by `main.open_client`.
+            self._client_filter.filter = glances_processes.process_filter_input
         # `g` (v4 parity): the graph exporter's `request`, None when it is off.
         self._generate_graph = generate_graph
         # `H`: asks the llm_reporter plugin for a report (`request_report`, or the
