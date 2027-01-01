@@ -880,3 +880,38 @@ async def test_csv_reordered_items_keep_the_file_and_the_column_alignment(tmp_pa
     header = rows[0]
     last = dict(zip(header, rows[-1]))
     assert (last["fakevar.eth0.rx"], last["fakevar.eth1.rx"]) == ("11", "21")
+
+
+@pytest.mark.asyncio
+async def test_csv_rotation_survives_old_file_close_error(tmp_path, monkeypatch):
+    """A delayed I/O error closing the previous file must not strand the new writer."""
+    from unittest.mock import patch
+
+    from glances.exports.glances_csv.export import Export, logger
+
+    config = make_config({})
+    plugin = FakeVariableCollectionPlugin(StatsStore(), config)
+    plugin.items = [{"name": "eth0", "rx": 10}]
+    await plugin.update()
+    exporter = Export(config, make_args(tmp_path / "glances.csv"))
+    exporter.update([plugin])
+    exporter.update([plugin])
+    old_close = exporter.csv_file.close
+
+    def close_with_error():
+        old_close()
+        raise OSError("delayed write error")
+
+    monkeypatch.setattr(exporter.csv_file, "close", close_with_error)
+    plugin.items.append({"name": "eth1", "rx": 20})
+    await plugin.update()
+    with patch.object(logger, "error") as log_error:
+        exporter.update([plugin])
+    plugin.items[1]["rx"] = 21
+    await plugin.update()
+    exporter.update([plugin])
+    exporter.exit()
+
+    log_error.assert_called_once()
+    with (tmp_path / "glances-001.csv").open(newline="") as rotated:
+        assert [row["fakevar.eth1.rx"] for row in csv_module.DictReader(rotated)] == ["20", "21"]
