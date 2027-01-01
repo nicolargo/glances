@@ -1276,6 +1276,10 @@ class GlancesPluginBase(Generic[T], ABC):
         """
         return self.store.get(self.plugin_name, {})
 
+    def is_collected(self) -> bool:
+        """True once the plugin has published its first collection."""
+        return bool(self.get_stats())
+
     def get_export(self) -> dict[str, Any] | list[dict[str, Any]]:
         """Filtered view for export modules (architecture §7.2).
 

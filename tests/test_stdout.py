@@ -17,8 +17,12 @@ import io
 import json
 from unittest.mock import patch
 
+import pytest
+
 from glances.outputs.stdout import CsvRenderer, Stdout, parse_selection, render_json, render_plain
 from glances.plugins.plugin.base import GlancesPluginBase
+from glances.plugins.processlist.model import PluginModel as ProcessList
+from glances.plugins.programlist.model import PluginModel as ProgramList
 
 EXPORTS = {
     "cpu": {"total": 12.5, "user": 8.0},
@@ -41,6 +45,9 @@ class _Plugin:
 
     def get_stats(self):
         return {"data": self._export}
+
+    def is_collected(self):
+        return True
 
 
 def _plugins():
@@ -369,3 +376,20 @@ def test_csv_neutralises_terminal_control_characters():
     printer.output_once()
     printer.output_once()
     assert written[1] == "1,bash?]0;PWNED??[2J??,1.0"
+
+
+@pytest.mark.parametrize("plugin", [ProcessList, ProgramList])
+async def test_csv_header_waits_for_the_first_process_scan(plugin, store_with, config_with, monkeypatch):
+    """`processcount` runs the process engine. A list read before its first scan
+    is over is empty, and the header had no process column for the whole run."""
+    processes = []
+    monkeypatch.setattr(plugin, "_get_engine_list", lambda self: list(processes))
+    store = store_with()
+    listing = plugin(store, config_with({"processlist": {"export": "python"}}))
+    await listing.update()
+    assert not listing.is_collected()
+
+    processes.append({"pid": 1, "name": "python", "cmdline": ["python"], "nprocs": 1})
+    await store.set("processcount", {"total": 1})
+    await listing.update()
+    assert listing.is_collected()
