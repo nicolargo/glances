@@ -93,6 +93,8 @@ def parse_target(target: str, default_port: int = DEFAULT_PORT) -> tuple[str, st
         raise ValueError(f"not a server address: {target!r}")
     host = parts.hostname
     port = parts.port or default_port
+    if not 0 <= port <= 65535:
+        raise ValueError(f"port out of range: {port}")
     netloc = f"[{host}]:{port}" if ":" in host else f"{host}:{port}"
     return f"{parts.scheme}://{netloc}{parts.path.rstrip('/')}", host
 
