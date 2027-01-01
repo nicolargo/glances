@@ -150,6 +150,13 @@ def test_parse_tags():
     assert exporter.parse_tags("broken") == {}
 
 
+def test_parse_tags_ignores_spaces_and_empty_entries():
+    exporter = FakeExport(make_config({}), args=None)
+    assert exporter.parse_tags("foo:bar, spam: eggs") == {"foo": "bar", "spam": "eggs"}
+    assert exporter.parse_tags("foo:bar,") == {"foo": "bar"}
+    assert exporter.parse_tags("foo:bar,,spam:eggs") == {"foo": "bar", "spam": "eggs"}
+
+
 def test_build_export_flattens_a_scalar_payload():
     exporter = FakeExport(make_config({}), args=None)
     names, values = exporter.build_export({"percent": 50.0, "total": 1024})
