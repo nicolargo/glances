@@ -199,6 +199,31 @@ async def test_grab_memory_percent_none_when_limit_missing(store_with, config_wi
 
 
 @pytest.mark.asyncio
+async def test_grab_memory_usage_none_keeps_other_containers(store_with, config_with):
+    # Podman returns {"usage": None, "limit": None, "inactive_file": 0} for unparsable MemUsage.
+    healthy = {"name": "web", "memory": {"usage": 300, "inactive_file": 100, "limit": 1000}}
+    bad = {"name": "pod1", "memory": {"usage": None, "limit": None, "inactive_file": 0}}
+    p = _model_with_monitors(store_with, config_with, [_FakeMonitor([healthy, bad])])
+    out = await p._grab_stats()
+    by_name = {c["name"]: c for c in out}
+    assert set(by_name) == {"web", "pod1"}
+    assert by_name["web"]["memory_usage_no_cache"] == 200
+    assert by_name["web"]["memory_percent"] == 20.0
+    assert "memory_usage_no_cache" not in by_name["pod1"]
+    assert "memory_percent" not in by_name["pod1"]
+
+
+@pytest.mark.asyncio
+async def test_grab_memory_inactive_file_none_treated_as_zero(store_with, config_with):
+    d = {"name": "web", "memory": {"usage": 300, "inactive_file": None, "limit": 1000}}
+    p = _model_with_monitors(store_with, config_with, [_FakeMonitor([d])])
+    out = await p._grab_stats()
+    assert out[0]["memory_usage_no_cache"] == 300
+    assert out[0]["memory_inactive_file"] is None
+    assert out[0]["memory_percent"] == 30.0
+
+
+@pytest.mark.asyncio
 async def test_grab_all_tag_forwarded_to_monitor(store_with, config_with):
     seen = {}
 
