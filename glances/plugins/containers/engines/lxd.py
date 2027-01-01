@@ -256,6 +256,7 @@ class LxdEngineMonitor:
     def stop(self) -> None:
         for t in self.stats_fetchers.values():
             t.stop()
+        self.stats_fetchers.clear()
 
     def update(self, all_tag) -> tuple[dict, list[dict[str, Any]]]:
         """Update LXD stats using the input method."""

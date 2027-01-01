@@ -281,9 +281,10 @@ class DockerEngineMonitor:
         return {}
 
     def stop(self) -> None:
-        # Stop all streaming threads
+        # Stop all streaming threads and release fetchers so a later update reopens them cleanly
         for t in self.stats_fetchers.values():
             t.stop()
+        self.stats_fetchers.clear()
 
     def update(self, all_tag, no_stats=()) -> tuple[dict, list[dict]]:
         """Update Docker stats using the input method."""
