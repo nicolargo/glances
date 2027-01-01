@@ -633,6 +633,23 @@ async def test_collection_rate_none_on_first_cycle(store, config):
     assert all("rx" in item and item["rx"] is None for item in items)
 
 
+async def test_collection_rate_keeps_small_deltas_on_large_byte_counters(store, config, monkeypatch):
+    """Converting cumulative bytes to floats first can erase or double a small transfer."""
+    import glances.plugins.plugin.base as base_module
+
+    start = 2**60
+    plugin = _CounterCollection(store, config, payload=[{"name": "eth0", "rx": start}])
+    now = 100.0
+    monkeypatch.setattr(base_module.time, "monotonic", lambda: now)
+    await plugin.update()
+
+    for step in (1, 2):
+        now += 2.0
+        plugin._payload = [{"name": "eth0", "rx": start + step * 128}]
+        await plugin.update()
+        assert store.get("fakecollection")["data"][0]["rx"] == 64.0
+
+
 async def test_collection_rate_computed_per_item_on_second_cycle(store, config, monkeypatch):
     """Second cycle: rate = (curr - prev) / elapsed, matched per primary key."""
     plugin = _CounterCollection(store, config, payload=[{"name": "eth0", "rx": 1000}, {"name": "wlan0", "rx": 500}])

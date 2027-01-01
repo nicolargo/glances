@@ -700,7 +700,12 @@ class GlancesPluginBase(Generic[T], ABC):
                 stats[field_name] = None
                 continue
             try:
-                delta = float(stats[field_name]) - float(prev_raw[field_name])
+                current, previous = stats[field_name], prev_raw[field_name]
+                # Large byte counters can differ by less than one float step.
+                if isinstance(current, int) and isinstance(previous, int):
+                    delta = current - previous
+                else:
+                    delta = float(current) - float(previous)
             except (TypeError, ValueError):
                 stats[field_name] = None
                 continue
