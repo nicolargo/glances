@@ -406,7 +406,7 @@ class GlancesAlerts:
                 # Per-(field, level) lookup — the most-specific key depends on
                 # the *observed* level, e.g. `ctx_switches_critical_min_duration_seconds=300`
                 # slows entry into critical without affecting warning/careful ramps.
-                min_duration = self._min_duration_for(plugin.plugin_name, key, field_name, observed_level)
+                min_duration = self._min_duration_for(plugin, key, field_name, observed_level)
                 transition = self._reconcile(state, observed_level, min_duration)
 
             if transition is not None and state.logged:
@@ -444,7 +444,7 @@ class GlancesAlerts:
                 self._accumulate_top(state, top_cache)
                 self._fire_actions(plugin, key, field_name, state.committed_level, value, repeat=True)
 
-        self._resolve_unobserved(plugin.plugin_name, plugin_keys, observed)
+        self._resolve_unobserved(plugin, plugin_keys, observed)
 
         # Dynamic process auto-sort (v4 parity) — recomputed from the full
         # committed state after every ingest so recovery resets the key too.
@@ -599,11 +599,24 @@ class GlancesAlerts:
         schema = type(plugin).fields_description.get(field_name, {})
         return read_log_flag(self.config, plugin.plugin_name, plugin._threshold_key(field_name, schema), key)
 
+    # -------------------------------------------------------------- field names
+
+    @staticmethod
+    def _config_names(plugin: GlancesPluginBase, field_name: str) -> tuple[str, ...]:
+        """The names a field has in the config keys: its own, then its threshold name.
+
+        They differ when the field declares a ``threshold_field``: a user who
+        writes ``[containers] cpu_critical`` puts ``cpu_critical_action`` next
+        to it, not ``cpu_percent_critical_action``.
+        """
+        schema = type(plugin).fields_description.get(field_name, {})
+        return tuple(dict.fromkeys((field_name, plugin._threshold_key(field_name, schema))))
+
     # ----------------------------------------------------- min duration override
 
     def _min_duration_for(
         self,
-        plugin_name: str,
+        plugin: GlancesPluginBase,
         key: str | None,
         field_name: str,
         observed_level: str,
@@ -628,6 +641,8 @@ class GlancesAlerts:
 
         Symmetric with the 3-level precedence used for thresholds
         (``read_thresholds``) and action keys (``_lookup_action_value``).
+        ``<field>`` is the field name or its threshold name, see
+        ``_config_names``.
 
         Same ``min_duration`` is applied to every transition direction
         (any → ok, any → non-ok). Possible improvement: introduce a
@@ -636,17 +651,18 @@ class GlancesAlerts:
         slow drop back to ok. Not implemented today to keep the config
         surface small; see architecture §3.4.
         """
+        names = self._config_names(plugin, field_name)
         candidates: list[str] = []
         if key is not None:
-            candidates.append(f"{key}_{field_name}_{observed_level}_min_duration_seconds")
-            candidates.append(f"{key}_{field_name}_min_duration_seconds")
-        candidates.append(f"{field_name}_{observed_level}_min_duration_seconds")
-        candidates.append(f"{field_name}_min_duration_seconds")
+            candidates.extend(f"{key}_{name}_{observed_level}_min_duration_seconds" for name in names)
+            candidates.extend(f"{key}_{name}_min_duration_seconds" for name in names)
+        candidates.extend(f"{name}_{observed_level}_min_duration_seconds" for name in names)
+        candidates.extend(f"{name}_min_duration_seconds" for name in names)
         candidates.append("min_duration_seconds")
 
         for cand in candidates:
             try:
-                fv = float(self.config.get(plugin_name, cand, -1.0))
+                fv = float(self.config.get(plugin.plugin_name, cand, -1.0))
             except (TypeError, ValueError):
                 continue
             if fv >= 0:
@@ -655,7 +671,7 @@ class GlancesAlerts:
 
     def _resolve_unobserved(
         self,
-        plugin_name: str,
+        plugin: GlancesPluginBase,
         plugin_keys: set[tuple[str, str | None, str]],
         observed: set[tuple[str, str | None, str]],
     ) -> None:
@@ -671,12 +687,12 @@ class GlancesAlerts:
             state = self._state[state_key]
             _, key, field_name = state_key
             if state.committed_level != "ok" or state.pending_since:
-                min_duration = self._min_duration_for(plugin_name, key, field_name, "ok")
+                min_duration = self._min_duration_for(plugin, key, field_name, "ok")
                 transition = self._reconcile(state, "ok", min_duration)
                 if transition is not None and state.logged:
                     self._history.append(
                         self._build_event(
-                            plugin_name,
+                            plugin.plugin_name,
                             key,
                             field_name,
                             previous_level=transition.previous,
@@ -809,7 +825,7 @@ class GlancesAlerts:
             return
         context = self._build_context(plugin, key, field_name, level)
         for action_name, action in self.actions.items():
-            action_value = self._lookup_action_value(plugin.plugin_name, key, field_name, level, action_name, repeat)
+            action_value = self._lookup_action_value(plugin, key, field_name, level, action_name, repeat)
             if not action_value:
                 continue
             self._schedule_action(action, plugin.plugin_name, key, field_name, level, context, action_value, repeat)
@@ -840,7 +856,7 @@ class GlancesAlerts:
 
     def _lookup_action_value(
         self,
-        plugin_name: str,
+        plugin: GlancesPluginBase,
         key: str | None,
         field_name: str,
         level: str,
@@ -855,15 +871,19 @@ class GlancesAlerts:
         1. ``<key>_<field>_<level>_<action_name>[_repeat]`` (collection items)
         2. ``<field>_<level>_<action_name>[_repeat]``
         3. ``<level>_<action_name>[_repeat]``
+
+        ``<field>`` is the field name or its threshold name, see
+        ``_config_names``.
         """
         suffix = f"{level}_{action_name}_repeat" if repeat else f"{level}_{action_name}"
+        names = self._config_names(plugin, field_name)
         candidates: list[str] = []
         if key is not None:
-            candidates.append(f"{key}_{field_name}_{suffix}")
-        candidates.append(f"{field_name}_{suffix}")
+            candidates.extend(f"{key}_{name}_{suffix}" for name in names)
+        candidates.extend(f"{name}_{suffix}" for name in names)
         candidates.append(suffix)
         for cand in candidates:
-            raw = self.config.get(plugin_name, cand, "")
+            raw = self.config.get(plugin.plugin_name, cand, "")
             if isinstance(raw, str) and raw:
                 return raw
         return ""

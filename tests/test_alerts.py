@@ -951,6 +951,76 @@ async def test_action_keys_of_items_differing_only_by_case(tmp_path, monkeypatch
     assert payloads == {"/srv/Data": "data-upper", "/srv/data": "data-lower"}
 
 
+class _FakeThresholdFieldPlugin(_FakeCollectionPlugin):
+    """`cpu_percent` reads its thresholds from `cpu_*`, like `containers`."""
+
+    plugin_name = "fakethreshold"
+    fields_description = {
+        "name": {"description": "n", "unit": "string", "primary_key": True},
+        "cpu_percent": {"description": "c", "unit": "percent", "threshold_field": "cpu"},
+    }
+
+
+async def _run_threshold_field_plugin(plugin, alerts, level):
+    entry = {"cpu_percent": {"level": level, "prominent": False}}
+    await _run_with_levels(plugin, alerts, {"web": dict(entry), "db": dict(entry)})
+    await alerts.drain()
+
+
+async def test_action_key_uses_the_threshold_name(tmp_path, monkeypatch, store):
+    """`cpu_critical_action` runs with `cpu_critical`; the field name still wins."""
+    config = _config_with(
+        tmp_path,
+        monkeypatch,
+        "[alerts]\nmin_duration_seconds=0\n"
+        "[fakethreshold]\n"
+        "web_cpu_critical_action=web_threshold\n"
+        "cpu_critical_action=any_threshold\n"
+        "cpu_critical_action_repeat=any_repeat\n"
+        "cpu_percent_warning_action=any_field\n"
+        "cpu_warning_action=not_used\n",
+    )
+    action = _RecordingAction()
+    alerts = GlancesAlerts(config, actions={"action": action})
+    payload = [{"name": "web", "cpu_percent": 95}, {"name": "db", "cpu_percent": 95}]
+    plugin = _FakeThresholdFieldPlugin(store, config, payload=payload)
+
+    await _run_threshold_field_plugin(plugin, alerts, "critical")
+    calls = [(c["context"]["name"], c["action_value"]) for c in action.calls]
+    assert sorted(calls) == [
+        ("db", "any_repeat"),
+        ("db", "any_threshold"),
+        ("web", "any_repeat"),
+        ("web", "web_threshold"),
+    ]
+
+    action.calls.clear()
+    await _run_threshold_field_plugin(plugin, alerts, "warning")
+    assert {c["action_value"] for c in action.calls} == {"any_field"}
+
+
+async def test_min_duration_key_uses_the_threshold_name(tmp_path, monkeypatch, store):
+    config = _config_with(
+        tmp_path,
+        monkeypatch,
+        "[alerts]\nmin_duration_seconds=0\n"
+        "[fakethreshold]\n"
+        "cpu_min_duration_seconds=10\n"
+        "web_cpu_critical_min_duration_seconds=20\n",
+    )
+    clock = _clock()
+    alerts = GlancesAlerts(config, now=clock)
+    payload = [{"name": "web", "cpu_percent": 95}, {"name": "db", "cpu_percent": 95}]
+    plugin = _FakeThresholdFieldPlugin(store, config, payload=payload)
+
+    fired = []
+    for _ in range(3):
+        await _run_threshold_field_plugin(plugin, alerts, "critical")
+        fired.append([e["key"] for e in alerts.get_history()])
+        clock.tick(10.0)
+    assert fired == [[], ["db"], ["db", "web"]]
+
+
 async def test_action_template_context_includes_builtins(tmp_path, monkeypatch, store):
     config = _config_with(
         tmp_path,
