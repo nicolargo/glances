@@ -33,10 +33,12 @@ import csv
 import io
 import json
 import logging
+import os
 import sys
 import threading
 import time
 from collections.abc import Callable
+from contextlib import suppress
 from typing import Any
 
 from glances.globals import CONTROL_CHARS_TO_QUESTION_MARK
@@ -302,12 +304,21 @@ class Stdout(threading.Thread):
                 if time.monotonic() < deadline:
                     continue
                 logger.warning("stdout: CSV header printed without waiting any longer for %s", ", ".join(late))
-            self.output_once()
-            printed += 1
-            if self._stop_after is not None and printed >= self._stop_after:
-                if self._on_quit is not None:
-                    self._on_quit()
-                return
+            try:
+                self.output_once()
+            except BrokenPipeError:
+                # The reader (e.g. head) is done. Keep Python's final flush
+                # from writing to the closed pipe a second time.
+                if self._write is self._print:
+                    with suppress(OSError), open(os.devnull, "w") as sink:
+                        os.dup2(sink.fileno(), sys.stdout.fileno())
+            else:
+                printed += 1
+                if self._stop_after is None or printed < self._stop_after:
+                    continue
+            if self._on_quit is not None:
+                self._on_quit()
+            return
 
     def stop(self) -> None:
         self._stop_event.set()

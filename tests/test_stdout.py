@@ -15,7 +15,8 @@ import asyncio
 import csv as csv_module
 import io
 import json
-from unittest.mock import patch
+import os
+from unittest.mock import Mock, patch
 
 import pytest
 
@@ -243,6 +244,27 @@ def test_stop_after_counts_prints_then_quits():
     printer.join(5)
     assert written == ["cpu.total: 12.5"] * 3
     assert quits == [True]
+
+
+def test_closed_pipe_quits_and_leaves_stdout_flushable():
+    """A reader such as head can exit before the next refresh."""
+    reader, writer = os.pipe()
+    os.close(reader)
+    quit_requested = Mock()
+    printer = Stdout(plugins=_plugins(), refresh_interval=0.1, stdout="cpu.total", on_quit=quit_requested, stop_after=2)
+    with os.fdopen(writer, "w") as stream, patch("sys.stdout", stream):
+        printer.run()
+        stream.flush()  # Python flushes stdout again at shutdown.
+    quit_requested.assert_called_once_with()
+
+
+def test_closed_custom_writer_does_not_redirect_stdout():
+    write = Mock(side_effect=BrokenPipeError)
+    printer = Stdout(plugins=_plugins(), refresh_interval=0.1, stdout="cpu.total", write=write, stop_after=2)
+    with patch("os.dup2") as redirect:
+        printer.run()
+    write.assert_called_once_with("cpu.total: 12.5")
+    redirect.assert_not_called()
 
 
 class _Fs(GlancesPluginBase[list]):
