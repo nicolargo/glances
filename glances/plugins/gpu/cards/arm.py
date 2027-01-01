@@ -236,6 +236,7 @@ def parse_fdinfo(text: str) -> dict | None:
     Returns a dict with keys:
         - driver: str
         - pdev:   str | None
+        - client_id: str | None (``drm-client-id``)
         - engine_total_ns: int (sum of all drm-engine-* counters)
         - mem_total_bytes: int
         - mem_used_bytes:  int
@@ -247,6 +248,7 @@ def parse_fdinfo(text: str) -> dict | None:
 
     driver: str | None = None
     pdev: str | None = None
+    client_id: str | None = None
     engine_total_ns = 0
     mem_total_bytes = 0
     mem_used_bytes = 0
@@ -263,6 +265,8 @@ def parse_fdinfo(text: str) -> dict | None:
             driver = value
         elif key == 'drm-pdev':
             pdev = value
+        elif key == 'drm-client-id':
+            client_id = value
         elif key.startswith('drm-engine-') and key != 'drm-engine-capacity':
             parsed = _parse_scalar(value, expected_unit='ns')
             if parsed is not None:
@@ -286,6 +290,7 @@ def parse_fdinfo(text: str) -> dict | None:
     return {
         'driver': driver,
         'pdev': pdev,
+        'client_id': client_id,
         'engine_total_ns': engine_total_ns,
         'mem_total_bytes': mem_total_bytes,
         'mem_used_bytes': mem_used_bytes,
@@ -333,6 +338,10 @@ def aggregate_fdinfo(
       device.
     - Else, if exactly one device uses that driver, attribute to it.
     - Else, skip the record.
+
+    A DRM client held by several file descriptors (dup, fork, fd passing) has
+    one fdinfo entry per descriptor, all with the same ``drm-client-id``: it is
+    counted once.
     """
     if not device_folders or not os.path.isdir(proc_root):
         return {}
@@ -350,6 +359,7 @@ def aggregate_fdinfo(
             single_device_per_driver.pop(driver, None)
 
     per_device: dict[str, dict] = {}
+    seen_clients: set[tuple[str, str]] = set()
 
     try:
         pids = os.listdir(proc_root)
@@ -387,6 +397,11 @@ def aggregate_fdinfo(
                 target = single_device_per_driver[record['driver']]
             if target is None:
                 continue
+            if record['client_id'] is not None:
+                client_key = (target, record['client_id'])
+                if client_key in seen_clients:
+                    continue
+                seen_clients.add(client_key)
 
             bucket = per_device.setdefault(
                 target,

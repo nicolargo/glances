@@ -14,6 +14,7 @@ import psutil
 
 from glances.globals import nativestr, pretty_date, replace_special_chars, string_value_to_float
 from glances.logger import logger
+from glances.plugins.containers.engines import count_cpuset
 from glances.secure import secure_option
 from glances.stats_streamer import ThreadedIterableStreamer
 
@@ -121,8 +122,9 @@ class PodmanContainerStatsFetcher:
                 if cpu_quota > 0 and cpu_period > 0:
                     stats['cpu']['limit'] = cpu_quota / cpu_period
                 else:
-                    # Fallback to the number of available cores
-                    stats['cpu']['limit'] = float(psutil.cpu_count() or 1)
+                    # Fallback to the pinned CPUs (--cpuset-cpus), else to the number of available cores
+                    nb_core = count_cpuset(host_config.get('CpusetCpus')) or psutil.cpu_count() or 1
+                    stats['cpu']['limit'] = float(nb_core)
 
             stats["memory"]["usage"] = api_stats["MemUsage"]
             stats["memory"]["limit"] = api_stats["MemLimit"]
@@ -341,12 +343,14 @@ class PodmanEngineMonitor:
         return {}
 
     def stop(self) -> None:
-        # Stop all streaming threads
+        # Stop all streaming threads and release fetchers so a later update reopens them cleanly
         for t in self.container_stats_fetchers.values():
             t.stop()
+        self.container_stats_fetchers.clear()
 
         if self.pods_stats_fetcher:
             self.pods_stats_fetcher.stop()
+            self.pods_stats_fetcher = None
 
     def update(self, all_tag) -> tuple[dict, list[dict[str, Any]]]:
         """Update Podman stats using the input method."""

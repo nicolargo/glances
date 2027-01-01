@@ -54,11 +54,22 @@ class Amp(GlancesAmp):
         # Get the systemctl status
         logger.debug('{}: Update stats using service {}'.format(self.NAME, self.get('service_cmd')))
         try:
-            # res = check_output(self.get('service_cmd').split(), stderr=STDOUT).decode('utf-8')
-            res = secure_popen(self.get('service_cmd'), allow_operators=self.allow_operators(), timeout=self.timeout())
+            # service writes the services with an unknown status ([ ? ]) to stderr, the others to stdout
+            res = secure_popen(
+                self.get('service_cmd'),
+                allow_operators=self.allow_operators(),
+                timeout=self.timeout(),
+                merge_stderr=True,
+            )
         except Exception as e:
             logger.debug(f'{self.NAME}: Error while executing service ({e})')
+            # The result is public: do not add the error to it, it may hold the command
+            self.set_result('SystemV status unavailable')
         else:
+            if res.startswith('Glances error:'):
+                logger.debug(f'{self.NAME}: Error while executing service ({res})')
+                self.set_result('SystemV status unavailable')
+                return self.result()
             status = {'running': 0, 'stopped': 0, 'upstart': 0}
             # For each line
             for r in res.split('\n'):

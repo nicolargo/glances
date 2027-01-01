@@ -20,6 +20,7 @@ from types import SimpleNamespace
 import psutil
 import pytest
 
+from glances.plugins.containers.engines.docker import DockerStatsFetcher
 from glances.plugins.containers.engines.lxd import LxdStatsFetcher
 from glances.plugins.containers.engines.podman import PodmanContainerStatsFetcher
 
@@ -110,6 +111,40 @@ class TestLxdCpuLimitFallback:
         assert stats['cumulative_ns'] == 123456789
         assert stats['total'] == 0.0
         assert stats['limit'] == 1.0
+
+
+def build_docker_fetcher(host_config):
+    """Build a DockerStatsFetcher on a 16-core host, without connecting to Docker."""
+    fetcher = DockerStatsFetcher.__new__(DockerStatsFetcher)
+    fetcher._container = SimpleNamespace(id='deadbeef', attrs={'HostConfig': host_config})
+    fetcher._streamer = SimpleNamespace(
+        stats={
+            'cpu_stats': {'system_cpu_usage': 2000, 'cpu_usage': {'total_usage': 20}, 'online_cpus': 16},
+            'precpu_stats': {'system_cpu_usage': 1000, 'cpu_usage': {'total_usage': 10}},
+        }
+    )
+    return fetcher
+
+
+class TestPinnedCpus:
+    """A container started with --cpuset-cpus is limited to these CPUs."""
+
+    CPUSETS = [('0-3', 4.0), ('0,2', 2.0), ('3', 1.0), ('0-1,4', 3.0), ('', 16.0), (None, 16.0)]
+
+    @pytest.mark.parametrize(('cpuset', 'expected'), CPUSETS)
+    def test_docker(self, cpuset, expected):
+        assert build_docker_fetcher({'CpusetCpus': cpuset})._get_cpu_stats()['limit'] == expected
+
+    @pytest.mark.parametrize(('cpuset', 'expected'), CPUSETS)
+    def test_podman(self, cpu_count, cpuset, expected):
+        cpu_count(16)
+        fetcher = build_podman_fetcher()
+        fetcher._inspect_data = {'HostConfig': {'CpusetCpus': cpuset}}
+        assert fetcher._compute_activity_stats()['cpu']['limit'] == expected
+
+    def test_an_explicit_limit_wins(self):
+        host_config = {'NanoCpus': 1_500_000_000, 'CpusetCpus': '0-3'}
+        assert build_docker_fetcher(host_config)._get_cpu_stats()['limit'] == 1.5
 
 
 class TestPodmanCpuLimitFallback:

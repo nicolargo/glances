@@ -34,8 +34,14 @@ class ThreadedIterableStreamer:
         self._thread.start()
 
     def stop(self):
-        """Stop the thread."""
+        """Stop the thread and close the underlying stream if supported."""
         self._stopper.set()
+        close = getattr(self._iterable, "close", None)
+        if callable(close):
+            try:
+                close()
+            except Exception as e:
+                logger.debug(f"docker plugin - Failed to close stream ({e})")
 
     def stopped(self):
         """Return True if the thread is stopped, or if the iterable has ended."""

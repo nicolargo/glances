@@ -71,6 +71,7 @@ bower_components/
 
 # Test
 .coverage
+coverage.xml
 tests-data/issues/*/config/
 
 # Local SSL certificates

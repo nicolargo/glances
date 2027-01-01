@@ -273,6 +273,33 @@ async def test_first_json_snapshot_waits_for_stats_without_delaying_other_export
     assert json.loads(path.read_text())["tiny"]["percent"] == 1.0
 
 
+async def test_first_csv_snapshot_waits_for_stats(tmp_path):
+    """--quiet --stop-after 1 must write one complete CSV row, not an empty file."""
+    import csv
+    from argparse import Namespace
+
+    from glances.exports.glances_csv.export import Export
+
+    class SlowPlugin(TinyPlugin):
+        async def _grab_stats(self):
+            await asyncio.sleep(0.05)
+            return await super()._grab_stats()
+
+    config = make_config({"global": {"refresh": "0.01"}})
+    store = StatsStore()
+    scheduler = AsyncScheduler(store, config)
+    scheduler.register(SlowPlugin(store, config))
+    path = tmp_path / "glances.csv"
+    scheduler.register_exporter(Export(config, Namespace(export_csv_file=str(path), export_csv_overwrite=False)))
+
+    await asyncio.wait_for(scheduler.run_forever(stop_after=1), timeout=5)
+    await scheduler.stop()
+
+    with path.open() as exported:
+        rows = list(csv.DictReader(exported))
+    assert [row["tiny.percent"] for row in rows] == ["1.0"]
+
+
 async def test_stalled_plugin_does_not_block_the_first_export(monkeypatch, caplog):
     monkeypatch.setattr("glances.scheduler._FIRST_COLLECTION_TIMEOUT", 0.05)
 

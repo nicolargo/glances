@@ -133,6 +133,19 @@ def test_influxdb2_connects_with_the_configured_org_and_token(influxdb_client_mo
     assert kwargs["token"] == "EjFUTWe8U"
 
 
+@pytest.mark.parametrize(
+    ("host", "expected"),
+    [("::1", "[::1]"), ("[::1]", "[::1]"), ("2001:db8::5", "[2001:db8::5]"), ("127.0.0.1", "127.0.0.1")],
+)
+def test_influxdb2_formats_host_for_url(influxdb_client_module, host, expected):
+    from glances.exports.glances_influxdb2.export import Export
+
+    section = {**SECTION["influxdb2"], "host": host, "protocol": "https"}
+    Export(make_config({"influxdb2": section}), args=None)
+
+    assert influxdb_client_module.created[0].kwargs["url"] == f"https://{expected}:8086"
+
+
 def test_influxdb2_exits_when_the_section_is_missing(influxdb_client_module):
     from glances.exports.glances_influxdb2.export import Export
 

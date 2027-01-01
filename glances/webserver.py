@@ -561,8 +561,10 @@ class _SecurityHeadersMiddleware:
     the request's own host, gets 403 — unless that origin is in
     `[outputs] cors_origins`, which the CORS middleware then validates. A
     request without `Origin` (a `glances -c` client, curl) is same-origin;
-    `Origin: null` is foreign. Only host:port is compared: behind a
-    TLS-terminating proxy the scheme the browser saw is unknowable.
+    so is `Sec-Fetch-Site: same-origin`, which no page script can set, while a
+    reverse proxy may rewrite `Host`. Otherwise `Origin: null` is foreign, and
+    only host:port is compared: behind a TLS-terminating proxy the scheme the
+    browser saw is unknowable.
 
     The headers go on the `http.response.start` message only, so a streamed
     body (MCP's SSE) is untouched.
@@ -595,9 +597,10 @@ class _SecurityHeadersMiddleware:
         origin = headers.get("origin")
         if origin is not None and ("*" in self._cors_origins or origin in self._cors_origins):
             return False
-        if headers.get("sec-fetch-site") == "cross-site":
+        fetch_site = headers.get("sec-fetch-site")
+        if fetch_site == "cross-site":
             return True
-        if origin is None:
+        if origin is None or fetch_site == "same-origin":
             return False
         return urlsplit(origin).netloc.lower() != headers.get("host", "").lower()
 

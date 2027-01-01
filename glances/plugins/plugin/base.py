@@ -527,6 +527,20 @@ class GlancesPluginBase(Generic[T], ABC):
         Must be safe to call even if the plugin never produced stats.
         """
 
+    def on_idle(self) -> None:
+        """React to the scheduler entering idle mode (no active REST clients).
+
+        Default no-op. May perform blocking teardown (called via
+        ``asyncio.to_thread`` by the scheduler).
+        """
+
+    def on_resume(self) -> None:
+        """React to client activity waking the scheduler from idle mode.
+
+        Default no-op. Must be fast and non-blocking (called on the event loop
+        before waking plugin update loops).
+        """
+
     def _filter_collection(self, items: list[dict[str, Any]]) -> list[dict[str, Any]]:
         """Drop items whose primary-key value does not pass show/hide filters.
 
@@ -1261,6 +1275,10 @@ class GlancesPluginBase(Generic[T], ABC):
         Returns an empty dict if the plugin has never produced stats yet.
         """
         return self.store.get(self.plugin_name, {})
+
+    def is_collected(self) -> bool:
+        """True once the plugin has published its first collection."""
+        return bool(self.get_stats())
 
     def get_export(self) -> dict[str, Any] | list[dict[str, Any]]:
         """Filtered view for export modules (architecture §7.2).
