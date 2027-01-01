@@ -3,7 +3,7 @@
 Sensors
 =======
 
-*Availability: Linux*
+*Availability: Linux, Windows (temperatures and fan speeds, through LibreHardwareMonitor)*
 
 .. image:: ../_static/sensors.png
 
@@ -14,6 +14,29 @@ Glances can display the sensors information using ``psutil`` and
 - fan speeds
 - hard disk temperature
 - battery capacity
+
+On Windows, ``psutil`` provides neither temperatures nor fan speeds.
+Glances can grab them from the `LibreHardwareMonitor
+<https://github.com/LibreHardwareMonitor/LibreHardwareMonitor>`_ web
+server instead, through the `librehardwaremonitor-api
+<https://pypi.org/project/librehardwaremonitor-api/>`_ lib
+(installed with ``pip install glances[sensors]``). Run
+LibreHardwareMonitor, enable the *Remote Web Server* option (default port
+8085) and (re)start Glances. Like on Linux, disk temperatures
+are of type ``temperature_core``. The thresholds exposed by NVMe drives are
+used when no ``temperature_core`` limit is configured. The web server
+address can be changed in the configuration file under the
+``[librehardwaremonitor]`` section:
+
+.. code-block:: ini
+
+    [librehardwaremonitor]
+    # Define LibreHardwareMonitor web server IP and port (default is 127.0.0.1 and 8085 (TCP))
+    host=127.0.0.1
+    port=8085
+    # Uncomment if the web server authentication is enabled in LibreHardwareMonitor
+    #username=glances
+    #password=glances
 
 Hard disk temperatures are read from the kernel hwmon interface, like the
 other temperatures. On Linux, load the ``drivetemp`` kernel module

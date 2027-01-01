@@ -426,7 +426,7 @@ interface. Pick only the features you need between the brackets, for example
    * - ``gpu``
      - NVIDIA GPU
    * - ``sensors``
-     - Battery (Linux)
+     - Battery (Linux), temperatures and fans through LibreHardwareMonitor (Windows)
    * - ``raid`` / ``smart``
      - RAID and S.M.A.R.T. plugins (Linux)
    * - ``wifi``

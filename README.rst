@@ -494,7 +494,7 @@ interface. Pick only the features you need between the brackets, for example
    * - ``gpu``
      - NVIDIA GPU
    * - ``sensors``
-     - Battery (Linux)
+     - Battery (Linux), temperatures and fans through LibreHardwareMonitor (Windows)
    * - ``raid`` / ``smart``
      - RAID and S.M.A.R.T. plugins (Linux)
    * - ``wifi``
@@ -644,7 +644,7 @@ of ``pyproject.toml`` for the exact versions):
    * - ``gpu``
      - ``nvidia-ml-py``
    * - ``sensors``
-     - ``batinfo`` [Linux only]
+     - ``batinfo`` [Linux only], ``librehardwaremonitor-api`` [Windows only]
    * - ``raid``
      - ``pymdstat`` [Linux only]
    * - ``smart``

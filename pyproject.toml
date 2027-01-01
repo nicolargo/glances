@@ -48,6 +48,8 @@ dev = [
   "playwright",
   "pytest",
   "pytest-asyncio",
+  # sensors plugin LibreHardwareMonitor tests (the lib is a Windows-only extra)
+  "librehardwaremonitor-api",
   "pytest-cov",
   "pytest-xdist",
   "rstcheck",
@@ -103,7 +105,10 @@ llm-ollama = ["openai"]  # Uses Ollama's OpenAI-compatible API
 llm-openai = ["openai"]
 mcp = ["mcp>=1.23.0,<3"]
 raid = ["pymdstat"]
-sensors = ["batinfo; platform_system == 'Linux'"]
+sensors = [
+  "batinfo; platform_system == 'Linux'",
+  "librehardwaremonitor-api; platform_system == 'Windows'",
+]
 smart = ["pySMART"]
 web = [
   "fastapi>=0.82.0",

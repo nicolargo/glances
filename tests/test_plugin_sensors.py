@@ -155,6 +155,8 @@ async def test_grab_stats_merges_all_types(store, config, monkeypatch):
 
 @pytest.mark.asyncio
 async def test_grab_stats_survives_one_grabber_failure(store, config, monkeypatch):
+    # Do not read the sensors of a LibreHardwareMonitor running on the test machine
+    monkeypatch.setattr("glances.plugins.sensors.model.WINDOWS", False)
     p = PluginModel(store, config)
     p._build_grabbers()  # lazily built on first collect — realise them to patch
 
