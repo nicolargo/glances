@@ -882,3 +882,13 @@ def test_the_exporters_are_discovered_by_export(monkeypatch):
         "duckdb",
         "timescaledb",
     ]
+
+
+def test_duckdb_types_a_rate_column_that_is_still_none(monkeypatch):
+    _fake_duckdb(monkeypatch)
+    from glances.exports.glances_duckdb.export import Export
+
+    exporter = Export(make_config({"duckdb": {"database": ":memory:"}}))
+    columns, _ = exporter._rows({"bytes_recv": None, "name": None}, frozenset({"bytes_recv"}))
+    assert '"bytes_recv" DOUBLE' in columns
+    assert '"name" VARCHAR' in columns
