@@ -475,10 +475,10 @@ class DockerEngineMonitor:
         # Manage ports (see issue#2054)
         if hasattr(container, 'ports'):
             stats['ports'] = ','.join(
-                [
-                    f'{container.ports[cp][0]["HostPort"]}->{cp}' if container.ports[cp] else f'{cp}'
-                    for cp in container.ports
-                ]
+                f'{host_port}->{cp}' if host_port else f'{cp}'
+                for cp, bindings in container.ports.items()
+                # One binding per host address: the same host port is often there for IPv4 and IPv6
+                for host_port in dict.fromkeys(b['HostPort'] for b in bindings or [{'HostPort': None}])
             )
 
         return stats
