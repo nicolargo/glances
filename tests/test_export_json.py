@@ -146,6 +146,38 @@ async def test_json_prefixes_collection_items(tmp_path):
     assert payload["fakecollection"]["eth0.rx"] == 10
 
 
+def test_json_startup_preserves_the_previous_snapshot(tmp_path):
+    from glances.exports.glances_json.export import Export
+
+    path = tmp_path / "glances.json"
+    previous = b'{"cpu": {"total": 42}}\n'
+    path.write_bytes(previous)
+    exporter = Export(make_config({}), make_args(path))
+    exporter.exit()
+
+    assert path.read_bytes() == previous
+
+
+def test_json_keeps_last_snapshot_on_encoding_failure(tmp_path, monkeypatch):
+    from glances.exports.glances_json import export
+
+    def fail_encoding(payload):
+        raise TypeError("cannot encode sample")
+
+    path = tmp_path / "glances.json"
+    exporter = export.Export(make_config({}), make_args(path))
+    previous = b'{"cpu": {"total": 42}}\n'
+    path.write_bytes(previous)
+    with monkeypatch.context() as patch:
+        patch.setattr(export, "json_dumps", fail_encoding)
+        exporter.update([])
+    assert path.read_bytes() == previous
+
+    exporter.update([])
+    exporter.exit()
+    assert path.read_bytes() == b"{}\n"
+
+
 def test_json_exits_when_the_file_cannot_be_created(tmp_path):
     from glances.exports.glances_json.export import Export
 
