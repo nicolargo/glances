@@ -19,6 +19,7 @@ import json
 import logging
 import re
 import types
+from unittest.mock import Mock
 
 import pytest
 
@@ -60,6 +61,10 @@ class _Recorder:
             self.calls.append((method, args, kwargs))
             if method in self.failing:
                 raise OSError("network down")
+            if method == "send":
+                self.delivery = Mock()
+                return self.delivery
+            return None
 
         return call
 
@@ -178,6 +183,25 @@ def test_kafka_sends_one_json_message_per_plugin_keyed_by_name(monkeypatch):
 
     exporter.exit()
     assert [c[0] for c in producer.calls[-2:]] == ["flush", "close"]
+
+
+def test_kafka_reports_the_delivery_result_after_send_returns(monkeypatch, caplog):
+    caplog.set_level(logging.DEBUG)
+    _fake_kafka(monkeypatch)
+    exporter, _ = _exporter("kafka")
+    exporter.export("cpu", ["total"], [12.5])
+    cpu = exporter.client.delivery
+    exporter.export("mem", ["used"], [20])
+    mem = exporter.client.delivery
+    assert "Export cpu stats to Kafka" not in caplog.text
+    assert "Export mem stats to Kafka" not in caplog.text
+
+    mem.add_callback.call_args.args[0](object())
+    cpu.add_errback.call_args.args[0](OSError("delivery timed out"))
+    assert "Export mem stats to Kafka" in caplog.text
+    assert "Cannot export cpu stats to Kafka (delivery timed out)" in caplog.text
+    assert "Export cpu stats to Kafka" not in caplog.text
+    exporter.exit()
 
 
 # ------------------------------------------------------------------- mqtt
