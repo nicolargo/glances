@@ -19,6 +19,7 @@ These tests verify that:
 """
 
 import os
+import sys
 import tempfile
 import time
 from argparse import Namespace
@@ -181,6 +182,20 @@ def test_timeout_kills_and_reaps_a_multi_process_pipeline():
     elapsed = time.monotonic() - start
     assert 'timeout' in ret.lower()
     assert elapsed < 5, f'the pipeline was not killed and reaped promptly (took {elapsed:.1f}s)'
+
+
+def test_pipeline_survives_an_upstream_stage_with_many_errors():
+    """`find / -name core | wc -l` reports one error per folder it cannot read.
+    More errors than a pipe holds must not block the pipeline."""
+    script = "import sys; sys.stderr.write(chr(101) * 1000000); print(42)"
+    ret = secure_popen(f"'{sys.executable}' -c '{script}' | '{sys.executable}' -c 'print(input())'", timeout=20)
+    assert ret.strip() == '42'
+
+
+def test_pipeline_still_returns_the_errors_of_the_last_stage():
+    script = "import sys; input(); sys.stderr.write(chr(101))"
+    ret = secure_popen(f"echo done | '{sys.executable}' -c '{script}'", timeout=20)
+    assert ret == 'e'
 
 
 # ---------------------------------------------------------------------------
