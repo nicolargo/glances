@@ -251,3 +251,84 @@ def test_intel_npu_finds_card_after_other_accelerator(tmp_path, monkeypatch):
         card = IntelNPU()
 
     assert card.get_device_stats()["name"] == "Intel NPU (Meteor Lake)"
+
+
+def _build_amd_npu(root: Path, cur_freq: str | None, max_freq: str | None) -> AmdNPU:
+    pci = root / "sys/bus/pci/drivers/amdxdna/pci0"
+    (pci / "accel/accel0").mkdir(parents=True)
+    (pci / "device").write_text("0x1714\n")
+    freq = root / "sys/class/devfreq/npu0"
+    freq.mkdir(parents=True)
+    if cur_freq is not None:
+        (freq / "cur_freq").write_text(cur_freq)
+    if max_freq is not None:
+        (freq / "max_freq").write_text(max_freq)
+    return AmdNPU(npu_root_folder=str(root))
+
+
+def _build_intel_npu(root: Path, cur_freq: str | None, max_freq: str | None) -> IntelNPU:
+    device = root / "sys/class/accel/accel0/device"
+    hwmon = device / "hwmon/hwmon0"
+    hwmon.mkdir(parents=True)
+    (device / "vendor").write_text("0x8086\n")
+    (device / "device").write_text("0x7d1d\n")
+    (hwmon / "temp1_input").write_text("45000\n")
+    (hwmon / "power1_input").write_text("2500000\n")
+    if cur_freq is not None:
+        (device / "npu_current_frequency_mhz").write_text(cur_freq)
+    if max_freq is not None:
+        (device / "npu_max_frequency_mhz").write_text(max_freq)
+    return IntelNPU(npu_root_folder=str(root))
+
+
+def _build_rockchip_npu(root: Path, cur_freq: str | None, max_freq: str | None) -> RockchipNPU:
+    debug = root / "sys/kernel/debug/rknpu"
+    debug.mkdir(parents=True)
+    (debug / "load").write_text("NPU load: Core0: 40%, Core1: 20%,\n")
+    dt = root / "proc/device-tree"
+    dt.mkdir(parents=True)
+    (dt / "model").write_text("Synthetic Board\n")
+    freq = root / "sys/class/devfreq/npu0"
+    freq.mkdir(parents=True)
+    if cur_freq is not None:
+        (freq / "cur_freq").write_text(cur_freq)
+    if max_freq is not None:
+        (freq / "max_freq").write_text(max_freq)
+    return RockchipNPU(npu_root_folder=str(root))
+
+
+@pytest.mark.parametrize(
+    ("builder", "scale", "extra"),
+    [
+        (_build_amd_npu, 1, {"name": "AMD NPU (Strix Point)"}),
+        (_build_intel_npu, 1_000_000, {"name": "Intel NPU (Meteor Lake)", "temperature": 45.0, "power": 2.5}),
+        (_build_rockchip_npu, 1, {"name": "Synthetic Board", "load": 30}),
+    ],
+)
+@pytest.mark.parametrize(
+    ("cur_raw", "max_raw", "expected_cur", "expected_max", "expected_freq"),
+    [
+        (None, "1000", None, 1000, None),
+        ("bad", "1000", None, 1000, None),
+        ("500", None, 500, None, None),
+        ("500", "0", 500, 0, None),
+        ("0", "1000", 0, 1000, 0),
+    ],
+)
+def test_card_drivers_handle_missing_or_zero_freq(
+    tmp_path, store, config, builder, scale, extra, cur_raw, max_raw, expected_cur, expected_max, expected_freq
+):
+    card = builder(tmp_path, cur_raw, max_raw)
+    plugin = PluginModel(store, config)
+    plugin._backends = [card]
+
+    out = plugin._collect()
+
+    assert len(out) == 1
+    assert card.is_available() is True
+    stats = out[0]
+    assert stats["freq_current"] == (None if expected_cur is None else expected_cur * scale)
+    assert stats["freq_max"] == (None if expected_max is None else expected_max * scale)
+    assert stats["freq"] == expected_freq
+    for key, value in extra.items():
+        assert stats[key] == value

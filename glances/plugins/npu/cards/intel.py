@@ -69,13 +69,14 @@ class IntelNPU:
         stats = NPUStats()
 
         stats.npu_id = 'intel_1'
-        stats.freq_current = (
-            read_npu_file(os.path.join(self.device_folder, 'npu_current_frequency_mhz'), as_int=True) * 1000000
-        )  # Convert MHz to Hz
-        stats.freq_max = (
-            read_npu_file(os.path.join(self.device_folder, 'npu_max_frequency_mhz'), as_int=True) * 1000000
-        )  # Convert MHz to Hz
-        stats.freq = int(stats.freq_current / stats.freq_max * 100)
+        freq_current_mhz = read_npu_file(os.path.join(self.device_folder, 'npu_current_frequency_mhz'), as_int=True)
+        freq_max_mhz = read_npu_file(os.path.join(self.device_folder, 'npu_max_frequency_mhz'), as_int=True)
+        if freq_current_mhz is not None:
+            stats.freq_current = freq_current_mhz * 1000000  # Convert MHz to Hz
+        if freq_max_mhz is not None:
+            stats.freq_max = freq_max_mhz * 1000000  # Convert MHz to Hz
+        if stats.freq_current is not None and stats.freq_max is not None and stats.freq_max > 0:
+            stats.freq = int(stats.freq_current / stats.freq_max * 100)
         stats.name = self._get_device_name(read_npu_file(os.path.join(self.device_folder, 'device')))
 
         # Temperature
