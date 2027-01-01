@@ -16,8 +16,7 @@ Location
 Glances loads **exactly one** configuration file:
 
 1. the file given with the ``-C <path>`` (``--config``) command line option.
-   No other file is searched: when it does not exist, Glances logs a warning
-   and runs on its built-in defaults;
+   No other file is searched: when it does not exist, Glances stops;
 2. otherwise, the first existing file of:
 
    - ``$XDG_CONFIG_HOME/glances/glances.conf`` (``~/.config/glances/glances.conf``
