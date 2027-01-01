@@ -10,12 +10,12 @@
 
 import os
 import re
-from subprocess import DEVNULL, PIPE, Popen, TimeoutExpired
+from subprocess import DEVNULL, PIPE, STDOUT, Popen, TimeoutExpired
 
 from glances.globals import nativestr
 
 
-def secure_popen(cmd, allow_operators=True, timeout=None, render=None):
+def secure_popen(cmd, allow_operators=True, timeout=None, render=None, merge_stderr=False):
     """A more or less secure way to execute system commands.
 
     By default the following shell-like operators are interpreted:
@@ -52,6 +52,9 @@ def secure_popen(cmd, allow_operators=True, timeout=None, render=None):
         value can no longer open or close a quote, introduce whitespace or
         forge an operator, so it always lands in exactly one argument
         (GHSA-56xw-p9qm-r437).
+    :param merge_stderr: when True, the error output of a command is a part of
+        its result. By default, a command which writes to it returns its error
+        output only.
 
     :return: the result of the command(s) (str), or an error string. That
         string never quotes `cmd`: the AMPs publish it through the API, and
@@ -60,13 +63,13 @@ def secure_popen(cmd, allow_operators=True, timeout=None, render=None):
     if not allow_operators:
         # Run the whole command as a single process: '&&', '|' and '>' are
         # passed verbatim as arguments and never interpreted.
-        return __run_argv(cmd, timeout=timeout, render=render)
+        return __run_argv(cmd, timeout=timeout, render=render, merge_stderr=merge_stderr)
 
     ret = ''
 
     # Split by multiple commands (only '&&' separator is supported)
     for c in __split_operator(cmd, '&&'):
-        ret += __secure_popen(c, timeout=timeout, render=render)
+        ret += __secure_popen(c, timeout=timeout, render=render, merge_stderr=merge_stderr)
 
     return ret
 
@@ -133,13 +136,14 @@ def __communicate(p_list, timeout):
         return None
 
 
-def __run_argv(cmd, timeout=None, render=None):
+def __run_argv(cmd, timeout=None, render=None, merge_stderr=False):
     """Execute cmd as a single process, without interpreting any operator."""
-    p = Popen(__split_args(cmd, render), shell=False, stdin=DEVNULL, stdout=PIPE, stderr=PIPE)
+    stderr = STDOUT if merge_stderr else PIPE
+    p = Popen(__split_args(cmd, render), shell=False, stdin=DEVNULL, stdout=PIPE, stderr=stderr)
     p_ret = __communicate([p], timeout)
     if p_ret is None:
         return f'Glances error: command timeout after {timeout}s'
-    if nativestr(p_ret[1]) == '':
+    if not p_ret[1]:
         return nativestr(p_ret[0])
     return nativestr(p_ret[1])
 
@@ -160,7 +164,7 @@ def __render_redirect_target(target, render):
     return '/'.join(segments)
 
 
-def __secure_popen(cmd, timeout=None, render=None):
+def __secure_popen(cmd, timeout=None, render=None, merge_stderr=False):
     """A more or less secure way to execute system command
 
     Manage redirection (> or >>) and pipes (|)
@@ -193,10 +197,11 @@ def __secure_popen(cmd, timeout=None, render=None):
     # The first stage reads nothing: a configured command must not compete
     # with the TUI for the terminal (security audit 2026-10-17, X-11).
     sub_cmd_stdin = DEVNULL
+    stderr = STDOUT if merge_stderr else PIPE
     p_list = []
     try:
         for sub_cmd_split in sub_cmd_split_list:
-            p = Popen(sub_cmd_split, shell=False, stdin=sub_cmd_stdin, stdout=PIPE, stderr=PIPE)
+            p = Popen(sub_cmd_split, shell=False, stdin=sub_cmd_stdin, stdout=PIPE, stderr=stderr)
             if p_list:
                 # Allow the previous process to receive a SIGPIPE if p exits.
                 p_list[-1].stdout.close()
@@ -226,7 +231,7 @@ def __secure_popen(cmd, timeout=None, render=None):
             p.kill()
             p.wait()
 
-    if nativestr(p_ret[1]) == '':
+    if not p_ret[1]:
         # No error
         ret = nativestr(p_ret[0])
         if stdout_redirect is not None:
