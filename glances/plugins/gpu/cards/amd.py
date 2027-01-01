@@ -176,13 +176,14 @@ def get_proc(device_folder: str) -> int | None:
 
 
 def get_temperature(device_folder: str) -> int | None:
-    """Return the processor temperature in °C (mean of all HWMON)"""
+    """Return the processor temperature in °C (mean of all readable HWMON sensors)."""
     temp_input = []
     for temp_file in glob.glob(HWMON_TEMPERATURE_PATTERN, root_dir=device_folder):
-        if a_temp_input := read_file(device_folder, temp_file):
+        a_temp_input = read_file(device_folder, temp_file)
+        try:
             temp_input.append(int(a_temp_input))
-        else:
-            return None
+        except (TypeError, ValueError):
+            continue
     if temp_input:
         return round(sum(temp_input) / len(temp_input) / 1000)
     return None
