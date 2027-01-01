@@ -283,7 +283,8 @@ class Tui(threading.Thread):
 
     # Hotkey dispatch table (v4 ``glances_curses._hotkeys`` parity).
     # Three action kinds:
-    #   - ``switch``: toggle the named ``ViewState`` boolean.
+    #   - ``switch``: toggle the named ``ViewState`` boolean. Turned on, it
+    #                 turns the ``turns_off`` one off.
     #   - ``sort``  : set the engine process sort key (``'auto'`` enables
     #                 the dynamic alert-driven auto-sort).
     #   - ``action``: a named control verb handled in ``_handle_key``
@@ -358,8 +359,19 @@ class Tui(threading.Thread):
         # through the per-cycle `view` dict.
         "b": {"switch": "byte", "group": "TOGGLE VIEW", "desc": "Network I/O in bit/s or byte/s"},
         "6": {"switch": "meangpu", "group": "TOGGLE VIEW", "desc": "GPU: per-card or mean"},
-        "B": {"switch": "diskio_iops", "group": "TOGGLE VIEW", "desc": "Disk I/O in byte/s or IOPS"},
-        "L": {"switch": "diskio_latency", "group": "TOGGLE VIEW", "desc": "Disk I/O in byte/s or latency"},
+        # One disk I/O mode at a time (v4 `_handle_diskio_iops` / `_handle_diskio_latency`).
+        "B": {
+            "switch": "diskio_iops",
+            "turns_off": "diskio_latency",
+            "group": "TOGGLE VIEW",
+            "desc": "Disk I/O in byte/s or IOPS",
+        },
+        "L": {
+            "switch": "diskio_latency",
+            "turns_off": "diskio_iops",
+            "group": "TOGGLE VIEW",
+            "desc": "Disk I/O in byte/s or latency",
+        },
         "0": {"switch": "load_irix", "group": "TOGGLE VIEW", "desc": "Irix mode: load and process CPU% per core"},
         "T": {"switch": "network_sum", "group": "TOGGLE VIEW", "desc": "Network and disk I/O apart or combined"},
         "U": {"switch": "network_cumul", "group": "TOGGLE VIEW", "desc": "Network and disk I/O rate or cumulative"},
@@ -800,6 +812,8 @@ class Tui(threading.Thread):
         if "switch" in action:
             attr = action["switch"]
             setattr(self._view, attr, not getattr(self._view, attr))
+            if "turns_off" in action and getattr(self._view, attr):
+                setattr(self._view, action["turns_off"], False)
             return "changed"
         if "hide" in action:
             # v4 SHOW/HIDE parity. The whole tuple flips as one unit, keyed on

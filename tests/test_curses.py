@@ -3538,6 +3538,21 @@ def test_a_render_mode_key_flips_its_view_flag(key, attr, fake_store, fake_alert
     assert tui._build_view(120)[attr] is True
 
 
+def test_b_and_l_select_one_disk_io_mode_at_a_time(fake_store, fake_alerts, fake_config):
+    """As in v4: `L` pressed in IOPS mode shows the latency, and `B` goes back to IOPS."""
+    from glances.outputs import glances_curses as tui_mod
+
+    tui = _make_tui(tui_mod, fake_store, fake_alerts, fake_config)
+    modes = []
+    for key in "BLBBLL":
+        assert tui._handle_key(ord(key)) == "changed"
+        view = tui._build_view(120)
+        modes.append((view["diskio_iops"], view["diskio_latency"]))
+
+    iops, latency, rates = (True, False), (False, True), (False, False)
+    assert modes == [iops, latency, iops, rates, latency, rates]
+
+
 # ------------------------------------------- 2.X-b1/b2: cursor and actions
 
 
