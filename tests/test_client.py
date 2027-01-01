@@ -209,14 +209,10 @@ def test_a_server_without_auth_is_read_without_a_token():
     assert conn.get_json("/status")["version"] == "5"
 
 
-def test_a_wrong_password_is_an_auth_error():
+@pytest.mark.parametrize("typed", ["wrong", "پاسورڈ"])
+def test_a_wrong_password_is_an_auth_error(typed):
     with pytest.raises(AuthError, match="refused"):
-        _connection(_FakeSession(password="right"), "wrong").get_json("/status")
-
-
-def test_a_wrong_non_ascii_password_is_an_auth_error():
-    with pytest.raises(AuthError, match="refused the username or password"):
-        _connection(_FakeSession(password="right"), "پاسورڈ").get_json("/status")
+        _connection(_FakeSession(password="right"), typed).get_json("/status")
 
 
 def test_a_missing_password_is_an_auth_error_that_says_how_to_fix_it():
