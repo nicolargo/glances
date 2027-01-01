@@ -103,7 +103,8 @@ class Export(GlancesExportBase):
         """Connect and return a batched write API."""
         from influxdb_client import InfluxDBClient, WriteOptions
 
-        url = f"{self.protocol}://{self.host}:{self.port}"
+        host = f"[{self.host}]" if self.host.count(":") >= 2 and not self.host.startswith("[") else self.host
+        url = f"{self.protocol}://{host}:{self.port}"
         # A CA bundle path goes through `ssl_ca_cert`; `verify_ssl` stays a bool.
         ssl_kwargs: dict[str, Any] = {"verify_ssl": self.ssl_verify}
         if isinstance(self.ssl_verify, str):
