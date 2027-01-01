@@ -9,6 +9,8 @@
 
 """Tests for the Sensors plugin."""
 
+import warnings
+
 import pytest
 
 from glances.globals import LINUX
@@ -104,6 +106,30 @@ def test_labels_stay_unique_across_chips(monkeypatch):
         ('temperature 1', 41),
         ('temperature 2', 42),
         ('temperature 3', 43),
+    ]
+
+
+def test_temperature_sensor_warning_filter_does_not_escape(monkeypatch):
+    """Only psutil's known OSError warning is hidden while reading temperatures."""
+    import glances.plugins.sensors.grab as grab_mod
+
+    def temperatures():
+        warnings.warn("ignoring OSError(5, 'sensor unavailable')", RuntimeWarning)
+        warnings.warn('other sensor warning', UserWarning)
+        return {}
+
+    monkeypatch.setattr(grab_mod.psutil, 'sensors_temperatures', temperatures, raising=False)
+
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter('always')
+        sensor = GlancesGrabSensors({'type': 'temperature_core', 'unit': 'C'})
+        sensor.update()
+        warnings.warn('later warning', UserWarning)
+
+    assert [str(warning.message) for warning in caught] == [
+        'other sensor warning',
+        'other sensor warning',
+        'later warning',
     ]
 
 
