@@ -221,6 +221,12 @@ def test_couchdb_time_is_utc_whatever_the_local_timezone(monkeypatch, backend):
     assert abs(datetime.now(UTC) - stamp) < timedelta(minutes=5)
 
 
+def test_couchdb_brackets_an_ipv6_host_in_the_url(backend):
+    exporter = run("couchdb", {"couchdb": {**SECTIONS["couchdb"], "host": "::1"}})
+    assert backend.client_args == {"url": "http://the-db-user:s3cr3t%3Ap%40ss%2Fword@[::1]:5984/"}
+    exporter.exit()
+
+
 # ---------------------------------------------------------- elasticsearch
 
 
@@ -237,6 +243,12 @@ def test_elasticsearch_bulks_one_stringified_action_per_plugin(backend):
     assert scalar["_source"]["total"] == "12.5" and scalar["_source"]["label"] == "busy host"
     assert scalar["_source"]["missing"] == "None"
     assert collection["_source"]["eth0.rx"] == "10" and collection["_source"][f"{HOSTILE_NAME}.rx"] == "20"
+    exporter.exit()
+
+
+def test_elasticsearch_brackets_an_ipv6_host_in_the_url(backend):
+    exporter = run("elasticsearch", {"elasticsearch": {**SECTIONS["elasticsearch"], "host": "2001:db8::5"}})
+    assert backend.client_args == {"hosts": ["https://[2001:db8::5]:9200"]}
     exporter.exit()
     assert backend.closed
 

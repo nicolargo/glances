@@ -17,7 +17,7 @@ from __future__ import annotations
 import pytest
 
 from glances.config import GlancesConfig
-from glances.exports.export_base import GlancesExportBase
+from glances.exports.export_base import GlancesExportBase, url_host
 from glances.plugins.plugin.base import GlancesPluginBase
 from glances.stats_store import StatsStore
 from tests.export_fakes import assert_plugins_untouched, plugins
@@ -148,6 +148,22 @@ def test_parse_tags():
     assert exporter.parse_tags("foo:bar,spam:eggs") == {"foo": "bar", "spam": "eggs"}
     assert exporter.parse_tags(None) == {}
     assert exporter.parse_tags("broken") == {}
+
+
+@pytest.mark.parametrize(
+    ("host", "expected"),
+    [
+        ("::1", "[::1]"),
+        ("2001:db8::5", "[2001:db8::5]"),
+        ("[::1]", "[::1]"),
+        ("bob:hunter2@::1", "bob:hunter2@[::1]"),
+        ("bob:hunter2@sink", "bob:hunter2@sink"),
+        ("127.0.0.1", "127.0.0.1"),
+        ("localhost", "localhost"),
+    ],
+)
+def test_url_host_brackets_a_bare_ipv6_address(host, expected):
+    assert url_host(host) == expected
 
 
 def test_build_export_flattens_a_scalar_payload():

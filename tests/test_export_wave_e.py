@@ -122,6 +122,21 @@ def test_restful_redacts_credentials_in_request_errors(monkeypatch, caplog, user
     assert "Failed to parse: http://********@sink:6789/in" in caplog.text
 
 
+@pytest.mark.parametrize(
+    ("host", "url"),
+    [("::1", "http://[::1]:6789/in"), ("bob:hunter2@::1", "http://bob:hunter2@[::1]:6789/in")],
+)
+def test_restful_brackets_an_ipv6_host_in_the_url(monkeypatch, caplog, host, url):
+    from glances.exports.glances_restful import export
+
+    posts = []
+    monkeypatch.setattr(export.requests, "post", lambda url, **kw: posts.append(url) or _Response())
+    config = make_config({"restful": dict(_RESTFUL["restful"], host=host)})
+    export.Export(config).update(plugins(config))
+    assert posts == [url]
+    assert "hunter2" not in caplog.text
+
+
 @pytest.mark.parametrize("missing", ["host", "port", "protocol", "path"])
 def test_restful_keys_are_mandatory(missing):
     from glances.exports.glances_restful.export import Export

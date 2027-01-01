@@ -24,7 +24,7 @@ from numbers import Number
 from typing import TYPE_CHECKING, Any
 from urllib.parse import quote
 
-from glances.exports.export_base import GlancesExportBase
+from glances.exports.export_base import GlancesExportBase, url_host
 from glances.logger import logger
 
 if TYPE_CHECKING:
@@ -67,7 +67,8 @@ class Export(GlancesExportBase):
             # The URL carries the password: it is never logged. Percent-encoded,
             # as CouchDB does: a `@ / # ? %` in it was read as URL syntax (audit R-6).
             user, password = quote(self.user, safe=""), quote(self.password, safe="")
-            self._parameters = pika.URLParameters(f"{self.protocol}://{user}:{password}@{self.host}:{self.port}/")
+            host = url_host(self.host)
+            self._parameters = pika.URLParameters(f"{self.protocol}://{user}:{password}@{host}:{self.port}/")
             self._connection_class = pika.BlockingConnection
             channel = self._connect()
         except Exception as e:

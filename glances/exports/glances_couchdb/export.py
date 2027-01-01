@@ -26,7 +26,7 @@ from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Any
 from urllib.parse import quote
 
-from glances.exports.export_base import GlancesExportBase
+from glances.exports.export_base import GlancesExportBase, url_host
 from glances.logger import logger
 
 if TYPE_CHECKING:
@@ -58,7 +58,8 @@ class Export(GlancesExportBase):
             logger.critical("Export couchdb needs the pycouchdb library (%s)", e)
             sys.exit(2)
         # @TODO (v4): https
-        server_uri = f"http://{quote(self.user, safe='')}:{quote(self.password, safe='')}@{self.host}:{self.port}/"
+        host = url_host(self.host)
+        server_uri = f"http://{quote(self.user, safe='')}:{quote(self.password, safe='')}@{host}:{self.port}/"
         try:
             self.server = pycouchdb.Server(server_uri)
             version = self.server.info()["version"]

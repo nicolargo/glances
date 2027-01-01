@@ -408,6 +408,13 @@ def test_rabbitmq_percent_encodes_the_user_and_password_in_the_url(monkeypatch, 
     assert parameters.args == ("amqp://us%40r:p%40ss%2Fw%3Frd%23%25@rmq:5672/",)
 
 
+def test_rabbitmq_brackets_an_ipv6_host_in_the_url(monkeypatch):
+    _fake_rabbitmq(monkeypatch)
+    _exporter("rabbitmq", {"host": "::1"})
+    parameters = _Recorder.instances[0]
+    assert parameters.args == ("amqp://guest:pw-from-config@[::1]:5672/",)
+
+
 @pytest.mark.parametrize(
     ("server", "logged"),
     [
