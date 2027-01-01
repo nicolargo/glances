@@ -527,19 +527,21 @@ class GlancesAlerts:
 
         Empty when no engine is wired or the process plugins are disabled —
         the caller then writes nothing at all, so the payload key stays
-        absent rather than becoming an empty list.
+        absent rather than becoming an empty list. The process filter does not
+        apply: it would name the displayed processes, not the ones behind the
+        alert.
         """
         engine = self._process_engine
         if engine is None:
             return []
         try:
-            procs = engine.get_list()
+            procs = engine.get_full_list()
         except Exception as e:  # pragma: no cover - defensive
             logger.debug("top-process sampling failed: %s", e)
             return []
         if not procs:
             return []
-        # `list(procs)`: `GlancesProcesses.get_list()` returns `processlist`
+        # `list(procs)`: `GlancesProcesses.get_full_list()` returns its list
         # BY REFERENCE, and one branch of `sort_stats` sorts its argument IN
         # PLACE. The engine's own in-place caller invalidates a cache right
         # after sorting; we have no such hook, so we must not mutate its list.
