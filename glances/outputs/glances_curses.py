@@ -1161,12 +1161,19 @@ class Tui(threading.Thread):
         remember. v4 keeps them on the plugin instance instead, which is what
         makes its renderer stateful.
 
-        `_cursor_items` is the list the frame is being built from, so the
-        summary describes exactly the rows on screen.
+        The rows summed are those of the live snapshot. Until the engine has
+        applied a new filter, they are still those of the previous one (or
+        none, at startup): they are not a sample, and there is no min/max to
+        show yet. In client mode the filter is applied here, at once.
         """
         if glances_processes.process_filter is None:
             return None
-        current = summarise(self._cursor_items)
+        processlist = self._live_snapshot().get("processlist")
+        if not isinstance(processlist, dict) or not isinstance(processlist.get("data"), list):
+            return None
+        current = summarise(processlist["data"])
+        if self._remote is None and processlist.get("_filter_id") != glances_processes.process_filter_id:
+            return {"current": current}
         low, high = self._view.filter_mmm["min"], self._view.filter_mmm["max"]
         for key, value in current.items():
             low[key] = value if key not in low else min(low[key], value)

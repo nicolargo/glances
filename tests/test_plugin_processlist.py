@@ -119,6 +119,57 @@ async def test_update_surfaces_engine_list(store, config):
     assert pids == [1, 42]
 
 
+async def test_a_list_is_published_with_the_id_of_the_filter_it_was_built_with(store, config, monkeypatch):
+    """The TUI reads it to know whether its filter is applied to the list."""
+    from glances.processes import GlancesProcesses
+
+    engine = GlancesProcesses()
+    monkeypatch.setattr(
+        engine,
+        "build_process_list",
+        lambda attrs: [_proc(pid=pid, name=name, io_counters=None) for pid, name in ((1, "python"), (2, "bash"))],
+    )
+    monkeypatch.setattr("glances.plugins.processlist.model.glances_processes", engine)
+    plugin = PluginModel(store, config)
+
+    async def published():
+        await plugin.update()
+        payload = plugin.get_stats()
+        return [p["pid"] for p in payload["data"]], payload.get("_filter_id") == engine.process_filter_id
+
+    engine.update()
+    await plugin.update()
+    assert "_filter_id" not in plugin.get_stats(), "no filter was ever set, as on a server"
+
+    engine.process_filter = "python"
+    assert await published() == ([1, 2], False)
+    engine.update()
+    assert await published() == ([1], True)
+
+    # The user changes the filter while the engine builds the list...
+    update_list = engine.update_list
+
+    def before(processlist):
+        engine.process_filter = "bash"
+        return update_list(processlist)
+
+    def after(processlist):
+        processlist = update_list(processlist)
+        engine.process_filter = "bash"
+        return processlist
+
+    monkeypatch.setattr(engine, "update_list", after)
+    engine.update()
+    assert await published() == ([1], False)
+
+    # ... and back to the same pattern.
+    engine.process_filter = "python"
+    monkeypatch.setattr(engine, "update_list", before)
+    engine.update()
+    engine.process_filter = "python"
+    assert await published() == ([2], False)
+
+
 async def test_update_filters_undeclared_fields(store, config):
     plugin = PluginModel(store, config)
     procs = [_proc(pid=1, name="x", fancy_extra="surprise")]
