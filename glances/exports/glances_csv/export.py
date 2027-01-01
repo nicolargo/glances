@@ -165,6 +165,8 @@ class Export(GlancesExportBase):
             # every cycle takes this path forever and the exporter simply
             # never writes anything, which is the correct outcome (there is
             # nothing to export).
+            # Samples on either side of an empty cycle are not consecutive.
+            self._previous_contributing = None
             logger.debug("CSV export: no plugin data yet this cycle, skipping (no header written)")
             return
 

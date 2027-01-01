@@ -659,6 +659,36 @@ def test_csv_update_holds_the_lifecycle_lock(tmp_path):
 
 
 @pytest.mark.asyncio
+async def test_csv_empty_cycle_breaks_warmup_streak(tmp_path):
+    from glances.exports.glances_csv.export import Export
+
+    store = StatsStore()
+    config = make_config({})
+    network = FakeVariableCollectionPlugin(store, config)
+    late = FakeLateScalarPlugin(store, config)
+    path = tmp_path / "glances.csv"
+    exporter = Export(config, make_args(path))
+    try:
+        # A collection disappears for one sample before the second plugin starts.
+        for items in ([{"name": "eth0", "rx": 1}], [], [{"name": "eth0", "rx": 2}]):
+            network.items = items
+            await network.update()
+            exporter.update([network, late])
+        assert path.read_text() == ""
+
+        await late.update()
+        exporter.update([network, late])
+        exporter.update([network, late])
+    finally:
+        exporter.exit()
+
+    rows = list(csv_module.reader(path.read_text().splitlines()))
+    assert len(rows) == 2
+    assert "fakelate.value" in rows[0]
+    assert not (tmp_path / "glances-001.csv").exists()
+
+
+@pytest.mark.asyncio
 async def test_csv_header_waits_for_a_stable_contributing_set_across_staggered_plugins(tmp_path):
     """The scenario FIX 2 targets: plugins publish at staggered times.
 
