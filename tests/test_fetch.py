@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import io
 import os
+from functools import partial
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -20,6 +21,7 @@ import pytest
 from glances import api
 from glances.config import GlancesConfig
 from glances.globals import auto_unit
+from glances.main import main
 from glances.outputs import fetch
 from glances.outputs.fetch import DEFAULT_TEMPLATE, FetchUI, render, visible_len
 
@@ -161,14 +163,31 @@ def test_an_undefined_name_fails_loudly(gl):
 # -------------------------------------------------------------------- run
 
 
-def test_default_summary_skips_disabled_plugins(tmp_path):
+@pytest.mark.parametrize("template", [None, "short.jinja", "with-logo.jinja"])
+def test_the_summaries_skip_disabled_plugins(template, tmp_path):
     conf = tmp_path / "glances.conf"
     conf.write_text("[ip]\ndisable=True\n[network]\ndisable=True\n[processlist]\ndisable=True\n")
     out, err = io.StringIO(), io.StringIO()
-    assert fetch.run(str(conf), None, out=out, err=err, wait=0) == 0
+    assert fetch.run(str(conf), template and str(_TEMPLATES / template), out=out, err=err, wait=0) == 0
     text = out.getvalue()
     assert "Uptime:" in text and "🧠 MEM" in text
     assert "📡 NET" not in text and "TOP PROCESS" not in text
+
+
+@pytest.mark.parametrize(
+    ("flags", "shown", "hidden"),
+    [
+        (["--disable-plugin", "processlist"], ["🧠 MEM", "💡 LOAD"], ["TOP PROCESS"]),
+        (["--disable-plugin", "all", "--enable-plugin", "mem"], ["🧠 MEM"], ["💡 LOAD", "TOP PROCESS"]),
+    ],
+)
+def test_the_plugin_flags_apply_to_the_summary(flags, shown, hidden, monkeypatch):
+    out = io.StringIO()
+    monkeypatch.setattr(fetch, "run", partial(fetch.run, out=out, wait=0))
+    assert main(["--fetch", *flags]) == 0
+    text = out.getvalue()
+    assert all(title in text for title in shown)
+    assert not any(title in text for title in hidden)
 
 
 def test_run_prints_the_summary_without_escapes_when_piped():

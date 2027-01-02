@@ -144,6 +144,8 @@ class GlancesAPI:
             the background (per-plugin ``[<plugin>] refresh`` keys still win).
         disable_config_exec: as ``--disable-config-exec``: the commands that
             ``glances.conf`` gives the AMPs run without shell operators.
+        config: a config which is already loaded, used instead of
+            ``config_path``.
 
     Use it as a context manager, or call ``close()``: some plugins hold
     background resources until then.
@@ -156,9 +158,10 @@ class GlancesAPI:
         plugins: list[str] | None = None,
         refresh: float | None = None,
         disable_config_exec: bool = False,
+        config: GlancesConfig | None = None,
     ) -> None:
         self.__version__ = __version__.split(".")[0]
-        self._config = GlancesConfig(cli_config_path=config_path)
+        self._config = config or GlancesConfig(cli_config_path=config_path)
         if disable_config_exec:
             # The overlay `--disable-config-exec` uses (`main`), read by
             # `AmpsList` when the plugins are built below.
@@ -280,7 +283,7 @@ class GlancesAPI:
                 self._call(self._refresh(name))
             return PluginView(plugins[name])
         if name in self.__dict__.get("_disabled", set()):
-            raise AttributeError(f"Plugin {name!r} is disabled in glances.conf ([{name}] disable)")
+            raise AttributeError(f"Plugin {name!r} is disabled ([{name}] disable in glances.conf, or --disable-plugin)")
         raise AttributeError(f"'{type(self).__name__}' object has no attribute {name!r}")
 
     def plugins(self) -> list[str]:

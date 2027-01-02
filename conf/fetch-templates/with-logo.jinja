@@ -9,17 +9,21 @@
 {{ ui.title("                    | |__| | | (_| | | | | (_|  __/\\__ \\") }}
 {{ ui.title("                     \\_____|_|\\__,_|_| |_|\\___\\___||___/") }}
 
-✨ {{ ui.title(gl.system['hostname']) }}{{ ' | ' + gl.ip['address'] if gl.ip.get('address') else '' }} | Uptime: {{ ui.uptime() }}
-⚙️  {{ gl.system['hr_name'] }}
-
-💡 {{ ui.title('LOAD') }}     {{ ui.number('load', 'min1') }}/min1 | {{ ui.number('load', 'min5') }}/min5 | {{ ui.number('load', 'min15') }}/min15
-⚡ {{ ui.title('CPU') }}      {{ ui.bar('cpu', 'total') }} {{ ui.percent('cpu', 'total') }} of {{ gl.core['log'] }} cores
-🧠 {{ ui.title('MEM') }}      {{ ui.bar('mem', 'percent') }} {{ ui.percent('mem', 'percent') }} ({{ gl.auto_unit(gl.mem['used']) }} / {{ gl.auto_unit(gl.mem['total']) }})
-{% for fs in gl.fs.keys() %}💾 {% if loop.index == 1 %}{{ ui.title('DISK') }}{% else %}    {% endif %}     {{ ui.bar('fs', 'percent', fs) }} {{ ui.percent('fs', 'percent', fs) }} ({{ gl.auto_unit(gl.fs[fs]['used']) }} / {{ gl.auto_unit(gl.fs[fs]['size']) }}) for {{ fs }}
-{% endfor %}{% for net in ui.visible('network') %}📡 {% if loop.index == 1 %}{{ ui.title('NET') }}{% else %}   {% endif %}      ↓ {{ ui.bits('network', 'bytes_recv', net) }}/s ↑ {{ ui.bits('network', 'bytes_sent', net) }}/s for {{ net }}
-{% endfor %}
+{% set plugins = gl.plugins() -%}
+{% set host = ui.title(gl.system['hostname']) if 'system' in plugins else '' -%}
+{% set address = gl.ip.get('address') if 'ip' in plugins else '' -%}
+{% set uptime = 'Uptime: ' ~ ui.uptime() if 'uptime' in plugins else '' -%}
+{% if host or address or uptime %}✨ {{ [host, address, uptime] | select | join(' | ') }}
+{% endif %}{% if 'system' in plugins %}⚙️  {{ gl.system['hr_name'] }}
+{% endif %}
+{% if 'load' in plugins %}💡 {{ ui.title('LOAD') }}     {{ ui.number('load', 'min1') }}/min1 | {{ ui.number('load', 'min5') }}/min5 | {{ ui.number('load', 'min15') }}/min15
+{% endif %}{% if 'cpu' in plugins %}⚡ {{ ui.title('CPU') }}      {{ ui.bar('cpu', 'total') }} {{ ui.percent('cpu', 'total') }}{% if 'core' in plugins %} of {{ gl.core['log'] }} cores{% endif %}
+{% endif %}{% if 'mem' in plugins %}🧠 {{ ui.title('MEM') }}      {{ ui.bar('mem', 'percent') }} {{ ui.percent('mem', 'percent') }} ({{ gl.auto_unit(gl.mem['used']) }} / {{ gl.auto_unit(gl.mem['total']) }})
+{% endif %}{% for fs in (gl.fs.keys() if 'fs' in plugins else []) %}💾 {% if loop.index == 1 %}{{ ui.title('DISK') }}{% else %}    {% endif %}     {{ ui.bar('fs', 'percent', fs) }} {{ ui.percent('fs', 'percent', fs) }} ({{ gl.auto_unit(gl.fs[fs]['used']) }} / {{ gl.auto_unit(gl.fs[fs]['size']) }}) for {{ fs }}
+{% endfor %}{% for net in (ui.visible('network') if 'network' in plugins else []) %}📡 {% if loop.index == 1 %}{{ ui.title('NET') }}{% else %}   {% endif %}      ↓ {{ ui.bits('network', 'bytes_recv', net) }}/s ↑ {{ ui.bits('network', 'bytes_sent', net) }}/s for {{ net }}
+{% endfor %}{% if 'processlist' in plugins %}
 🔥 {{ ui.title('TOP PROCESS by CPU') }}
 {% for p in gl.top_process() %}{{ loop.index }}️⃣ {{ ui.pad(p['name'], 20) }}    ⚡ {{ ui.pad(ui.process(p, 'cpu_percent') ~ '% CPU', 11) }}    🧠 {{ gl.auto_unit(p['memory_info']['rss']) }}B MEM
 {% endfor %}🔥 {{ ui.title('TOP PROCESS by MEM') }}
 {% for p in gl.top_process(sorted_by='memory_percent', sorted_by_secondary='cpu_percent') %}{{ loop.index }}️⃣ {{ ui.pad(p['name'], 20) }}    🧠 {{ ui.pad(gl.auto_unit(p['memory_info']['rss']) ~ 'B MEM', 10) }}    ⚡ {{ ui.process(p, 'cpu_percent') }}% CPU
-{% endfor %}
+{% endfor %}{% endif %}

@@ -37,6 +37,7 @@ from typing import Any, TextIO
 import jinja2
 import jinja2.sandbox
 
+from glances.config import GlancesConfig
 from glances.globals import CONTROL_CHARS_TO_QUESTION_MARK
 from glances.outputs.curses_formatters import format_value
 from glances.plugins.network.render_curses import _format_rate
@@ -235,12 +236,13 @@ def run(
     out: TextIO = sys.stdout,
     err: TextIO = sys.stderr,
     wait: float = DEFAULT_WAIT,
-    disable_config_exec: bool = False,
+    config: GlancesConfig | None = None,
 ) -> int:
     """`--fetch`: collect for `wait` seconds, render the template, print it.
 
-    `disable_config_exec` carries `--disable-config-exec` to the API, which
-    loads its own config: the AMPs it builds must honour the flag.
+    `config` carries the command line flags written into the config by `main()`
+    (`--disable-plugin`, `--enable-plugin`, `--disable-config-exec`) to the API,
+    which would load its own config from `config_path` otherwise.
     """
     from glances.api import GlancesAPI
 
@@ -254,7 +256,7 @@ def run(
     else:
         template_text = DEFAULT_TEMPLATE
     color = out.isatty() and "NO_COLOR" not in os.environ
-    with GlancesAPI(config_path=config_path, disable_config_exec=disable_config_exec) as gl:
+    with GlancesAPI(config_path=config_path, config=config) as gl:
         time.sleep(wait)
         try:
             text = render(template_text, gl, FetchUI(gl, color=color, unicode=unicode))
