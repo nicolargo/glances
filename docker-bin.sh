@@ -1,3 +1,3 @@
 #!/bin/sh
 
-/venv/bin/python3 -m glances "$@"
+exec /venv/bin/python3 -m glances "$@"

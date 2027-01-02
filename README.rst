@@ -547,7 +547,7 @@ create your own Dockerfile:
 
     FROM nicolargo/glances:latest
     COPY glances.conf /root/.config/glances/glances.conf
-    CMD python -m glances -C /root/.config/glances/glances.conf $GLANCES_OPT
+    CMD exec python -m glances -C /root/.config/glances/glances.conf $GLANCES_OPT
 
 Alternatively, you can specify something along the same lines with
 docker run options (notice the `GLANCES_OPT` environment
