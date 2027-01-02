@@ -38,6 +38,7 @@ from glances.client import (
     RemoteSource,
     parse_target,
 )
+from glances.security import decode_basic
 from glances.stats_store import StatsStore
 
 # ------------------------------------------------------------ addresses
@@ -89,6 +90,12 @@ class _Response:
         self.closed = True
 
 
+def _credentials_received(auth: Any) -> tuple[str, str] | None:
+    """What the server reads in the Basic header `requests` builds from `auth`."""
+    request = requests.Request("POST", "http://srv:61208/api/5/token", auth=auth).prepare()
+    return decode_basic(request.headers["Authorization"])
+
+
 class _FakeSession:
     """Answers like a v5 server; records what the client sent."""
 
@@ -129,7 +136,8 @@ class _FakeSession:
             return _Response(self.token_status)
         if self.password is None:
             return _Response(404)
-        if auth and auth[1] == self.password:
+        credentials = _credentials_received(auth) if auth else None
+        if credentials and credentials[1] == self.password:
             self.expired = False
             return _Response(200, self.token_body)
         return _Response(401)
@@ -171,6 +179,20 @@ def test_a_password_is_traded_for_one_token():
     posts = [r for r in session.requests if r[0] == "POST"]
     assert len(posts) == 1
     assert all(r[2] == {"Authorization": "Bearer tok"} for r in session.requests if r[0] == "GET")
+
+
+@pytest.mark.parametrize(
+    ("username", "secret"),
+    [("glances", "pässword"), ("glances", "پاسورڈ"), ("josé", "s3cret"), ("صارف", "s3cret")],
+)
+def test_non_ascii_credentials_reach_the_server(username, secret):
+    """`requests` encodes a str as latin-1: the server, which reads UTF-8, refused
+    `ä`, and a letter outside latin-1 was a UnicodeEncodeError out of the client."""
+    session = _FakeSession(password=secret)
+    conn = RemoteConnection("http://srv:61208", username=username, password=secret)
+    conn._session = session
+    assert conn.get_json("/status")["version"] == "5"
+    assert _credentials_received(session.requests[0][2]) == (username, secret)
 
 
 def test_the_password_never_goes_into_a_url():
@@ -220,6 +242,11 @@ def test_a_token_is_dropped_when_the_password_has_changed_on_the_server():
     with pytest.raises(AuthError):
         conn.get_json("/status")
     assert [(method, headers) for method, _url, headers in session.requests] == [("GET", {})]
+
+
+def test_a_wrong_non_ascii_password_is_an_auth_error():
+    with pytest.raises(AuthError, match="refused"):
+        _connection(_FakeSession("right"), "پاسورڈ").get_json("/status")
 
 
 def test_a_missing_password_is_an_auth_error_that_says_how_to_fix_it():
