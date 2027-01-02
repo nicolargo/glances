@@ -8,8 +8,8 @@
 
 """Glances v5 — sensors plugin (collection, per-label).
 
-Migrated from `glances/plugins/sensors/__init__.py`. Merges three
-sub-types (temperature_core, fan_speed, battery) into one flat list,
+Migrated from `glances/plugins/sensors/__init__.py`. Merges four
+sub-types (temperature_core, fan_speed, battery, power) into one flat list,
 keyed by sensor `label`.
 
 Hardware collection reuses the v4 grab classes verbatim:
@@ -30,7 +30,7 @@ from typing import Any, ClassVar
 from glances.globals import natural_keys
 from glances.plugins.plugin.base import GlancesPluginBase
 from glances.plugins.sensors.grab import GlancesGrabSensors, sensors_definition
-from glances.plugins.sensors.sensor.glances_batpercent import GlancesGrabBat
+from glances.plugins.sensors.sensor.glances_batpercent import GlancesGrabBat, battery_power
 
 logger = logging.getLogger(__name__)
 
@@ -38,12 +38,13 @@ logger = logging.getLogger(__name__)
 _TEMP_CORE = "temperature_core"
 _FAN_SPEED = "fan_speed"
 _BATTERY = "battery"
+_POWER = "power"
 
 # Threshold-key shapes _resolve_thresholds() reads itself, outside the base
 # class's watched-field pipeline (base.GlancesPluginBase._recognises_threshold_key):
 # per-type `<type>_<level>` and per-sensor `<type>_<label>_<level>`. Derived
 # from the sensor-type constants already declared above, not a pasted list.
-_SENSOR_TYPES = frozenset({_TEMP_CORE, _FAN_SPEED, _BATTERY})
+_SENSOR_TYPES = frozenset({_TEMP_CORE, _FAN_SPEED, _BATTERY, _POWER})
 
 # Appended to the label when a sensor of another type already has it (temperatures come first).
 _TYPE_SUFFIX = {_FAN_SPEED: "fan", _BATTERY: "battery"}
@@ -86,7 +87,7 @@ class PluginModel(GlancesPluginBase[list]):
             "primary_key": True,
         },
         "type": {
-            "description": "Sensor type (temperature_core, fan_speed, battery).",
+            "description": "Sensor type (temperature_core, fan_speed, battery, power).",
             "unit": "string",
             "internal": True,
             "watched": False,
@@ -155,6 +156,7 @@ class PluginModel(GlancesPluginBase[list]):
         out.extend(self._grab_typed(self._grab_temp_core.update, _TEMP_CORE))
         out.extend(self._grab_typed(self._grab_fan.update, _FAN_SPEED))
         out.extend(self._grab_typed(self._grab_battery, _BATTERY))
+        out.extend(self._grab_typed(battery_power, _POWER))
         return out
 
     def _grab_battery(self) -> list:
@@ -234,6 +236,10 @@ class PluginModel(GlancesPluginBase[list]):
         for sensor_type, type_rows in by_type.items():
             if not self._mean_enabled(sensor_type):
                 result.extend(type_rows)
+                continue
+            if sensor_type == _POWER:
+                # Battery power is additive. Keep fractional watts in the API.
+                result.append({**type_rows[0], "label": "Power", "value": sum(r["value"] for r in type_rows)})
                 continue
             result.extend(self._fold_group(type_rows))
         return result

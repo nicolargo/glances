@@ -90,6 +90,11 @@ def test_fahrenheit_skips_fan():
     assert "2192" not in flat  # would be 1200*1.8+32 if wrongly converted
 
 
+def test_fahrenheit_preserves_watts():
+    rows = render(_payload([_sensor("Power", 8.65698, unit="W", type="power")]), None, view={"fahrenheit": True})
+    assert "9W" in _flat(rows)
+
+
 def test_battery_trend_arrow():
     rows = render(_payload([_sensor("Battery", 80, unit="%", type="battery", status="Discharging")]))
     flat = _flat(rows)

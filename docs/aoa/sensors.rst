@@ -14,6 +14,13 @@ Glances can display the sensors information using ``psutil`` and
 - fan speeds
 - hard disk temperature
 - battery capacity
+- battery power in watts (Linux)
+
+The **Power** reading comes from ``power_now`` under ``/sys/class/power_supply``.
+If it is unavailable, Glances multiplies ``current_now`` by ``voltage_now``.
+Batteries without either measurement path are omitted. With multiple
+readings, Glances displays ``BAT0 Power``, ``BAT1 Power``, etc. Set
+``mean=true`` to display their **sum** in watts on a single ``Power`` line.
 
 Hard disk temperatures are read from the kernel hwmon interface, like the
 other temperatures. On Linux, load the ``drivetemp`` kernel module
@@ -68,6 +75,7 @@ default (use the ``refresh`` key of the ``[sensors]`` section to change it).
     #temperature_core_mean=true
     #fan_speed_mean=true
     #battery_mean=true
+    #power_mean=true
     # Sensors alias
     #alias=core 0:CPU Core 0,core 1:CPU Core 1
 
@@ -81,10 +89,10 @@ sensor sharing the same prefix; a lone sensor is left untouched.
 
 Two levels of configuration are available under the ``[sensors]`` section:
 
-- ``mean=true`` — global toggle. Every sensor type with more than one line
-  is displayed in mean.
+- ``mean=true`` — global toggle. Groups are averaged except for battery
+  power, which is summed.
 - ``<type>_mean=true|false`` — per-type override (``temperature_core_mean``,
-  ``fan_speed_mean``, ``battery_mean``). When set, it always wins over the
+  ``fan_speed_mean``, ``battery_mean``, ``power_mean``). When set, it always wins over the
   global ``mean`` value.
 
 Both default to ``false``. The per-type key can opt a type *out* while the
@@ -98,9 +106,8 @@ type in mean except the battery:
     battery_mean=false
 
 .. note 1::
-    The support for multiple batteries is only available if
-    you have the batinfo Python lib installed on your system
-    because for the moment PSUtil only support one battery.
+    Reporting the capacity of multiple batteries requires ``batinfo``.
+    Battery power readings are independent of ``batinfo``.
 
 .. note 2::
     If a sensors has temperature and fan speed with the same name unit,
