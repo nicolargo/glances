@@ -1,11 +1,20 @@
 ---
 name: debug
-description: "Diagnose and fix a Glances bug"
+description: "Diagnose and fix a Glances bug. Use when investigating a traceback, a wrong value or a crash."
+metadata:
+  author: Nicolas Hennion
+  tags: [debugging, troubleshooting]
 ---
 
 # Skill: Debug a Glances Issue
 
+## Purpose
+
 Help diagnose and fix a bug in Glances.
+
+## Prerequisites
+
+- The dev virtualenv `.venv-uv/` (`make venv-dev`).
 
 ## Instructions
 
@@ -57,15 +66,20 @@ Help diagnose and fix a bug in Glances.
    - Run `make format && make lint`
    - Verify no regressions with `make test`
 
-## Common pitfalls
+## Troubleshooting
 
 - **psutil version differences**: Some psutil APIs behave differently across OS
   — always check `glances/globals.py` for platform flags (`LINUX`, `MACOS`,
   `WINDOWS`, `BSD`)
 - **Plugin update cycle**: a plugin has no payload before its first update
-  (`GET /api/5/<plugin>` → `200 null`), and `rate: True` fields are absent on
+  (`GET /api/5/<plugin>` → `200 null`), and `rate: True` fields are `None` on
   the first cycle — handle gracefully
 - **Snap confinement**: `PermissionError` at `open()`, not at `read()` — wrap
   the right call
 - **Docker socket access**: Requires mounting `/var/run/docker.sock` and proper
   permissions
+
+## Limitations
+
+- Covers v5 only: a v4 bug is fixed on `support/glancesv4`, whose files and
+  class names differ from the paths above.

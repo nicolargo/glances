@@ -1,13 +1,24 @@
 ---
 name: v5-webui
 description: "Glances v5 web UI in Vue.js 3. Use when changing the web interface code."
+metadata:
+  author: Nicolas Hennion
+  tags: [webui, vuejs]
 ---
 
 # Skill: Glances v5 — Web UI (Vue.js 3)
 
+## Purpose
+
 The v5 WebUI is a Vue.js 3 rewrite against the `/api/5/` payloads. This skill
 captures the stack, the design principles and the contract with the REST API.
 Build commands and the pre-PR rules live in `.claude/skills/webui/SKILL.md`.
+
+## Prerequisites
+
+- Node.js LTS (24.x in CI) and npm.
+- The dev virtualenv `.venv-uv/` (`make venv-dev`), which installs Playwright's
+  Chromium for the browser tests.
 
 ## Stack
 
@@ -101,6 +112,21 @@ correctness. When testing manually, exercise both:
 - the **golden path** (default config, mainstream plugins)
 - the **edge cases** (alert states, very long collection lists, narrow viewport,
   dark mode)
+
+## Limitations
+
+- No threshold is computed client-side: a level missing from `_levels` is a
+  backend matter.
+- The bundle is committed, so a source change without `make webui` has no effect
+  for users.
+
+## Troubleshooting
+
+- **A source change is not visible**: rebuild with `make webui`.
+- **Requests fail behind a reverse proxy**: check `[outputs] url_prefix`, and
+  that the URL in `js/api.js` is relative.
+- **A value shows `NaN` or is empty at startup**: the payload is `null`, or the
+  rate `None`, before the second cycle.
 
 ## Module path
 

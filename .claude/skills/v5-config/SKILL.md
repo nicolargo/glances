@@ -1,12 +1,21 @@
 ---
 name: v5-config
 description: "Glances v5 configuration through GlancesConfig. Use when reading or adding configuration options."
+metadata:
+  author: Nicolas Hennion
+  tags: [configuration]
 ---
 
 # Skill: Glances v5 — Configuration (`GlancesConfig`)
 
+## Purpose
+
 Use the configuration loader (`glances.config.GlancesConfig`) for any code that
 reads `glances.conf`.
+
+## Prerequisites
+
+- The dev virtualenv `.venv-uv/` (`make venv-dev`) to run the tests.
 
 ## Loading model — one config file, then env vars
 
@@ -16,10 +25,10 @@ wins — there is no cross-file merging):
 1. `GlancesConfig.DEFAULTS` (class attribute) — Hardcoded baseline.
 1. **One** file: `-C <path>` if given, otherwise the first existing of
    `$XDG_CONFIG_HOME/glances/glances.conf` (or `~/.config/glances/glances.conf`)
-   then `/etc/glances/glances.conf` — A missing `-C` path logs a WARNING and
-   keeps the DEFAULTS. A chosen file that cannot be read or parsed raises
-   `ConfigFileError` (fail closed). As root, a user file not owned by root or
-   writable by others is ignored with a WARNING (`trusted_by_root()`).
+   then `/etc/glances/glances.conf` — A missing `-C` path, or a chosen file that
+   cannot be read or parsed, raises `ConfigFileError` (fail closed). As root, a
+   user file not owned by root or writable by others is ignored with a WARNING
+   (`trusted_by_root()`).
 1. `GLANCES_<SECTION>__<KEY>=value` env vars — **Highest priority.**
    Container/Kubernetes overlay.
 
@@ -157,6 +166,20 @@ each test in its own `tmp_path` and patches:
 - `GlancesConfig.SYSTEM_CONFIG_PATH` (pointed at the tmp dir)
 
 Reuse this fixture for any test that needs a controlled config environment.
+
+## Limitations
+
+- No cross-file merging, no `dict` type, no automatic hot reload.
+- An env var cannot target a section whose name contains `__`.
+
+## Troubleshooting
+
+- **`ConfigFileError`**: the `-C` file does not exist, or the chosen file cannot
+  be read or parsed. Glances stops rather than run without `password`.
+- **A user file is ignored as root**: it must be owned by root and not writable
+  by others.
+- **An env var has no effect**: the separator is a double underscore.
+- **`Cannot interpret … as boolean`**: see Bool parsing for the accepted values.
 
 ## Module path
 

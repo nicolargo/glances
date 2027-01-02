@@ -1,11 +1,20 @@
 ---
 name: lint
-description: "Format and lint the codebase with Ruff"
+description: "Format and lint the codebase with Ruff. Use when cleaning up code before a commit."
+metadata:
+  author: Nicolas Hennion
+  tags: [lint, ruff]
 ---
 
 # Skill: Lint and Format
 
+## Purpose
+
 Run code formatting and linting on the Glances codebase.
+
+## Prerequisites
+
+- The dev virtualenv `.venv-uv/` (`make venv-dev`).
 
 ## Instructions
 
@@ -22,9 +31,22 @@ Run code formatting and linting on the Glances codebase.
 ## Tools used
 
 - **Ruff** for both formatting and linting (configured in `pyproject.toml`)
-- **Pre-commit hooks** include: ruff, gitleaks (secret detection), shellcheck, and others
+- **Pre-commit hooks** include: ruff, gitleaks (secret detection), shellcheck,
+  and others
 
 ## Notes
 
-- The virtualenv must already exist (`.venv-uv/`). If not, run `make venv-dev` first.
-- Never change ruff configuration without explicit approval — linting rules are shared across all contributors.
+- Never change ruff configuration without explicit approval — linting rules are
+  shared across all contributors.
+
+## Limitations
+
+- Ruff covers Python only. The other checks (gitleaks, shellcheck, workflow
+  validation) run with `make pre-commit`.
+
+## Troubleshooting
+
+- **`make lint` still reports errors**: `--fix` only applies safe fixes; correct
+  the rest by hand.
+- **`make pre-commit` fails but the files look fixed**: the hooks modified them;
+  review, stage and run it again.

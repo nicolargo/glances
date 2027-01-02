@@ -1,12 +1,22 @@
 ---
 name: review
-description: "Review code changes against project guidelines"
+description: "Review code changes against project guidelines. Use when checking a diff, a branch or a PR."
+metadata:
+  author: Nicolas Hennion
+  tags: [code-review, pull-request]
 ---
 
 # Skill: Review Code Changes
 
+## Purpose
+
 Review the current changes (staged or unstaged) against Glances project
 guidelines.
+
+## Prerequisites
+
+- The `gh` CLI, authenticated, to fetch a PR by number.
+- The dev virtualenv `.venv-uv/` (`make venv-dev`) for `make pre-commit`.
 
 ## Instructions
 
@@ -63,5 +73,26 @@ Report findings grouped by severity:
 - **Suggestion** — improvement, not required
 - **Nit** — style/cosmetic, optional
 
+Example of a finding:
+
+```text
+Blocking — glances/exports/glances_foo/export.py:42
+The plugin name is interpolated into the CREATE TABLE statement: quote the
+identifier (CVE-2026-32611 pattern).
+```
+
 Use the tone from CLAUDE.md: acknowledge quality, label problems as "blocking
 concern", invite collaboration.
+
+## Limitations
+
+- A static review: it does not replace running the tests
+  (`.claude/skills/test/SKILL.md`).
+- The Security list is a first filter, not an audit.
+
+## Troubleshooting
+
+- **Empty diff**: the changes are already committed — compare with
+  `git diff develop...HEAD`.
+- **Huge diff on `glances.js` / `browser.js`**: generated bundle; review the
+  sources, and only check that the bundle was rebuilt.

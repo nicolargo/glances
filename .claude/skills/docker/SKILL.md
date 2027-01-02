@@ -1,11 +1,21 @@
 ---
 name: docker
-description: "Build and run Glances Docker images"
+description: "Build and run Glances Docker images. Use when building, running or scanning the images locally."
+metadata:
+  author: Nicolas Hennion
+  tags: [docker, containers]
 ---
 
 # Skill: Build and Run Docker Images
 
+## Purpose
+
 Build, run, and troubleshoot Glances Docker images locally.
+
+## Prerequisites
+
+- Docker with Buildx (`apt install docker-buildx` on Ubuntu).
+- The `trivy` binary, for `make trivy-docker` only.
 
 ## Instructions
 
@@ -17,8 +27,6 @@ make docker-alpine-minimal     # Alpine minimal image
 make docker-ubuntu-full        # Ubuntu full image
 make docker-ubuntu-minimal     # Ubuntu minimal image
 ```
-
-Requires Docker Buildx (`apt install docker-buildx` on Ubuntu).
 
 ### Run containers
 ```bash
@@ -49,3 +57,9 @@ Located in `docker-files/`:
 - **Socket permission errors**: Ensure the user is in the `docker` group or use Podman
 - **Multi-arch builds**: CI uses QEMU for cross-platform (ARM64) — local builds are native only by default
 - **Build timeouts**: Multi-arch builds can take 20-40 min; CI timeout is 60 min
+
+## Limitations
+
+- Local builds are for the host architecture only; CI builds the multi-arch
+  images.
+- Publishing is done by CI, never from a local build.

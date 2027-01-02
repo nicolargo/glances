@@ -1,14 +1,25 @@
 ---
 name: v5-actions
 description: "Glances v5 alert actions built on GlancesActionBase. Use when adding or changing an alert action."
+metadata:
+  author: Nicolas Hennion
+  tags: [alerts, actions]
 ---
 
 # Skill: Glances v5 — Authoring an alert action (`GlancesActionBase`)
+
+## Purpose
 
 Use the v5 action base class (`glances.actions.GlancesActionBase`) to add a new
 alert action type (PRs target `develop`). Actions are auto-discovered from the
 `glances.actions` package — adding one means dropping a single file, no changes
 to any core module.
+
+## Prerequisites
+
+- The dev virtualenv `.venv-uv/` (`make venv-dev`).
+- `chevron` (the `glances[action]` extra): without it the `shell` action is
+  skipped at discovery.
 
 ## When does an action run?
 
@@ -55,7 +66,7 @@ class WebhookAction(GlancesActionBase):
     """
 
     action_name = "webhook"  # → key suffix in glances.conf
-    requires = []  # → optional Python module names
+    requires = ["httpx"]  # → optional Python module names
 
     async def execute(
         self,
@@ -65,7 +76,7 @@ class WebhookAction(GlancesActionBase):
         action_value: str,  # raw value from glances.conf
         repeat: bool = False,  # True if the alert is repeating
     ) -> None:
-        import httpx  # lazy import — already a core dep
+        import httpx  # lazy import — not a Glances dependency
 
         async with httpx.AsyncClient() as client:
             await client.post(action_value, json=context, timeout=5.0)
@@ -111,7 +122,7 @@ deliberately defensive:
 
 - **Module import raises** — WARNING log, skip — Glances starts
 - **`is_available()` returns False** — WARNING log, skip — action unavailable
-- **`action_name` is empty** — `ValueError` at instantiation (loud)
+- **Instantiation raises** (an empty `action_name` included) — WARNING log, skip
 - **Two actions share the same `action_name`** — `ValueError` at discovery
   (loud)
 - **Re-exported class from another module** — Ignored (only register classes
@@ -121,11 +132,14 @@ deliberately defensive:
 
 `action_value` is the **raw** template string from `glances.conf`.
 `GlancesAlerts` does not pre-render it — each action renders the template itself
-using the `chevron` library (already a core dependency). This lets different
+using the `chevron` library (the `glances[action]` extra). This lets different
 action types pick the right escape strategy:
 
-- **`shell` (`ShellAction`)** — `shlex.quote()` every context value before
-  `chevron.render` — defeats CVE-2026-32608 shell injection.
+- **`shell` (`ShellAction`)** — `secure_popen` splits the template into
+  arguments **first**, then renders each one, so a monitored value always stays
+  inside one argument (CVE-2026-32608, GHSA-56xw-p9qm-r437). Never render before
+  splitting, and do not quote the values instead: chevron HTML-escapes the
+  quotes.
 - **`webhook` (example above)** — JSON-encode context — pass to body, not URL.
 
 `context` is `plugin.get_export()` output (for the matching item, for
@@ -194,19 +208,26 @@ reference fixture.
 ## Hardening rules for any action that runs a command
 
 - `--disable-config-exec` (`[global] disable_config_exec`) must be honoured:
-  `ShellAction.allow_operators()` then runs the rendered command through
-  `create_subprocess_exec(*shlex.split(cmd))` — no shell, operators stay literal
-  (GHSA-59fj-m2j6-hcxh / CVE-2026-68519).
+  `ShellAction.allow_operators()` is then False and `secure_popen` passes `&&`,
+  `|` and `>` as literal arguments (GHSA-59fj-m2j6-hcxh / CVE-2026-68519).
 - A redirection target is written without following a symlink or a rendered
   `../` (GHSA-wh8x-whrq-q6rr).
 - See `.claude/skills/v5-security/SKILL.md` for the full CVE checklist.
 
-## Not implemented in v5.0
+## Limitations
 
 - **Apprise / webhook actions** — the base class supports them (see the example
   above); none ships yet
 - **Per-action retry**
 - **Resolution-event actions** (fire on transition to `ok`) — not planned
+
+## Troubleshooting
+
+- **`Skipping action module … import failed`**: a module-level import is missing
+  (for `shell`: `chevron`).
+- **`Skipping action … missing dependencies`**: install what `requires` lists.
+- **The action never fires**: the level must hold for `min_duration_seconds`,
+  and the plugin must have `EMITS_ALERTS = True`.
 
 ## Module path
 

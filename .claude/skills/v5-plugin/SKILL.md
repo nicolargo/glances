@@ -1,14 +1,24 @@
 ---
 name: v5-plugin
 description: "Glances v5 plugins built on GlancesPluginBase. Use when adding or changing a monitoring plugin."
+metadata:
+  author: Nicolas Hennion
+  tags: [plugin, tui]
 ---
 
 # Skill: Glances v5 — Authoring a plugin (`GlancesPluginBase[T]`)
+
+## Purpose
 
 Use the plugin base class (`glances.plugins.plugin.base.GlancesPluginBase`) for
 any plugin. Each plugin lives in `glances/plugins/<name>/model.py` as a class
 named `PluginModel`, auto-discovered by `discover_plugins()` in
 `glances/main.py`.
+
+## Prerequisites
+
+- The dev virtualenv `.venv-uv/` (`make venv-dev`).
+- Node.js, to rebuild the WebUI bundle (`make webui`).
 
 ## Two flavours
 
@@ -184,7 +194,7 @@ in place.
 - **`rate`** — Type: bool — When `True`, the field is a cumulative counter; the
   base class converts it to a per-second rate via `_transform_gauge`
   (`(current - previous) / time_since_update`). On the first cycle the field is
-  **absent** from the payload (no previous sample). Counter wrap or reboot
+  `None` (no previous sample). Counter wrap or reboot
   clamps to `0.0`.
 - **`primary_key`** — Type: bool — Marks the join key for `_levels` indexing in
   collection plugins
@@ -269,15 +279,15 @@ bytes_recv, …) declare those fields with `rate: True`. The base class's
 
 Behaviour:
 
-- **First cycle** — the rate field is **absent** from the payload (no previous
-  sample to diff against). Consumers must accept absence.
+- **First cycle** — the rate field is present with the value `None` (no previous
+  sample to diff against). Consumers must test `is not None`.
 - **Counter wrap or reboot** — clamped to `0.0`, never negative.
 - **Pipeline order** — `_transform_gauge` runs before `_derived_parameters`, so
   `normalize_by` and `_levels` see the per-second rate, not the raw counter.
 - **Collection plugins** — rates are computed per item, matched between cycles
   by the field declared with `primary_key: True`. An item that newly appears (or
   comes back from a `hide`) has no previous sample, so its rate fields are
-  absent on that first cycle.
+  `None` on that first cycle.
 
 ## Collection plugins — primary key, `_levels`, filtering
 
@@ -324,7 +334,7 @@ caching (default `1.0 s`) plus an `asyncio.Lock` for serialised access.
 Plugin-specific filters stay in the plugin itself — e.g. the `network` plugin's
 `hide_no_up` / `hide_no_ip` keys.
 
-## Not in v5 (by design)
+## Limitations
 
 - **`msg_curse()` / `update_views()`** — rejected (architecture §3.6); layout
   lives in `render_curses.py` and the WebUI component
@@ -345,105 +355,15 @@ mock `_grab_stats()` to return a deterministic payload, call
 `tests/test_plugin_base.py` provides reference fakes (`FakeScalarPlugin`,
 `FakeCollectionPlugin`) demonstrating the pattern.
 
-## Renderer hints in `fields_description`
+## TUI rendering
 
-Four **optional** keys give plugin authors fine control over the TUI/WebUI
-rendering without re-introducing the rejected `view_layout` mechanism (§3.6 of
-the architecture document):
+A plugin with no rendering code gets the generic table. Read
+`references/tui-rendering.md` before you:
 
-- **`format`** — Type: `str` — Purpose: Explicit Python format string applied to
-  the value (e.g. `"%5.1f%%"`). Overrides the default unit-driven formatter.
-- **`column_width`** — Type: `int` — Purpose: Fixed character width for the
-  field's column in the TUI. Overrides the auto-sizing computed from label +
-  observed max content width.
-- **`internal`** — Type: `bool` — Purpose: When `True`, the field is **never
-  displayed** in any UI (TUI, WebUI). It is still stored in the StatsStore,
-  exposed via the REST API (subject to `exportable`), and available to threshold
-  computation and rate calculation. Use for support fields like
-  `time_since_update`, `cpucore`, or any value the plugin needs internally but
-  shouldn't surface visually.
-- **`short_name`** — Type: `str` — Purpose: Compact label used by per-plugin
-  renderers in tight layouts (e.g. cpu's 3-column top-row grid). Falls back to
-  `label`, then the field name. Mirrors v4 `short_name`. Example:
-  `ctx_switches.short_name = "ctx_sw"`.
-
-All four are pure _formatting_ hints — they describe how a single field is
-displayed, never _where_ it sits relative to others. The overall layout (which
-fields appear, in which column, in which order) remains owned by the renderer.
-
-**When to use:**
-
-- The unit-driven default does not match v4 (e.g. trailing space, three-digit
-  padding) → declare `format`.
-- The auto-sized column flickers because content length varies cycle-to-cycle →
-  declare `column_width`.
-
-**When NOT to use:** when you want a different _layout_ (custom column order,
-two-line rendering, sparkline). The renderer hints above can't change layout —
-declare a **per-plugin TUI renderer** instead (next section).
-
-## Per-plugin TUI renderer (`render_curses.py`)
-
-When v4's layout for a plugin can't be reproduced by the generic 2-column /
-N-column table fallback — e.g. CPU's 3-column × 4-row grid — the plugin opts in
-to a custom layout by providing a `render_curses.py` module next to `model.py`:
-
-```text
-glances/plugins/<name>/
-├── __init__.py
-├── model.py              # stats (no TUI coupling)
-└── render_curses.py      # OPTIONAL — per-plugin TUI layout
-```
-
-The module exports a pure `render` function:
-
-```python
-from glances.outputs.curses_renderer import Cell, ColorRole, Row
-
-
-def render(payload: dict, fields_desc: dict) -> list[Row]:
-    """Build the plugin's TUI block from its current StatsStore payload."""
-    ...
-```
-
-`build_frame()` auto-discovers the module at first use and caches the lookup. A
-plugin without `render_curses.py` falls back to the generic renderer — no
-breakage. If `render()` raises at runtime, the generic fallback applies for that
-cycle only.
-
-**Why a separate file rather than a method on the plugin class?** The plugin
-model must stay pure (no curses imports, no TUI logic) so it can be loaded
-headless by exporters and the REST API. The split file keeps that contract while
-restoring v4's per-plugin layout freedom.
-
-**Reference implementations:**
-
-- `glances/plugins/cpu/render_curses.py` — 3-column grid (mirrors v4
-  `cpu.msg_curse()`).
-
-**Layout reference:** the v4 `msg_curse()` of each plugin was the spec (v4 code:
-`support/glancesv4` branch). The catalogue in
-`docs/architecture/tui-v4-rendering-patterns.md` summarises every migrated
-plugin's v4 layout — read it before writing `render_curses.py`.
-
-## Visual parity contract
-
-A PR that changes the rendering of a plugin that also exists in v4 ships a
-screenshot pair (v4 vs v5) in its description, on the same data set (a v5-only
-plugin ships a v5 screenshot). The reviewer arbitrates:
-
-- Field labels visually similar?
-- Values formatted with the same unit/precision?
-- Threshold-driven coloration triggered at the same boundaries?
-
-If the visual diff is non-trivial and the reviewer wants automation, the PR
-author adds a text fixture under `tests/fixtures/tui_<plugin>.txt` and a
-`tests/test_plugin_<plugin>_render_curses.py` assertion that the renderer output
-matches the fixture (line-by-line). This is opt-in per plugin.
-
-The catalogue of v4 patterns lives in
-`docs/architecture/tui-v4-rendering-patterns.md` — extend it whenever a new
-plugin is migrated.
+- set `format`, `column_width`, `internal` or `short_name` on a field;
+- write or change a `render_curses.py`;
+- change the look of a plugin that exists in v4 (the PR needs a screenshot
+  pair).
 
 ## Done-bar checklist
 
@@ -468,6 +388,15 @@ Before requesting review on a plugin PR:
 - [ ] `make pre-commit` clean.
 - [ ] `NEWS.rst` updated if a visible-API change (datamodel, thresholds, config
       keys) is introduced.
+
+## Troubleshooting
+
+- **The plugin is not loaded**: look for `Plugin discovery:` in the log (`-d`).
+- **The payload is stale**: `_grab_stats()` raised; the WARNING in the log gives
+  the cause.
+- **A rate is `None`**: normal on the first cycle or for a new item.
+- **The custom TUI layout is ignored**: `render()` raised, so the generic
+  renderer took over.
 
 ## Module path
 

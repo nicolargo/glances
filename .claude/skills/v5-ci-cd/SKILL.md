@@ -1,13 +1,24 @@
 ---
 name: v5-ci-cd
 description: "Glances v5 CI/CD pipelines and branch model. Use when changing workflows, releases or branches."
+metadata:
+  author: Nicolas Hennion
+  tags: [ci-cd, github-actions, release]
 ---
 
 # Skill: Glances v5 — CI/CD and branch model
 
+## Purpose
+
 Use this skill when working on GitHub Actions, branch strategy, release tagging,
 or any infrastructure that affects how `develop` (Glances v5) and
 `support/glancesv4` (Glances v4) are built, tested, and released.
+
+## Prerequisites
+
+- Maintainer rights to tag a release; nothing special to edit a workflow.
+- The dev virtualenv `.venv-uv/` (`make venv-dev`) for `make pre-commit`, which
+  validates the workflow files.
 
 ## Branch model (architecture §10)
 
@@ -158,9 +169,15 @@ local development commands.
   #3957). Run such tools with `uv tool run` instead of adding them to the dev
   group.
 
-## Not in the repository
+## Limitations
 
 - **Helm chart for v5** — none ships in this repository yet.
+
+## Troubleshooting
+
+- **`webui.yml` is red on `develop`**: the committed bundle is stale — run
+  `make webui` and commit the result.
+- **CI is green but no image was published**: empty matrix, see above.
 
 ## Module path
 

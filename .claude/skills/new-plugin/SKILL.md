@@ -1,11 +1,21 @@
 ---
 name: new-plugin
-description: "Scaffold a new Glances monitoring plugin"
+description: "Scaffold a new Glances monitoring plugin. Use when creating a plugin from scratch."
+metadata:
+  author: Nicolas Hennion
+  tags: [plugin, scaffold]
 ---
 
 # Skill: Create a New Plugin
 
+## Purpose
+
 Scaffold a new Glances monitoring plugin following project conventions.
+
+## Prerequisites
+
+- The dev virtualenv `.venv-uv/` (`make venv-dev`).
+- Node.js, to rebuild the WebUI bundle (`make webui`).
 
 ## Instructions
 
@@ -105,3 +115,18 @@ class PluginModel(GlancesPluginBase[dict]):
    commented out); set `DISABLED_BY_DEFAULT = True` for an opt-in plugin
 1. Run `make test-plugins` to verify, then `make pre-commit`
 1. Add a `NEWS.rst` entry
+
+## Limitations
+
+- The template is a scalar plugin. For a collection, rates or a custom TUI
+  layout, follow `.claude/skills/v5-plugin/SKILL.md`.
+
+## Troubleshooting
+
+- **The plugin does not show up**: look for `Plugin discovery:` in the log
+  (`-d`) — an import or instantiation error is logged as a WARNING and the
+  plugin skipped.
+- **A field is missing from the API**: it is not declared in
+  `fields_description`.
+- **No alert or colour**: the field needs `watched: True`, and its thresholds
+  under `default_thresholds`.

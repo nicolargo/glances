@@ -1,12 +1,23 @@
 ---
 name: test
-description: "Run the appropriate test suite based on changed files"
+description: "Run the appropriate test suite based on changed files. Use when verifying a change."
+metadata:
+  author: Nicolas Hennion
+  tags: [testing, pytest]
 ---
 
 # Skill: Run Tests
 
+## Purpose
+
 Run the appropriate Glances test suite based on the current changes or user
 request.
+
+## Prerequisites
+
+- The dev virtualenv `.venv-uv/` (`make venv-dev`).
+- Node.js for `make test-js`; Playwright's Chromium (installed by
+  `make venv-dev`) for the browser tests; Docker for `make test-exports`.
 
 ## Instructions
 
@@ -36,8 +47,7 @@ request.
    - If unsure or broad changes → `make test` (runs all tests)
 1. If the user specifies a test target (e.g., "run core tests"), use that
    directly.
-1. Run the tests using the Makefile targets. The virtualenv must already exist
-   (`.venv-uv/`).
+1. Run the tests using the Makefile targets.
 1. If tests fail, analyze the output and suggest fixes.
 
 ## Available test commands
@@ -57,3 +67,15 @@ make memory-leak       # Memory leak profiling
 .venv-uv/bin/uv run pytest tests/test_core.py
 .venv-uv/bin/uv run pytest tests/test_core.py::test_subsample_returns_requested_number_of_points
 ```
+
+## Limitations
+
+- The mapping above is a shortcut: only `make test` shows that nothing else
+  broke.
+- Tests specific to Linux (curses TUI, `/proc`) are skipped on other systems.
+
+## Troubleshooting
+
+- **A test fails only in the full run**: run it alone before diagnosing; some
+  tests depend on timing.
+- **Browser tests fail to start**: Chromium is missing — run `make venv-dev`.

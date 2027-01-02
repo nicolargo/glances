@@ -1,11 +1,22 @@
 ---
 name: webui
-description: "Build and work with the Vue.js WebUI"
+description: "Build and work with the Vue.js WebUI. Use when rebuilding the bundle or updating its dependencies."
+metadata:
+  author: Nicolas Hennion
+  tags: [webui, vuejs, build]
 ---
 
 # Skill: Build and Work with the WebUI
 
+## Purpose
+
 Build, update, or troubleshoot the Glances Vue.js WebUI.
+
+## Prerequisites
+
+- Node.js LTS (24.x in CI) and npm.
+- The dev virtualenv `.venv-uv/` (`make venv-dev`) to run the server and the
+  WebUI tests.
 
 ## Instructions
 
@@ -79,3 +90,8 @@ Then open <http://localhost:61208> in a browser.
   rebuild
 - CI (`ci.yml` → `webui.yml`) rebuilds the WebUI on every push to `develop` and
   fails if the committed bundle differs
+
+## Limitations
+
+- The tests do not judge the look: check a UI change in a real browser.
+- The minified bundle cannot be merged by hand, only rebuilt.

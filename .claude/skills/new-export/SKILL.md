@@ -1,11 +1,21 @@
 ---
 name: new-export
-description: "Scaffold a new Glances export module"
+description: "Scaffold a new Glances export module. Use when creating an exporter from scratch."
+metadata:
+  author: Nicolas Hennion
+  tags: [exporter, scaffold]
 ---
 
 # Skill: Create a New Export Module
 
+## Purpose
+
 Scaffold a new Glances export module following project conventions.
+
+## Prerequisites
+
+- The dev virtualenv `.venv-uv/` (`make venv-dev`).
+- The client library of the target system, installable from PyPI.
 
 ## Instructions
 
@@ -111,8 +121,8 @@ class Export(GlancesExportBase):
   `export(name, columns, points)` for each plugin, once per `[export] refresh`
 - Never read the `StatsStore` directly; never interpolate monitored data
   into a query (CVE-2026-32611 pattern)
-- Name sensitive config keys so they match `GlancesConfig.SECRET_KEYS` (`password`,
-  `token`, …) and `as_dict_secure()` redacts them
+- Name sensitive config keys so they match `GlancesConfig.SECRET_KEYS`
+  (`password`, `token`, …) and `as_dict_secure()` redacts them
 
 ### After creation
 
@@ -121,3 +131,19 @@ class Export(GlancesExportBase):
 3. Add unit tests `tests/test_export_<name>.py` (fakes in `tests/export_fakes.py`)
    and, optionally, an integration script `tests/test_export_<name>.sh`
 4. Run `make test` to verify no regressions
+
+## Limitations
+
+- The template is a starting point for a host/port backend: adapt `load_conf()`
+  for a file or URL based one.
+- Unit tests use a fake client; only a run against the real backend proves the
+  wire format.
+
+## Troubleshooting
+
+- **`Export <name> requested but unavailable`**: `export.py` failed to import —
+  import the client library in `init()`, not at module level.
+- **`has no usable Export class`**: the class must be named `Export` and inherit
+  from `GlancesExportBase`.
+- **`No <name> configuration found`**: the `[<name>]` section is missing or
+  still commented out.

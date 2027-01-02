@@ -1,14 +1,24 @@
 ---
 name: v5-exporter
 description: "Glances v5 export modules built on GlancesExportBase. Use when adding or changing an exporter."
+metadata:
+  author: Nicolas Hennion
+  tags: [exporter]
 ---
 
 # Skill: Glances v5 — Authoring an export module (`GlancesExportBase`)
+
+## Purpose
 
 Use the exporter base class (`glances.exports.export_base.GlancesExportBase`)
 for any export module. Every v4 exporter has been ported: each lives in
 `glances/exports/glances_<name>/export.py` as a class named `Export`. This skill
 captures the non-negotiable contract (architecture §7).
+
+## Prerequisites
+
+- The dev virtualenv `.venv-uv/` (`make venv-dev`).
+- Docker, only for the integration scripts (`make test-exports`).
 
 ## The two non-negotiable rules
 
@@ -145,6 +155,19 @@ Pattern: build a config and real plugins with the helpers of
 reached the fake client. No live backend is involved. The
 `tests/test_export_*.sh` scripts (`make test-exports`) run real backends under
 Docker.
+
+## Limitations
+
+- The wire format of the existing exporters is frozen (v4 dashboards).
+- All exporters share one cadence, `[export] refresh`; there is no per-exporter
+  one.
+
+## Troubleshooting
+
+- **`Error in the <name> configuration (missing option …)`**: a mandatory key is
+  absent; the exporter exits with code 2.
+- **A field is not exported**: it is undeclared, or has `exportable: False`.
+- **A whole plugin is not exported**: its class sets `EXPORTABLE = False`.
 
 ## Module path
 

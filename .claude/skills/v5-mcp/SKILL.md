@@ -1,9 +1,14 @@
 ---
 name: v5-mcp
 description: "Glances v5 MCP (Model Context Protocol) endpoint. Use when changing MCP resources, tools, prompts or their exposure."
+metadata:
+  author: Nicolas Hennion
+  tags: [mcp, api]
 ---
 
 # Skill: Glances v5 — MCP endpoint
+
+## Purpose
 
 Glances v5 can serve its stats to AI agents over the Model Context Protocol
 (architecture §11). The server class lives in `glances/outputs/glances_mcp.py`
@@ -11,6 +16,11 @@ Glances v5 can serve its stats to AI agents over the Model Context Protocol
 `glances/outputs/mcp_adapter.py`, which exposes the `StatsStore`, the plugin
 registry and the alerts engine with the `GlancesStats`-style surface the server
 expects.
+
+## Prerequisites
+
+- The dev virtualenv `.venv-uv/` (`make venv-dev`), which includes the
+  `glances[mcp]` extra.
 
 ## Enabling and mounting
 
@@ -67,6 +77,20 @@ and `docs/api/mcp.rst`, and add tests.
 - `tests/test_mcp_adapter.py` — adapter, resources, tools and prompts.
 - `tests/test_webserver.py` — `attach_mcp` gate and mount.
 - `tests/HOW_TO_TEST_MCP.md` — manual checks with a real client.
+
+## Limitations
+
+- Server mode only (`-s`); read-only by design.
+- No authentication of its own: without `[outputs] password` it is as open as
+  the REST API.
+
+## Troubleshooting
+
+- **`the 'mcp' package is not installed`** in the log and no `/mcp` route:
+  `pip install 'glances[mcp]'`.
+- **A remote client is rejected while localhost works**: add the host to
+  `mcp_allowed_hosts`.
+- **401**: `[outputs] password` is set; send Basic or Bearer credentials.
 
 ## Module path
 

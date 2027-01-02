@@ -1,9 +1,14 @@
 ---
 name: v5-scheduler
 description: "Glances v5 asyncio scheduler (AsyncScheduler). Use when changing how plugins are scheduled."
+metadata:
+  author: Nicolas Hennion
+  tags: [scheduler, asyncio]
 ---
 
 # Skill: Glances v5 — Asyncio scheduler (`AsyncScheduler`)
+
+## Purpose
 
 The asyncio scheduler (`glances.scheduler.AsyncScheduler`) is the component that
 actually runs registered plugins concurrently. It owns one `asyncio.Task` per
@@ -15,6 +20,10 @@ discovers the plugins (`discover_plugins()`) and exporters
 `scheduler.register_exporter(exporter)`: one export loop calls each exporter's
 `update()` in a worker thread at the `[export] refresh` cadence (see
 `.claude/skills/v5-exporter/SKILL.md`).
+
+## Prerequisites
+
+- The dev virtualenv `.venv-uv/` (`make venv-dev`) to run the tests.
 
 ## Lifecycle
 
@@ -103,7 +112,7 @@ by cancellation is absorbed, no exception escapes.
 | `run_forever()` called with no registered plugins       | `RuntimeError` |
 | `run_forever()` called while already running            | `RuntimeError` |
 
-## What's deferred
+## Limitations
 
 - **Drift / phase compensation** (subtract update duration from sleep) — only if
   needed
@@ -122,6 +131,12 @@ Pattern: register fake plugins with very short `refresh_time` (e.g. `0.01`),
 `await scheduler.stop()`, then assert on the store and on per-plugin call
 counters. See `tests/test_scheduler.py` for reference fakes (`FastPlugin`,
 `SlowPlugin`, `RaisingPlugin`).
+
+## Troubleshooting
+
+- **`refresh_time … must be > 0`**: a `refresh` key is zero or negative.
+- **A plugin ignores its `refresh` key**: it sets `SCHEDULE_AT_GLOBAL_REFRESH`.
+- **Plugins slow down on an idle server**: idle mode, see above.
 
 ## Module path
 

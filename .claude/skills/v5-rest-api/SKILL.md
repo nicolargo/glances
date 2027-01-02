@@ -1,14 +1,24 @@
 ---
 name: v5-rest-api
 description: "Glances v5 REST API on FastAPI. Use when adding or changing API routes."
+metadata:
+  author: Nicolas Hennion
+  tags: [rest-api, fastapi]
 ---
 
 # Skill: Glances v5 — REST API (FastAPI)
+
+## Purpose
 
 `glances/webserver.py::build_app()` builds the FastAPI app and its security
 middlewares, `glances/routes.py` holds the `/api/5` routes, and
 `glances/main.py` glues the app, the scheduler and the plugin registry together
 (`-s` / `-w`).
+
+## Prerequisites
+
+- The dev virtualenv `.venv-uv/` (`make venv-dev`), which includes the
+  `glances[web]` extra (FastAPI, uvicorn, PyJWT).
 
 ## Stack
 
@@ -221,9 +231,18 @@ Auth flow for tests: either skip auth (default — no `password` set), or set
 `password=hash_password("hunter2")` and call
 `client.post("/api/5/token", auth=("glances", "hunter2"))` then reuse the JWT.
 
-## What's deferred
+## Limitations
 
 - Runtime plugin enable / disable through the API (issue #3548)
+
+## Troubleshooting
+
+- **`200 null`**: the plugin has not completed its first cycle; poll again.
+- **404 on `/api/5/token`**: no `[outputs] password` is set.
+- **429**: rate limit or too many failed logins from that address (`[outputs]`
+  `rate_limit_per_minute`, `auth_fail_per_minute`).
+- **Every login is refused**: `password` is not a hash made by
+  `glances --set-password` (CRITICAL line in the log).
 
 ## Module path
 

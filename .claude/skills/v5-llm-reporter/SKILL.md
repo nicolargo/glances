@@ -1,13 +1,24 @@
 ---
 name: v5-llm-reporter
 description: "Glances v5 LLM health report (llm_reporter plugin). Use when changing the AI report, its prompt or its providers."
+metadata:
+  author: Nicolas Hennion
+  tags: [llm, plugin]
 ---
 
 # Skill: Glances v5 — LLM health report (`llm_reporter`)
 
+## Purpose
+
 The AI health report of Glances v5 (issue #3448) is a **plugin**, not an alert
 action: `glances/plugins/llm_reporter/`. It is opt-in and writes a report **only
 on request**.
+
+## Prerequisites
+
+- The dev virtualenv `.venv-uv/` (`make venv-dev`); the tests need no provider.
+- For a manual run: the extra of one provider (see Providers) and its API key,
+  or a local Ollama.
 
 ## How a report is requested
 
@@ -95,6 +106,19 @@ Adding a provider: a new `LLMProvider` member, its module in
 `tests/test_plugin_llm_reporter.py` — fake reporter callables, never a real
 provider. Test the rate limit, the startup wait, the error paths and that no
 command line reaches the prompt.
+
+## Limitations
+
+- No scheduled or alert-triggered report: on request only.
+- `status` is parsed from the model's text, so it can be `unknown`.
+
+## Troubleshooting
+
+- **`provider=… needs the … package`**: install the extra named in the message.
+- **`max_tokens (…) used up by reasoning`**: raise `max_tokens` or use a model
+  without reasoning.
+- **A request returns the previous report**: still inside `min_interval`, see
+  `available_in`.
 
 ## Module path
 
