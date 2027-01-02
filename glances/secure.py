@@ -197,10 +197,16 @@ def __secure_popen(cmd, timeout=None, render=None, merge_stderr=False):
     # The first stage reads nothing: a configured command must not compete
     # with the TUI for the terminal (security audit 2026-10-17, X-11).
     sub_cmd_stdin = DEVNULL
-    stderr = STDOUT if merge_stderr else PIPE
     p_list = []
     try:
-        for sub_cmd_split in sub_cmd_split_list:
+        for i, sub_cmd_split in enumerate(sub_cmd_split_list, start=1):
+            if merge_stderr:
+                stderr = STDOUT
+            else:
+                # Only the last stage is read. The errors of the others go to
+                # DEVNULL: in a pipe nobody reads, a stage that reports more than
+                # the pipe holds (64 KB on Linux) blocks, and the pipeline with it.
+                stderr = PIPE if i == len(sub_cmd_split_list) else DEVNULL
             p = Popen(sub_cmd_split, shell=False, stdin=sub_cmd_stdin, stdout=PIPE, stderr=stderr)
             if p_list:
                 # Allow the previous process to receive a SIGPIPE if p exits.
