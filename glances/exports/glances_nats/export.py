@@ -11,8 +11,9 @@
 Ported from the v4 module of this exporter: same `[nats]` section (`host` is
 a comma-separated list of servers), one message per plugin and tick on the
 subject `<prefix>.<plugin>`, whose payload is the flat `{column: value}` dict
-as JSON. A server unreachable at start-up is not fatal (v4). `nats-py` is
-imported when the exporter starts, so this module stays importable without it.
+as JSON. A server unreachable at start-up is not fatal (v4): the client keeps
+trying to connect. `nats-py` is imported when the exporter starts, so this
+module stays importable without it.
 
 nats-py is asyncio-only, while `update()` runs in a worker thread. As v4 did
 (`GlancesExportAsyncio`), the exporter owns a private event loop running
@@ -76,6 +77,7 @@ class Export(GlancesExportBase):
         self._connected = False
         self._loop: asyncio.AbstractEventLoop | None = None
         self._thread: threading.Thread | None = None
+        self._connecting: concurrent.futures.Future[None] | None = None
         self.client = self.init()
 
     def _run_loop(self) -> None:
@@ -111,24 +113,27 @@ class Export(GlancesExportBase):
 
         client = self._run(new_client(), _CONNECT_TIMEOUT)
         servers = ", ".join(redact(s) for s in self.servers)
+        self._connecting = asyncio.run_coroutine_threadsafe(self._connect(client, servers), self._loop)
         try:
-            self._run(
-                client.connect(
-                    servers=self.servers,
-                    reconnect_time_wait=2,
-                    max_reconnect_attempts=-1,  # no limit
-                    error_cb=self._error_callback,
-                    disconnected_cb=self._disconnected_callback,
-                    reconnected_cb=self._reconnected_callback,
-                ),
-                _CONNECT_TIMEOUT,
-            )
+            self._connecting.result(timeout=_CONNECT_TIMEOUT)
+        except concurrent.futures.TimeoutError:
+            # Not cancelled: the server may start after Glances (both at boot).
+            logger.error("Cannot connect to the NATS servers %s yet, still trying", servers)
         except Exception as e:
             logger.error("Cannot connect to the NATS servers %s (%s)", servers, e)
-        else:
-            self._connected = True
-            logger.info("Stats will be exported to the NATS servers %s", servers)
         return client
+
+    async def _connect(self, client: Any, servers: str) -> None:
+        await client.connect(
+            servers=self.servers,
+            reconnect_time_wait=2,
+            max_reconnect_attempts=-1,  # no limit, for the first connection too
+            error_cb=self._error_callback,
+            disconnected_cb=self._disconnected_callback,
+            reconnected_cb=self._reconnected_callback,
+        )
+        self._connected = True
+        logger.info("Stats will be exported to the NATS servers %s", servers)
 
     async def _error_callback(self, e: Exception) -> None:
         logger.error("NATS error (%s)", e)
@@ -167,6 +172,7 @@ class Export(GlancesExportBase):
     def exit(self) -> None:
         # The barrier first (see the base class), then the client, then the loop.
         super().exit()
+        self._connecting.cancel()  # no effect once it is over
         try:
             self._run(self._close(), _EXIT_TIMEOUT)
         except Exception as e:
