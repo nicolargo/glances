@@ -12,7 +12,7 @@ import os
 import re
 from subprocess import DEVNULL, PIPE, STDOUT, Popen, TimeoutExpired
 
-from glances.globals import nativestr
+from glances.globals import WINDOWS, nativestr
 
 
 def secure_popen(cmd, allow_operators=True, timeout=None, render=None, merge_stderr=False):
@@ -119,6 +119,19 @@ def __split_args(cmd, render=None):
     return args if render is None else [render(_) for _ in args]
 
 
+def __decode(output):
+    """Return the output of a command as a string.
+
+    The Windows commands (dir, sc, net...) write in the OEM code page of the system, not in UTF-8.
+    """
+    if WINDOWS:
+        try:
+            return output.decode('utf-8')
+        except UnicodeDecodeError:
+            return output.decode('oem', errors='replace')
+    return nativestr(output)
+
+
 def __communicate(p_list, timeout):
     """Wait for the pipeline to finish, killing it if `timeout` expires.
 
@@ -144,8 +157,8 @@ def __run_argv(cmd, timeout=None, render=None, merge_stderr=False):
     if p_ret is None:
         return f'Glances error: command timeout after {timeout}s'
     if not p_ret[1]:
-        return nativestr(p_ret[0])
-    return nativestr(p_ret[1])
+        return __decode(p_ret[0])
+    return __decode(p_ret[1])
 
 
 def __render_redirect_target(target, render):
@@ -233,16 +246,17 @@ def __secure_popen(cmd, timeout=None, render=None, merge_stderr=False):
 
     if not p_ret[1]:
         # No error
-        ret = nativestr(p_ret[0])
+        ret = __decode(p_ret[0])
         if stdout_redirect is not None:
             # Write result to redirection file, never through a symbolic link
             flags = os.O_WRONLY | os.O_CREAT | getattr(os, 'O_NOFOLLOW', 0)
             flags |= os.O_APPEND if redirect_append else os.O_TRUNC
-            with os.fdopen(os.open(stdout_redirect, flags, 0o600), "w") as stdout_redirect_file:
-                stdout_redirect_file.write(ret)
+            with os.fdopen(os.open(stdout_redirect, flags, 0o600), "wb") as stdout_redirect_file:
+                # The bytes of the command, as a shell does
+                stdout_redirect_file.write(p_ret[0])
     else:
         # Error
-        ret = nativestr(p_ret[1])
+        ret = __decode(p_ret[1])
 
     return ret
 
