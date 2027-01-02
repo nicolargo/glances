@@ -101,3 +101,75 @@ def test_computed_secondary_sort_uses_the_same_value_as_a_primary_sort():
     ]
     ordered = sort_stats(rows, sorted_by='cpu_percent', sorted_by_secondary='cpu_times')
     assert [r['name'] for r in ordered] == ['b', 'c', 'a']
+
+
+def test_ascending_sort_puts_missing_secondary_values_last():
+    rows = [
+        {'pid': 1, 'username': 'alice', 'memory_percent': None},
+        {'pid': 2, 'username': 'alice', 'memory_percent': 1.0},
+        {'pid': 3, 'username': 'alice', 'memory_percent': 2.0},
+        {'pid': 4, 'username': 'alice'},
+        {'pid': 5, 'username': 'bob', 'memory_percent': 0.0},
+    ]
+
+    ordered = sort_stats(rows, sorted_by='username', sorted_by_secondary='memory_percent', reverse=False)
+    assert [r['pid'] for r in ordered] == [2, 3, 1, 4, 5]
+
+
+def test_descending_sort_keeps_missing_secondary_values_last():
+    rows = [
+        {'pid': 1, 'username': 'alice', 'memory_percent': None},
+        {'pid': 2, 'username': 'alice', 'memory_percent': 1.0},
+        {'pid': 3, 'username': 'alice', 'memory_percent': 2.0},
+        {'pid': 4, 'username': 'alice'},
+        {'pid': 5, 'username': 'bob', 'memory_percent': 0.0},
+    ]
+
+    ordered = sort_stats(rows, sorted_by='username', sorted_by_secondary='memory_percent', reverse=True)
+    assert [r['pid'] for r in ordered] == [5, 3, 2, 1, 4]
+
+
+@pytest.mark.parametrize('reverse, expected', [(False, [2, 3, 1, 4]), (True, [3, 2, 1, 4])])
+def test_missing_primary_and_secondary_values_both_rank_last(reverse, expected):
+    rows = [
+        {'pid': 1, 'username': None, 'memory_percent': None},
+        {'pid': 2, 'username': None, 'memory_percent': 1.0},
+        {'pid': 3, 'username': None, 'memory_percent': 2.0},
+        {'pid': 4, 'username': None},
+    ]
+
+    ordered = sort_stats(rows, sorted_by='username', sorted_by_secondary='memory_percent', reverse=reverse)
+    assert [r['pid'] for r in ordered] == expected
+
+
+def test_specific_sort_ascending_puts_missing_secondary_values_last():
+    rows = [
+        {'pid': 1, 'cpu_times': {'user': 5.0, 'system': 0.0}, 'memory_percent': None},
+        {'pid': 2, 'cpu_times': {'user': 5.0, 'system': 0.0}, 'memory_percent': 1.0},
+        {'pid': 3, 'cpu_times': {'user': 5.0, 'system': 0.0}, 'memory_percent': 2.0},
+        {'pid': 4, 'cpu_times': {'user': 5.0, 'system': 0.0}},
+    ]
+
+    ordered = sort_stats(rows, sorted_by='cpu_times', sorted_by_secondary='memory_percent', reverse=False)
+    assert [r['pid'] for r in ordered] == [2, 3, 1, 4]
+
+
+def test_specific_sort_fallback_preserves_ascending_missing_last(monkeypatch):
+    def broken_sort_lambda(*args, **kwargs):
+        raise ValueError('boom')
+
+    monkeypatch.setattr(
+        'glances.processes._sort_lambda',
+        lambda sorted_by='cpu_percent', sorted_by_secondary='memory_percent': (
+            broken_sort_lambda if sorted_by == 'cpu_times' else None
+        ),
+    )
+    rows = [
+        {'pid': 1, 'cpu_percent': None, 'memory_percent': 1.0},
+        {'pid': 2, 'cpu_percent': 1.0, 'memory_percent': None},
+        {'pid': 3, 'cpu_percent': 1.0, 'memory_percent': 2.0},
+        {'pid': 4, 'cpu_percent': 2.0, 'memory_percent': 0.5},
+    ]
+
+    ordered = sort_stats(rows, sorted_by='cpu_times', sorted_by_secondary='memory_percent', reverse=False)
+    assert [r['pid'] for r in ordered] == [3, 2, 4, 1]

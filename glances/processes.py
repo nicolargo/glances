@@ -1017,9 +1017,9 @@ def sort_by_these_keys(first, second, reverse=True, *, primary_key=None):
     def keys(process):
         value = primary_key(process) if primary_key else process.get(first)
         tie = secondary_key(process) if secondary_key else process.get(second)
-        # A missing primary comes last either way. A missing tie-breaker ranks
-        # below a present one without comparing, for instance, a username to a float.
-        return (value is None) != reverse, value, tie is not None, tie
+        # Missing primary and secondary values come last in both ascending and descending
+        # order without comparing missing entries against present values.
+        return (value is None) != reverse, value, (tie is None) != reverse, tie
 
     return keys
 
@@ -1077,7 +1077,7 @@ def sort_stats(stats, sorted_by='cpu_percent', sorted_by_secondary='memory_perce
         except Exception as e:
             # If an error is detected, fallback to cpu_percent
             logger.debug(f'Error while sorting by {sorted_by}, fallback to cpu_percent ({e})')
-            stats = sorted(stats, key=sort_by_these_keys('cpu_percent', sorted_by_secondary), reverse=reverse)
+            stats = sorted(stats, key=sort_by_these_keys('cpu_percent', sorted_by_secondary, reverse), reverse=reverse)
     else:
         # Standard sort
         try:
