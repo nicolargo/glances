@@ -640,7 +640,7 @@ def replace_special_chars(input_string, by=' '):
 
 
 def atoi(text):
-    return int(text) if text.isdigit() else text
+    return int(text) if text.isdecimal() else text
 
 
 def natural_keys(text):
