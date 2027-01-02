@@ -23,7 +23,7 @@ import sys
 from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Any
 
-from glances.exports.export_base import GlancesExportBase
+from glances.exports.export_base import GlancesExportBase, url_host
 from glances.logger import logger
 
 if TYPE_CHECKING:
@@ -58,7 +58,7 @@ class Export(GlancesExportBase):
             logger.critical("Export elasticsearch needs the elasticsearch library (%s)", e)
             sys.exit(2)
         self._helpers = helpers
-        url = f"{self.scheme}://{self.host}:{self.port}"
+        url = f"{self.scheme}://{url_host(self.host)}:{self.port}"
         try:
             es = Elasticsearch(hosts=[url])
         except Exception as e:

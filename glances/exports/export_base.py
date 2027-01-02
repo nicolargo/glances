@@ -33,6 +33,7 @@ gain.
 
 from __future__ import annotations
 
+import ipaddress
 import re
 import threading
 from abc import ABC, abstractmethod
@@ -93,6 +94,22 @@ def resolve_export_refresh(config: GlancesConfig, global_refresh: float | None =
         )
         return global_refresh
     return value
+
+
+def url_host(host: str) -> str:
+    """`host` as it goes in a URL: an IPv6 address between brackets.
+
+    `http://::1:9200` is not a URL that requests, pika or elasticsearch can
+    parse; `http://[::1]:9200` is. A `user:password@` in front of the
+    address is kept, and a host name, an IPv4 address or an address already
+    in brackets is returned as is.
+    """
+    userinfo, at, address = host.rpartition("@")
+    try:
+        ipaddress.IPv6Address(address)
+    except ValueError:
+        return host
+    return f"{userinfo}{at}[{address}]"
 
 
 class GlancesExportBase(ABC):

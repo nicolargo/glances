@@ -24,7 +24,7 @@ from typing import TYPE_CHECKING, Any
 
 import requests
 
-from glances.exports.export_base import GlancesExportBase
+from glances.exports.export_base import GlancesExportBase, url_host
 from glances.logger import logger
 from glances.secure import secure_option
 
@@ -50,7 +50,7 @@ class Export(GlancesExportBase):
         if not self.load_conf("restful", mandatories=("host", "port", "protocol", "path")):
             logger.critical("Missing restful config")
             sys.exit(2)
-        self.url = f"{self.protocol}://{self.host}:{self.port}{self.path}"
+        self.url = f"{self.protocol}://{url_host(self.host)}:{self.port}{self.path}"
         # `host` may carry `user:password@`: the log gets the URL without it (audit I-12).
         self._logged_url = secure_option("url", self.url)
         self._buffer: dict[str, dict[str, Any]] = {}
