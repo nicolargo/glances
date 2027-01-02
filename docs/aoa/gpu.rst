@@ -12,14 +12,16 @@ For the moment, following GPU are supported:
 - Intel (only on Linux Operating system; drivers: i915, xe)
 - ARM (only on Linux Operating system with kernel 6.0 or higher;
   drivers: msm/Adreno, Panfrost, Panthor, v3d, Lima, Etnaviv)
+- Apple Silicon (only on macOS; read via ``ioreg`` without root, unified
+  memory reported as a percentage of physical RAM)
 
 The GPU stats are shown as a percentage of value and for the configured
 refresh time. It displays:
 
-- GPU usage (NVidia, AMD, ARM and Intel) or frequency (Intel fallback on the
+- GPU usage (NVidia, AMD, ARM, Intel and Apple Silicon) or frequency (Intel fallback on the
   first sample, or when ``/proc/*/fdinfo`` cannot be fully read, for example
   without permission to inspect other users' processes)
-- memory consumption (NVidia, AMD, ARM and Intel when exposed by fdinfo)
+- memory consumption (NVidia, Apple Silicon via ``ioreg``, and AMD, ARM and Intel when exposed by fdinfo)
 - temperature (if available, and not already displayed by the sensors
   plugin)
 
