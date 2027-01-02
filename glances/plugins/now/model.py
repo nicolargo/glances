@@ -16,8 +16,8 @@ default). The TUI shows only ``custom`` (left-padded), v4 parity.
 from __future__ import annotations
 
 import asyncio
-import datetime
-from time import strftime, tzname
+from datetime import datetime
+from time import tzname
 from typing import Any, ClassVar
 
 from glances.config import GlancesConfig
@@ -44,11 +44,8 @@ class PluginModel(GlancesPluginBase[dict]):
         return await asyncio.to_thread(self._collect)
 
     def _collect(self) -> dict[str, Any]:
-        iso = datetime.datetime.now().astimezone().replace(microsecond=0).isoformat()
-        if self._strftime:
-            custom = strftime(self._strftime)
-        elif len(tzname[1]) > 6:
-            custom = strftime("%Y-%m-%d %H:%M:%S %z")
-        else:
-            custom = strftime("%Y-%m-%d %H:%M:%S %Z")
-        return {"iso": iso, "custom": custom}
+        now = datetime.now().astimezone()
+        fmt = self._strftime
+        if not fmt:
+            fmt = "%Y-%m-%d %H:%M:%S %z" if len(tzname[1]) > 6 else "%Y-%m-%d %H:%M:%S %Z"
+        return {"iso": now.isoformat(timespec="seconds"), "custom": now.strftime(fmt)}
