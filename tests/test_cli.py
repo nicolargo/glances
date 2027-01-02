@@ -193,3 +193,8 @@ def test_the_default_leaves_the_process_engine_untouched():
     finally:
         glances_processes._sort_key = saved_key
         glances_processes.auto_sort = saved_auto
+
+
+def test_help_is_ascii():
+    """Redirected on Windows, the output uses the ANSI code page: a Japanese or Korean one has no em dash."""
+    assert build_parser().format_help().isascii()
