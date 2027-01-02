@@ -184,7 +184,13 @@ class ThreadScanner(threading.Thread):
 
         try:
             counter = Counter()
-            ret = subprocess.check_call(cmd, stdout=fnull, stderr=fnull, close_fds=True, timeout=process_timeout)
+            if WINDOWS and ':' not in ip:
+                # Windows ping also exits with 0 when the answer is an ICMP error
+                # ('Destination host unreachable'). Only a reply of the host is
+                # printed with a TTL. An IPv6 reply is not: it keeps the exit code.
+                ret = 0 if b'TTL=' in subprocess.check_output(cmd, stderr=fnull) else 1
+            else:
+                ret = subprocess.check_call(cmd, stdout=fnull, stderr=fnull, close_fds=True, timeout=process_timeout)
             if ret == 0:
                 port['status'] = counter.get()
             else:

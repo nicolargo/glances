@@ -16,6 +16,12 @@ import pytest
 import glances.plugins.ports.scanner as ports_mod
 from glances.plugins.ports.scanner import ThreadScanner
 
+# Lines printed by the Windows ping, which exits with 0 for all of them
+WINDOWS_REPLY = b'Reply from 192.0.2.1: bytes=32 time<1ms TTL=64\r\n'
+WINDOWS_UNREACHABLE = b'Reply from 192.0.2.10: Destination host unreachable.\r\n'
+WINDOWS_TTL_EXPIRED = b'Reply from 192.0.2.254: TTL expired in transit.\r\n'
+WINDOWS_IPV6_REPLY = b'Reply from 2001:db8::1: time<1ms \r\n'
+
 
 @pytest.fixture
 def scanner():
@@ -37,9 +43,14 @@ class TestIcmpPingCommand:
                 recorded['cmd'] = cmd
                 return 0
 
+            def fake_check_output(cmd, **kwargs):
+                recorded['cmd'] = cmd
+                return WINDOWS_REPLY
+
             for name in ('WINDOWS', 'MACOS', 'BSD'):
                 monkeypatch.setattr(ports_mod, name, name == platform)
             monkeypatch.setattr(ports_mod.subprocess, 'check_call', fake_check_call)
+            monkeypatch.setattr(ports_mod.subprocess, 'check_output', fake_check_output)
             monkeypatch.setattr(ThreadScanner, '_resolv_name', lambda self, host: host)
             scanner._port_scan_icmp({'host': 'example.net', 'port': 0, 'timeout': timeout})
             return recorded['cmd']
@@ -127,6 +138,36 @@ class TestIcmpPingCommand:
         assert resolved == ['example.net']
 
 
+class TestWindowsPingReply:
+    """Windows ping exits with 0 for any ICMP answer, even an error sent by another host."""
+
+    @pytest.fixture
+    def scan(self, scanner, monkeypatch):
+        """Return the status of an address for which the Windows ping exits with 0."""
+
+        def run(ip, output):
+            for name in ('WINDOWS', 'MACOS', 'BSD'):
+                monkeypatch.setattr(ports_mod, name, name == 'WINDOWS')
+            monkeypatch.setattr(ports_mod.subprocess, 'check_call', lambda cmd, **kwargs: 0)
+            monkeypatch.setattr(ports_mod.subprocess, 'check_output', lambda cmd, **kwargs: output)
+            port = {'host': ip, 'port': 0, 'timeout': 3, 'status': None}
+            monkeypatch.setattr(ThreadScanner, '_resolv_name', lambda self, host: host)
+            scanner._port_scan_icmp(port)
+            return port['status']
+
+        return run
+
+    @pytest.mark.parametrize('output', [WINDOWS_UNREACHABLE, WINDOWS_TTL_EXPIRED])
+    def test_an_icmp_error_is_reported_offline(self, scan, output):
+        """The host did not answer: the error comes from this machine or from a router."""
+        assert scan('192.0.2.1', output) is False
+
+    @pytest.mark.parametrize('ip, output', [('192.0.2.1', WINDOWS_REPLY), ('2001:db8::1', WINDOWS_IPV6_REPLY)])
+    def test_a_reply_is_reported_online(self, scan, ip, output):
+        """A reply has a round-trip time. Windows ping does not print the TTL of an IPv6 one."""
+        assert isinstance(scan(ip, output), float)
+
+
 class TestUnknownDefaultGateway:
     """The default gateway has no host when it can not be found (always the case out of Linux)."""
 
@@ -138,6 +179,9 @@ class TestUnknownDefaultGateway:
         for name in ('WINDOWS', 'MACOS', 'BSD'):
             monkeypatch.setattr(ports_mod, name, name == platform)
         monkeypatch.setattr(ports_mod.subprocess, 'check_call', lambda cmd, **kwargs: pinged.append(cmd[-1]) or 0)
+        monkeypatch.setattr(
+            ports_mod.subprocess, 'check_output', lambda cmd, **kwargs: pinged.append(cmd[-1]) or WINDOWS_REPLY
+        )
         monkeypatch.setattr(ports_mod.time, 'sleep', lambda seconds: None)
         gateway = {'indice': 'port_0', 'host': None, 'port': 0, 'timeout': 3, 'status': None}
         port = {'indice': 'port_1', 'host': '192.0.2.1', 'port': 0, 'timeout': 3, 'status': None}
