@@ -398,6 +398,8 @@ class RemoteSource:
         store: Any,
         host: str,
         hidden_plugins: set[str] | None = None,
+        disabled_plugins: set[str] | None = None,
+        enabled_plugins: set[str] | None = None,
     ) -> None:
         self.connection = connection
         self.store = store
@@ -407,6 +409,11 @@ class RemoteSource:
         # Every plugin's schema, hidden ones included: what the exporters get.
         self.schema: dict[str, Any] = {}
         self._hidden = hidden_plugins or set()
+        # `--disable-plugin` (which may hold "all") and `--enable-plugin`.
+        self._disabled = disabled_plugins or set()
+        self._enabled = enabled_plugins or set()
+        # What the server runs, switched off here or not: the names the flags may use.
+        self.server_plugins: set[str] = set()
         self.alerts = RemoteAlerts()
         self._schema_loaded = False
         self._last_error: str | None = None
@@ -421,6 +428,10 @@ class RemoteSource:
         """`("connected" | "disconnected", host, last_update)`, for the TUI's header."""
         return ("connected" if self.connected else "disconnected", self.host, self.last_update)
 
+    def _switched_off(self, name: str) -> bool:
+        """True for a plugin to read as if the server did not run it."""
+        return name not in self._enabled and bool(self._disabled & {name, "all"})
+
     def connect(self) -> None:
         """Check the server speaks API 5, then load its schema. Synchronous."""
         status = self.connection.get_json("/status")
@@ -431,6 +442,8 @@ class RemoteSource:
         info = self.connection.get_json("/api/5/all/info")
         if not isinstance(info, dict):
             raise NotAGlancesServer(f"{self.connection.base_url}/api/5/all/info is not a schema")
+        self.server_plugins = set(info)
+        info = {name: fields for name, fields in info.items() if not self._switched_off(name)}
         self.schema = info
         registry = []
         for name, fields in info.items():
@@ -458,7 +471,7 @@ class RemoteSource:
             if not isinstance(payloads, dict):
                 raise NotAGlancesServer(f"{self.connection.base_url}/api/5/all is not a dict")
             for name, payload in payloads.items():
-                if isinstance(payload, (dict, list)):
+                if isinstance(payload, (dict, list)) and not self._switched_off(name):
                     await self.store.set(name, payload)
             await asyncio.to_thread(self._poll_alerts)
         except RemoteError as e:

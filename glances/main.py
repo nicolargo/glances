@@ -1150,6 +1150,23 @@ def apply_plugin_flags(args: argparse.Namespace, config: GlancesConfig) -> None:
         config._merged.setdefault("processcount", {})["disable"] = False
 
 
+def client_plugin_flags(args: argparse.Namespace) -> tuple[set[str], set[str]]:
+    """The plugins to disable (or `all`) and to enable in client mode, where the server's schema lists them."""
+    # Same rules as `apply_plugin_flags`, without the list of local plugins: keep both in step.
+    disabled, enabled = (
+        {name.strip() for name in names.split(",")} if names else set()
+        for names in (args.disable_plugin, args.enable_plugin)
+    )
+    if args.enable_irq:
+        enabled.add("irq")
+    if "processcount" in disabled - enabled:
+        disabled.add("processlist")
+        enabled.discard("processlist")
+    elif enabled & {"processlist", "programlist"}:
+        enabled.add("processcount")
+    return disabled, enabled
+
+
 def discover_exporters(config: GlancesConfig, args: argparse.Namespace) -> list[GlancesExportBase]:
     """Instantiate every exporter the user asked for on the command line.
 
@@ -1724,12 +1741,15 @@ def open_client(
     )
     store = StatsStore()
     hidden = {cls.plugin_name for _name, cls in discover_plugin_classes() if not cls.DISPLAY_IN_TUI}
-    source = RemoteSource(connection, store, host, hidden_plugins=hidden)
+    disabled, enabled = client_plugin_flags(args)
+    if "all" in disabled and not (args.enable_plugin or args.enable_irq):
+        return "'all' key in --disable-plugin needs to be used with --enable-plugin"
+    source = RemoteSource(
+        connection, store, host, hidden_plugins=hidden, disabled_plugins=disabled, enabled_plugins=enabled
+    )
     if getattr(args, "export_process_filter", None):
         # As in `assemble`: the CLI wins over `[processlist] export`.
         config._merged.setdefault("processlist", {})["export"] = args.export_process_filter
-    apply_export_flags(args)
-    exporters = discover_exporters(config, args)
     not_exportable = {cls.plugin_name for _name, cls in discover_plugin_classes() if not cls.EXPORTABLE}
     try:
         source.connect()
@@ -1737,6 +1757,14 @@ def open_client(
         return str(e)
     except RemoteError as e:
         logger.warning("%s is unreachable (%s); retrying every refresh", base_url, e)
+    else:
+        known = source.server_plugins | {cls.plugin_name for _name, cls in discover_plugin_classes()} | {"all"}
+        if unknown := (disabled | enabled) - known:
+            return f"Unknown plugin {min(unknown)!r} passed to --disable-plugin/--enable-plugin"
+
+    # After the checks above: `--export-csv-overwrite` empties its file as soon as it opens.
+    apply_export_flags(args)
+    exporters = discover_exporters(config, args)
 
     # The client's own cadence (maintainer, 2026-09-27): `-t`, else
     # `[global] refresh`. A server that collects less often answers with the
