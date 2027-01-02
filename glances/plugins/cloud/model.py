@@ -21,9 +21,8 @@ process lifetime.
 **Blocking client, off the loop.** `requests` is the HTTP client already used
 by every other v5 plugin that speaks HTTP (`ports`, `containers`, the `nginx`
 AMP), so no new dependency is introduced. It blocks, and each provider requires
-up to four 3-second timeouts (one per metadata key), but the cost is bounded
-per provider: OpenStack alone (worst case) is 12 seconds; EC2 is only probed
-if OpenStack is silent. The probe runs inside `asyncio.to_thread` — the same
+a few 3-second timeouts at most (one per request), so the cost is bounded
+per provider; EC2 is only probed if OpenStack is silent. The probe runs inside `asyncio.to_thread` — the same
 pattern as `ports`, `npu`, `mpp` and `irq`. Cost is paid once at startup,
 never per cycle. See the design spec §4.1b for why `httpx` was rejected here.
 
@@ -57,6 +56,10 @@ class _Provider(NamedTuple):
 
     `metadata` maps the published field name to the path appended to `url`;
     the response body becomes the field value.
+
+    With `json_document`, `url` is one JSON document and `metadata` maps the
+    published field name to its key there (`meta/role`: key `role` of `meta`).
+    `fallback_urls` gives, for a key the document lacks, the URL to read instead.
     """
 
     platform: str
@@ -64,20 +67,27 @@ class _Provider(NamedTuple):
     metadata: dict[str, str]
     # IMDSv2 session token endpoint (EC2 only).
     imdsv2_url: str | None = None
+    json_document: bool = False
+    fallback_urls: dict[str, str] = {}
 
 
 # Order matters: vanilla OpenStack is probed first, EC2 only if it is silent
-# (v4 `update()`: `stats = OPENSTACK.stats; if not stats: stats = EC2.stats`).
+# (v4 `update()`: `stats = OPENSTACK.stats; if not stats: stats = EC2.stats`):
+# OpenStack serves an EC2 compatible API too, so EC2 first would match both.
 PROVIDERS: tuple[_Provider, ...] = (
     _Provider(
         platform="OpenStack",
-        url="http://169.254.169.254/openstack/latest/meta-data",
+        url="http://169.254.169.254/openstack/latest/meta_data.json",
         metadata={
             "id": "project_id",
             "name": "name",
             "type": "meta/role",
             "region": "availability_zone",
         },
+        json_document=True,
+        # `role` is set by the user, if at all. The name of the flavor is only
+        # in the EC2 compatible API of OpenStack.
+        fallback_urls={"type": "http://169.254.169.254/latest/meta-data/instance-type"},
     ),
     _Provider(
         platform="Amazon EC2",
@@ -146,6 +156,8 @@ class PluginModel(GlancesPluginBase[dict]):
         prevent other providers from being tried.
         """
         try:
+            if provider.json_document:
+                return self._read_json_document(provider)
             out: dict[str, Any] = {}
             headers = self._token_headers(provider)
             for field, path in provider.metadata.items():
@@ -158,6 +170,26 @@ class PluginModel(GlancesPluginBase[dict]):
         except Exception as exc:  # noqa: BLE001 — treat like non-ok response
             logger.debug("cloud: %s probe failed: %s", provider.platform, exc)
             return {}
+
+    def _read_json_document(self, provider: _Provider) -> dict[str, Any]:
+        """Resolve every key of a provider which serves one JSON document, or return {}."""
+        response = requests.get(provider.url, timeout=_TIMEOUT_SECONDS)
+        if not response.ok:
+            return {}
+        document = response.json()
+        out: dict[str, Any] = {}
+        for field, path in provider.metadata.items():
+            value = document
+            for key in path.split("/"):
+                value = (value or {}).get(key)
+            if not value and field in provider.fallback_urls:
+                response = requests.get(provider.fallback_urls[field], timeout=_TIMEOUT_SECONDS)
+                value = response.text.strip() if response.ok else None
+            if not value:
+                return {}
+            out[field] = value
+        out["platform"] = provider.platform
+        return out
 
     def _probe_sync(self) -> dict[str, Any]:
         """Blocking probe of every provider in order. Runs in a worker thread.

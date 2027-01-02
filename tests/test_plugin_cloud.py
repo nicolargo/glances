@@ -16,17 +16,21 @@ See docs/superpowers/specs/2026-08-04-glances-v5-g6c-design.md §4
 from __future__ import annotations
 
 import asyncio
+import json
 
 from glances.outputs.curses_renderer import HEADER_SLOT_RIGHT, slot_for
 from glances.plugins.cloud.model import PROVIDERS, PluginModel
 from glances.plugins.cloud.render_curses import render
 
-OPENSTACK_OK = {
+# OpenStack serves one JSON document, not one path per key.
+OPENSTACK_DOCUMENT = {
+    "uuid": "b7c1e2d3",
     "project_id": "proj-42",
     "name": "my-vm",
-    "meta/role": "gold",
+    "meta": {"role": "gold"},
     "availability_zone": "eu-west-1a",
 }
+OPENSTACK_OK = {"openstack/latest/meta_data.json": json.dumps(OPENSTACK_DOCUMENT)}
 EC2_OK = {
     "ami-id": "ami-123",
     "instance-id": "i-abc",
@@ -41,6 +45,9 @@ class _FakeResponse:
     def __init__(self, ok: bool, text: str):
         self.ok = ok
         self.text = text
+
+    def json(self):
+        return json.loads(self.text)
 
 
 class _FakeRequests:
@@ -93,6 +100,25 @@ def test_openstack_success(store_with, config_with, monkeypatch):
     }
 
 
+def test_openstack_is_not_taken_for_ec2(store_with, config_with, monkeypatch):
+    """Issue #1340: OpenStack serves an EC2 compatible API next to its own."""
+    _install(monkeypatch, {**OPENSTACK_OK, **EC2_OK})
+    plugin = PluginModel(store_with(), config_with({}))
+    stats = asyncio.run(plugin._grab_stats())
+    assert stats["platform"] == "OpenStack"
+    assert stats["name"] == "my-vm"
+
+
+def test_openstack_without_a_role_shows_the_flavor(store_with, config_with, monkeypatch):
+    """`meta` holds what the user has set on the instance: often nothing, and the key is then absent."""
+    document = {key: value for key, value in OPENSTACK_DOCUMENT.items() if key != "meta"}
+    _install(monkeypatch, {"openstack/latest/meta_data.json": json.dumps(document), **EC2_OK})
+    plugin = PluginModel(store_with(), config_with({}))
+    stats = asyncio.run(plugin._grab_stats())
+    assert stats["platform"] == "OpenStack"
+    assert stats["type"] == "t3.micro"
+
+
 def test_falls_back_to_ec2_when_openstack_is_silent(store_with, config_with, monkeypatch):
     _install(monkeypatch, EC2_OK)
     plugin = PluginModel(store_with(), config_with({}))
@@ -125,9 +151,9 @@ def test_ec2_requiring_imdsv2_is_detected(store_with, config_with, monkeypatch):
 
 def test_partial_metadata_is_discarded(store_with, config_with, monkeypatch):
     """v4 uses for/else: one missing key means no platform, hence no payload."""
-    partial = dict(OPENSTACK_OK)
+    partial = dict(OPENSTACK_DOCUMENT)
     del partial["availability_zone"]
-    _install(monkeypatch, partial)
+    _install(monkeypatch, {"openstack/latest/meta_data.json": json.dumps(partial)})
     plugin = PluginModel(store_with(), config_with({}))
     assert asyncio.run(plugin._grab_stats()) == {}
 
