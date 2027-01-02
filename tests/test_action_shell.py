@@ -18,9 +18,12 @@ reason.
 
 from __future__ import annotations
 
+import importlib
 import logging
+import re
 import threading
 import time
+from pathlib import Path
 from unittest.mock import MagicMock, patch
 
 import pytest
@@ -404,3 +407,22 @@ async def test_action_timeout_kills_a_hanging_command(config_with):
         await action.execute("mem", "warning", {}, "sleep 5")
     assert popen.call_args.kwargs["timeout"] == 0.2
     assert time.monotonic() - start < 2
+
+
+# ---------------------------------------------------------- shipped examples
+
+
+@pytest.mark.parametrize("config_file", ["conf/glances.conf", "docker-compose/glances.conf"])
+def test_shipped_action_examples_use_existing_fields(config_file):
+    """A name unknown to the plugin is rendered as an empty string, without any error."""
+    section = None
+    examples = 0
+    for line in (Path(__file__).parents[1] / config_file).read_text(encoding="utf-8").splitlines():
+        if header := re.match(r"\[(\w+)\]", line):
+            section = header[1]
+        elif re.match(r"#?\w+_action(_repeat)?=", line):
+            examples += 1
+            fields = importlib.import_module(f"glances.plugins.{section}.model").PluginModel.fields_description
+            names = {name for name in re.findall(r"{{(\w+)}}", line) if not name.startswith("_glances_")}
+            assert names <= fields.keys(), f"[{section}] {line}"
+    assert examples
