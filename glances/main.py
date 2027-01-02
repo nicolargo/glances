@@ -40,6 +40,7 @@ from __future__ import annotations
 import argparse
 import asyncio
 import contextlib
+import faulthandler
 import gc
 import getpass
 import importlib
@@ -48,6 +49,8 @@ import os
 import pkgutil
 import signal
 import sys
+import threading
+import time
 import tracemalloc
 from typing import TYPE_CHECKING, Any
 
@@ -85,6 +88,10 @@ logger = logging.getLogger(__name__)
 _DEFAULT_BIND_ADDRESS = "127.0.0.1"
 _DEFAULT_PORT = 61208
 
+# Seconds from a SIGTERM to the end of the process, at most. 60 were agreed
+# on (#4113): the rest is a margin for a loaded machine.
+_STOP_LIMIT = 55
+
 
 # --------------------------------------------------------------- argparse
 
@@ -115,6 +122,63 @@ def _interrupt() -> None:
         signal.raise_signal(signal.SIGINT)
     else:
         os.kill(os.getpid(), signal.SIGINT)
+
+
+def _limit_the_stop() -> None:
+    """End the process `_STOP_LIMIT` seconds after a SIGTERM, whatever hangs.
+
+    The exit code is then 1. Just before, the stacks of the threads go to
+    stderr: they help to find the exporter or the plugin to blame.
+
+    A signal handler would start the clock too late: it waits for the main
+    thread, which may be the one that hangs, and uvicorn holds the signal back
+    until its own shutdown is over. The wakeup fd is written at once.
+    """
+    reader, writer = os.pipe()
+    os.set_blocking(writer, False)
+    signal.set_wakeup_fd(writer)
+    # A forked child shares the pipe: a SIGTERM sent to it must not end Glances.
+    os.register_at_fork(after_in_child=lambda: signal.set_wakeup_fd(-1))
+    devnull = os.open(os.devnull, os.O_WRONLY)
+
+    def watch() -> None:
+        while signal.SIGTERM not in os.read(reader, 512):
+            pass
+        # Not a `threading.Timer`: this one needs no Python code to run, so it
+        # also fires while the interpreter shuts down. It prints nothing, as
+        # it would wait for ever on a stderr which nobody reads.
+        faulthandler.dump_traceback_later(_STOP_LIMIT, exit=True, file=devnull)
+        time.sleep(_STOP_LIMIT - 1)
+        logger.critical("Glances still runs %d s after SIGTERM: ending it, points may be lost", _STOP_LIMIT - 1)
+        faulthandler.dump_traceback(file=2)
+
+    threading.Thread(target=watch, name="glances-stop-limit", daemon=True).start()
+
+
+def _quit_on_sigterm() -> None:
+    """Make SIGTERM (`systemctl stop`, `docker stop`) quit as Ctrl-C does.
+
+    By default it ends the process without closing the exporters, and the
+    points they still hold are lost. To be called right before `asyncio.run`,
+    whose callers handle `KeyboardInterrupt`.
+    """
+    if threading.current_thread() is not threading.main_thread():
+        # Python only lets the main thread set a handler.
+        return
+    if not WINDOWS:
+        # Nothing can send a SIGTERM to a Windows process.
+        _limit_the_stop()
+
+    def quit_as_ctrl_c(_signum: int, _frame: Any) -> None:
+        # The exit waits for the worker threads, and one may hang (a dead
+        # mount, a lost server): a second SIGTERM ends the process at once.
+        signal.signal(signal.SIGTERM, signal.SIG_DFL)
+        if signal.getsignal(signal.SIGINT) is signal.SIG_IGN:
+            # Started in the background by a shell script: a SIGINT would be lost.
+            raise KeyboardInterrupt
+        signal.raise_signal(signal.SIGINT)
+
+    signal.signal(signal.SIGTERM, quit_as_ctrl_c)
 
 
 def modules_list() -> str:
@@ -1716,6 +1780,9 @@ def open_client(
             # The TUI counts its own refreshes for `--stop-after`.
             stop_after=getattr(args, "stop_after", None) if quiet else None,
         )
+    if getattr(args, "client", None):
+        # Not from the browser: quitting a client goes back to its list.
+        _quit_on_sigterm()
     try:
         asyncio.run(_serve_client(source, tui, refresh, exports))
     except KeyboardInterrupt:
@@ -1919,7 +1986,10 @@ async def serve(
                 **(ssl or {}),
             )
             server = uvicorn.Server(uvi_config)
-            await server.serve()
+            # In its own task: once stopped by a signal, uvicorn raises it again,
+            # which cancels this one. Awaited directly, the cancellation would
+            # hit the first `await` of the cleanup below and skip the rest.
+            await asyncio.create_task(server.serve())
         else:
             # TUI mode: block until the scheduler task is cancelled by
             # SIGINT (TUI quit or Ctrl-C). If no plugins were discovered
@@ -2024,6 +2094,7 @@ def main(argv: list[str] | None = None) -> int:
         # A shell script starts its background commands with SIGINT ignored,
         # and `_interrupt` needs it to end this process (`--stop-after`, `q`).
         signal.signal(signal.SIGINT, signal.default_int_handler)
+    _quit_on_sigterm()
     try:
         asyncio.run(serve(args, app, scheduler, host, port, tui, ssl))
     except KeyboardInterrupt:

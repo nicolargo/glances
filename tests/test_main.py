@@ -31,17 +31,22 @@ import importlib.util
 import logging
 import os
 import signal
+import socket
 import subprocess
 import sys
+import time
 import zipfile
-from unittest.mock import AsyncMock, patch
+from concurrent.futures import ThreadPoolExecutor
+from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
 from glances.config import GlancesConfig
 from glances.main import (
+    _STOP_LIMIT,
     _console_handlers,
     _load_server_webserver,
+    _quit_on_sigterm,
     apply_plugin_flags,
     assemble,
     build_parser,
@@ -1399,6 +1404,185 @@ def test_stdout_mode_quits_in_the_background_of_a_script():
     )
     assert result.returncode == 0, result.stderr
     assert result.stdout.count("cpu.total: ") == 2
+
+
+# A real Glances whose CSV exporter says when it is closed: `serve()` closes
+# the exporters last, so the line shows that the whole cleanup ran.
+_GLANCES_WITH_A_TALKING_EXPORTER = """
+import sys
+from glances.exports.glances_csv.export import Export
+from glances.main import main
+
+close = Export.exit
+
+def exit(self):
+    close(self)
+    print("exporter closed", flush=True)
+
+Export.exit = exit
+sys.exit(main(sys.argv[1:]))
+"""
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="Windows cannot send these signals to one process")
+@pytest.mark.parametrize(
+    ("sig", "mode", "sigint"),
+    [
+        (signal.SIGTERM, "server", signal.default_int_handler),
+        (signal.SIGTERM, "quiet", signal.default_int_handler),
+        # A shell script starts `glances &` with SIGINT ignored.
+        (signal.SIGTERM, "server", signal.SIG_IGN),
+        (signal.SIGTERM, "quiet", signal.SIG_IGN),
+        (signal.SIGINT, "server", signal.default_int_handler),
+    ],
+    ids=["term-server", "term-quiet", "term-server-background", "term-quiet-background", "int-server"],
+)
+def test_a_signal_stops_glances_after_its_cleanup(sig, mode, sigint, tmp_path):
+    """`systemctl stop`, `docker stop` and Ctrl-C: the exporters are closed first."""
+    with socket.socket() as sock:
+        sock.bind(("127.0.0.1", 0))
+        port = sock.getsockname()[1]
+    options = ["-s", "--disable-autodiscover", "--port", str(port)] if mode == "server" else ["--quiet"]
+    csv_file = tmp_path / "glances.csv"
+    process = subprocess.Popen(  # nosec B603
+        [sys.executable, "-c", _GLANCES_WITH_A_TALKING_EXPORTER, *options]
+        + ["--export", "csv", "--export-csv-file", str(csv_file)],
+        stdout=subprocess.PIPE,
+        stderr=subprocess.DEVNULL,
+        text=True,
+        preexec_fn=lambda: signal.signal(signal.SIGINT, sigint),
+    )
+    try:
+        deadline = time.monotonic() + 30
+        while not (csv_file.exists() and csv_file.stat().st_size):
+            assert process.poll() is None, "Glances stopped before its first export"
+            assert time.monotonic() < deadline, "Glances exported nothing in 30 s"
+            time.sleep(0.1)
+        process.send_signal(sig)
+        stdout, _ = process.communicate(timeout=30)
+    finally:
+        process.kill()
+    assert stdout == "exporter closed\n"
+    assert process.returncode == 0
+
+
+# A real Glances which cannot stop by itself: its exporter never closes (maybe
+# with a full stderr, which nobody reads), or its main thread is stuck where
+# Python runs no signal handler. The CSV file says when it is ready.
+_GLANCES_THAT_HANGS = """
+import asyncio
+import contextlib
+import os
+import signal
+import sys
+import time
+import glances.main
+from glances.exports.glances_csv.export import Export
+from glances.scheduler import AsyncScheduler
+
+hang = sys.argv.pop(1)
+
+def close(self):
+    if hang == "stderr":
+        _, full = os.pipe()
+        os.set_blocking(full, False)
+        with contextlib.suppress(BlockingIOError):
+            while True:
+                os.write(full, b"x")
+        os.set_blocking(full, True)
+        os.dup2(full, 2)
+    time.sleep(600)
+
+async def run_forever(self, **_kwargs):
+    handler = signal.getsignal(signal.SIGTERM)
+    while "-s" in sys.argv and signal.getsignal(signal.SIGTERM) is handler:
+        await asyncio.sleep(0.01)  # uvicorn has not set its own handler yet
+    signal.pthread_sigmask(signal.SIG_BLOCK, [signal.SIGTERM])
+    with open(sys.argv[-1], "w") as csv_file:
+        csv_file.write("ready")
+    time.sleep(600)
+
+if hang == "main thread":
+    AsyncScheduler.run_forever = run_forever
+else:
+    Export.exit = close
+glances.main._STOP_LIMIT = 2
+sys.exit(glances.main.main(sys.argv[1:]))
+"""
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="Windows cannot send SIGTERM to a process")
+@pytest.mark.parametrize("hang", ["exporter", "stderr", "main thread"])
+@pytest.mark.parametrize("mode", ["server", "quiet"])
+def test_sigterm_ends_a_glances_that_hangs(mode, hang, tmp_path):
+    """`systemctl stop`, `docker stop`: the cleanup has a time limit, whatever hangs."""
+    assert _STOP_LIMIT < 60
+    with socket.socket() as sock:
+        sock.bind(("127.0.0.1", 0))
+        port = sock.getsockname()[1]
+    options = ["-s", "--disable-autodiscover", "--port", str(port)] if mode == "server" else ["--quiet"]
+    csv_file = tmp_path / "glances.csv"
+    process = subprocess.Popen(  # nosec B603
+        [sys.executable, "-c", _GLANCES_THAT_HANGS, hang, *options]
+        + ["--export", "csv", "--export-csv-file", str(csv_file)],
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.PIPE,
+        text=True,
+    )
+    try:
+        deadline = time.monotonic() + 30
+        while not (csv_file.exists() and csv_file.stat().st_size):
+            assert process.poll() is None, "Glances stopped before its first export"
+            assert time.monotonic() < deadline, "Glances exported nothing in 30 s"
+            time.sleep(0.1)
+        process.send_signal(signal.SIGTERM)
+        _, stderr = process.communicate(timeout=15)
+    finally:
+        process.kill()
+    assert process.returncode == 1
+    if hang != "stderr":
+        # The stacks name what hung.
+        assert ("in close" if hang == "exporter" else "in run_forever") in stderr
+
+
+@pytest.mark.skipif(not sys.platform.startswith("linux"), reason="`exit_after` only forks on Linux")
+def test_a_sigterm_to_a_forked_child_does_not_end_glances():
+    """`exit_after` stops its child with SIGTERM: the time limit of the parent must not start."""
+    script = """
+import time
+import glances.main
+from glances.globals import exit_after
+
+glances.main._STOP_LIMIT = 1
+glances.main._quit_on_sigterm()
+exit_after(0.5)(time.sleep)(60)
+time.sleep(2)
+print("alive")
+"""
+    result = subprocess.run([sys.executable, "-c", script], capture_output=True, text=True, timeout=30)  # nosec B603
+    assert (result.returncode, result.stdout) == (0, "alive\n")
+
+
+def test_a_second_sigterm_ends_glances_at_once(monkeypatch):
+    """The cleanup may wait for a thread that hangs (a dead mount, a lost server)."""
+    before = signal.getsignal(signal.SIGTERM)
+    monkeypatch.setattr(signal, "raise_signal", MagicMock())
+    monkeypatch.setattr("glances.main._limit_the_stop", MagicMock())
+    try:
+        _quit_on_sigterm()
+        signal.getsignal(signal.SIGTERM)(signal.SIGTERM, None)
+        signal.raise_signal.assert_called_once_with(signal.SIGINT)
+        assert signal.getsignal(signal.SIGTERM) is signal.SIG_DFL
+    finally:
+        signal.signal(signal.SIGTERM, before)
+
+
+def test_sigterm_is_left_alone_outside_the_main_thread():
+    """Only the main thread may set a signal handler: elsewhere `main()` runs without it."""
+    before = signal.getsignal(signal.SIGTERM)
+    with ThreadPoolExecutor(1) as pool:
+        pool.submit(_quit_on_sigterm).result()
+    assert signal.getsignal(signal.SIGTERM) is before
 
 
 def test_stop_after_reaches_the_tui(config, monkeypatch):
