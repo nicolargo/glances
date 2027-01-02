@@ -70,11 +70,13 @@ class Export(GlancesExportBase):
         data = dict(zip(columns, points))
         data.update(self._tags)
         try:
-            self.client.send(self.topic, key=name.encode("utf-8"), value=data)
+            delivery = self.client.send(self.topic, key=name.encode("utf-8"), value=data)
         except Exception as e:
             logger.warning("Cannot export %s stats to Kafka (%s)", name, e)
         else:
-            logger.debug("Export %s stats to Kafka", name)
+            # send() only queues the record. Report its outcome without blocking the next plugin.
+            delivery.add_callback(lambda _: logger.debug("Export %s stats to Kafka", name))
+            delivery.add_errback(lambda error: logger.warning("Cannot export %s stats to Kafka (%s)", name, error))
 
     def exit(self) -> None:
         # The barrier first (see the base class), then drain the producer's buffer.
