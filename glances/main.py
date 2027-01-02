@@ -275,7 +275,7 @@ def build_parser() -> argparse.ArgumentParser:
         action="store_true",
         help=(
             "Run as a REST API server (FastAPI on bind_address:port) and serve the "
-            "Web UI. Headless — no curses TUI. Without this flag, Glances runs in "
+            "Web UI. Headless: no curses TUI. Without this flag, Glances runs in "
             "TUI mode and does not bind any TCP socket. Use --disable-webui for a "
             "headless REST-only deployment. -w/--webserver is the v4 spelling."
         ),
@@ -406,7 +406,7 @@ def build_parser() -> argparse.ArgumentParser:
         dest="no_tui",
         action="store_true",
         help=(
-            "Disable the curses TUI. Kept for backwards compatibility — "
+            "Disable the curses TUI. Kept for backwards compatibility: "
             "prefer --server (-s) for headless REST deployments. "
             "May be repurposed or removed in a future v5 phase."
         ),
