@@ -24,6 +24,7 @@ import platform
 import queue
 import re
 import socket
+import subprocess
 import sys
 import weakref
 from collections import OrderedDict
@@ -852,8 +853,32 @@ def get_ip_address(ipv6=False):
     return ip_address, ip_netmask
 
 
+def _get_default_gateway_from_route(ipv6=False):
+    """Get the default gateway IP address from the route command of macOS, BSD and Solaris."""
+    command = ['/sbin/route', '-n', 'get', *(['-inet6'] if ipv6 else []), 'default']
+    try:
+        output = subprocess.run(command, capture_output=True, text=True, timeout=3).stdout
+    except (OSError, subprocess.SubprocessError):
+        return None
+    gateway = re.search(r'^\s*gateway: (\S+)$', output, re.MULTILINE)
+    if gateway is None:
+        return None
+    try:
+        # A route through a device only (VPN, PPP) has a link there, not an address
+        ipaddress.ip_address(gateway[1].split('%')[0])
+    except ValueError:
+        return None
+    return gateway[1]
+
+
 def get_default_gateway(ipv6=False):
-    """Get the default gateway IP address."""
+    """Get the default gateway IP address. On Windows, only the IPv4 one is known."""
+    if WINDOWS:
+        from glances import gateway_windows
+
+        return None if ipv6 else gateway_windows.get_default_gateway()
+    if MACOS or BSD or SUNOS:
+        return _get_default_gateway_from_route(ipv6)
 
     def convert_ipv4(gateway_hex):
         """Convert IPv4 hex (little-endian) to dotted notation."""
