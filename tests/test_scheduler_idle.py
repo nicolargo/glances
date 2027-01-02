@@ -2,6 +2,9 @@
 
 import asyncio
 import time
+from types import SimpleNamespace
+
+import pytest
 
 from glances.scheduler import AsyncScheduler
 
@@ -71,3 +74,31 @@ def test_requests_touch_but_probes_do_not():
     assert hits == []
     client.get("/api/5/pluginslist")
     assert hits == [1]
+
+
+@pytest.mark.parametrize("during_resume", [False, True])
+async def test_resume_before_queued_idle_hook_starts(monkeypatch, during_resume):
+    scheduler = _scheduler()
+    events = []
+    plugin = SimpleNamespace(
+        plugin_name="queued",
+        on_idle=lambda: events.append("idle"),
+        on_resume=lambda: events.append("resume"),
+    )
+    scheduler.register(plugin, refresh_time=1.0)
+    scheduler.enable_idle_mode()
+    scheduler._last_activity = time.monotonic() - 1000
+
+    async def resume_then_run(func, *args, **kwargs):
+        # Client activity arrives while the hook is queued for a worker.
+        if during_resume:
+            # Another plugin is still resuming when the worker gets its turn.
+            later = SimpleNamespace(plugin_name="later", on_resume=lambda: func(*args, **kwargs))
+            scheduler.register(later, refresh_time=1.0)
+        scheduler.touch()
+        if not during_resume:
+            func(*args, **kwargs)
+
+    monkeypatch.setattr(asyncio, "to_thread", resume_then_run)
+    await scheduler._sleep(0.1)
+    assert events == ["resume"]
