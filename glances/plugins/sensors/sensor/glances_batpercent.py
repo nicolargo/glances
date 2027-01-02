@@ -8,6 +8,8 @@
 
 """Battery plugin."""
 
+from pathlib import Path
+
 import psutil
 
 from glances.globals import LINUX
@@ -31,6 +33,40 @@ try:
 except Exception as e:
     logger.error(f"Cannot grab battery status {e}.")
     psutil_tag = False
+
+
+POWER_SUPPLY = Path("/sys/class/power_supply")
+
+
+def _battery_watts(battery: Path) -> float:
+    """Linux reports power in µW, current in µA and voltage in µV."""
+    try:
+        return int((battery / "power_now").read_text()) / 1_000_000
+    except (OSError, ValueError):
+        current = int((battery / "current_now").read_text())
+        voltage = int((battery / "voltage_now").read_text())
+        return current * voltage / 1_000_000_000_000
+
+
+def battery_power() -> list[dict]:
+    """Read Linux battery power independently of the capacity backend."""
+    if not LINUX:
+        return []
+    rows = []
+    batteries = 0
+    for supply in POWER_SUPPLY.glob("*"):
+        try:
+            if (supply / "type").read_text().strip() != "Battery":
+                continue
+            batteries += 1
+            watts = _battery_watts(supply)
+        except (OSError, ValueError):
+            # The supply may disappear between reads or lack an instantaneous measurement.
+            continue
+        rows.append({"label": f"{supply.name} Power", "unit": "W", "value": watts})
+    if batteries == 1 and rows:
+        rows[0]["label"] = "Power"
+    return rows
 
 
 class GlancesGrabBat:

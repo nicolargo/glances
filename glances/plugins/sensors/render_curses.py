@@ -25,7 +25,7 @@ fs renderer's documented budget).
     Battery                80%v
 
 - Fahrenheit (`view["fahrenheit"]`) converts temperature rows only
-  (not battery / fan_speed).
+  (not battery / fan_speed / power).
 - Battery rows show a trend arrow from `status`.
 - Empty-value battery rows are skipped.
 """
@@ -44,7 +44,7 @@ _VALUE_COL_WIDTH = 14
 # spans _NAME_MAX_WIDTH + 1 + _VALUE_COL_WIDTH. Must stay <= the left-sidebar
 # maximum or the trailing unit/trend is clipped (see module docstring).
 _LEFT_SIDEBAR_MAX_WIDTH = 34
-_NO_FAHRENHEIT_TYPES = ("battery", "fan_speed")
+_NO_FAHRENHEIT_TYPES = ("battery", "fan_speed", "power")
 
 
 def _format_label(label: str) -> str:

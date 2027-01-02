@@ -12,12 +12,22 @@
 from __future__ import annotations
 
 import logging
+from pathlib import Path
 
 import pytest
 
 from glances.config import GlancesConfig
 from glances.plugins.sensors.model import PluginModel
+from glances.plugins.sensors.sensor import glances_batpercent
 from glances.stats_store import StatsStore
+
+
+@pytest.fixture(autouse=True)
+def power_supply(tmp_path, monkeypatch):
+    """Keep collection independent of the host's batteries."""
+    root = tmp_path / "power_supply"
+    monkeypatch.setattr(glances_batpercent, "POWER_SUPPLY", root)
+    return root
 
 
 @pytest.fixture
@@ -80,7 +90,6 @@ def test_missing_power_supply_dir_keeps_the_other_sensors(store, config, monkeyp
     `batinfo.batteries()` raises FileNotFoundError. The battery grabber must
     report no battery instead of failing the whole sensors plugin."""
     from glances.plugins.sensors import model
-    from glances.plugins.sensors.sensor import glances_batpercent
 
     class _NoPowerSupplyBatinfo:
         @staticmethod
@@ -186,6 +195,62 @@ def _cfg_with(tmp_path, monkeypatch, body: str) -> GlancesConfig:
     (cfg_dir / "glances.conf").write_text(body)
     monkeypatch.setenv("XDG_CONFIG_HOME", str(xdg))
     return GlancesConfig()
+
+
+def _supply(root, name, **attrs):
+    folder = root / name
+    folder.mkdir(parents=True)
+    for key, value in attrs.items():
+        (folder / key).write_text(f"{value}\n")
+
+
+def test_battery_power_sources(store, config, fake_grabbers, monkeypatch, power_supply):
+    monkeypatch.setattr(glances_batpercent, "LINUX", True)
+    _supply(power_supply, "AC", type="Mains", power_now=1000000)
+    _supply(power_supply, "BAT0", type="Battery", power_now=0, current_now=865698, voltage_now=10000000)
+    p = PluginModel(store, config)
+    assert p._collect() == [
+        {"label": "Power", "type": "power", "unit": "W", "value": 0, "warning": None, "critical": None}
+    ]
+    (power_supply / "BAT0/power_now").unlink()
+    assert p._collect()[0]["value"] == pytest.approx(8.65698)
+    (power_supply / "BAT0/current_now").write_text("invalid")
+    assert p._collect() == []
+    monkeypatch.setattr(glances_batpercent, "LINUX", False)
+    (power_supply / "BAT0/power_now").write_text("12300000")
+    assert p._collect() == []
+
+
+@pytest.mark.parametrize(
+    ("settings", "expected"),
+    [
+        ("mean=false", {"BAT0 Power": 2.5, "BAT1 Power": 6.25}),
+        ("mean=true", {"Power": 8.75}),
+        ("mean=true\npower_mean=false", {"BAT0 Power": 2.5, "BAT1 Power": 6.25}),
+    ],
+)
+def test_multiple_battery_powers(store, tmp_path, fake_grabbers, monkeypatch, power_supply, settings, expected):
+    monkeypatch.setattr(glances_batpercent, "LINUX", True)
+    _supply(power_supply, "BAT0", type="Battery", power_now=2500000)
+    _supply(power_supply, "BAT1", type="Battery", current_now=500000, voltage_now=12500000)
+    p = PluginModel(store, _cfg_with(tmp_path, monkeypatch, f"[sensors]\n{settings}\n"))
+    assert {r["label"]: r["value"] for r in _expand(p, p._collect())} == expected
+
+
+def test_battery_disappears_during_read(store, config, fake_grabbers, monkeypatch, power_supply):
+    monkeypatch.setattr(glances_batpercent, "LINUX", True)
+    _supply(power_supply, "BAT0", type="Battery", current_now=100000, voltage_now=10000000)
+    _supply(power_supply, "BAT1", type="Battery", power_now=2000000)
+    read = Path.read_text
+
+    def unplug(path, *args, **kwargs):
+        if path.name == "voltage_now":
+            raise FileNotFoundError
+        return read(path, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "read_text", unplug)
+    rows = PluginModel(store, config)._collect()
+    assert [(row["label"], row["value"]) for row in rows] == [("BAT1 Power", 2)]
 
 
 def test_alias_relabels(tmp_path, monkeypatch, store):
