@@ -1,5 +1,9 @@
 engines:
   metric:
     exclude_paths:
+      - ".claude/**"
+      - ".github/**"
+      - "docs/architecture/**"
+      - "docs/superpowers/**"
       - "tests/**"
       - "tests-data/**"
