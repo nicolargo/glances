@@ -393,3 +393,15 @@ async def test_csv_header_waits_for_the_first_process_scan(plugin, store_with, c
     await store.set("processcount", {"total": 1})
     await listing.update()
     assert listing.is_collected()
+
+
+# ------------------------------------------------- output redirected on Windows
+
+
+def test_a_character_the_output_cannot_encode_is_replaced(monkeypatch):
+    """Redirected on Windows, stdout uses the ANSI code page: a Korean interface name ended the thread."""
+    raw = io.BytesIO()
+    monkeypatch.setattr("sys.stdout", io.TextIOWrapper(raw, encoding="cp1252", newline=""))
+    Stdout._print("é 이더넷")
+    Stdout._print("next")
+    assert raw.getvalue().decode("cp1252") == "é ???\nnext\n"
