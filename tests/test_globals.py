@@ -12,13 +12,15 @@
 import errno
 import ipaddress
 import socket
+import subprocess
 from collections import OrderedDict
 from types import SimpleNamespace
 from unittest.mock import mock_open, patch
 
 import pytest
 
-from glances.globals import exit_after, get_default_gateway, get_ip_address
+from glances import gateway_windows
+from glances.globals import WINDOWS, exit_after, get_default_gateway, get_ip_address
 
 
 def test_exit_after_preserves_result_when_queue_creation_is_denied():
@@ -260,6 +262,11 @@ class TestGetIpAddress:
 class TestGetDefaultGateway:
     """get_default_gateway() should skip a default route that has no gateway."""
 
+    @pytest.fixture(autouse=True)
+    def _linux(self, monkeypatch):
+        for name in ('BSD', 'MACOS', 'SUNOS', 'WINDOWS'):
+            monkeypatch.setattr(f'glances.globals.{name}', False)
+
     def test_skips_a_default_route_without_gateway(self):
         route = (
             "Iface\tDestination\tGateway \tFlags\tRefCnt\tUse\tMetric\tMask\t\tMTU\tWindow\tIRTT\n"
@@ -303,3 +310,91 @@ class TestGetDefaultGateway:
         )
         with patch('builtins.open', mock_open(read_data=route)):
             assert get_default_gateway() is None
+
+
+class TestGetDefaultGatewayFromRoute:
+    """macOS and BSD have no /proc/net/route: get_default_gateway() should ask the route command."""
+
+    @pytest.fixture(autouse=True)
+    def _macos(self, monkeypatch):
+        monkeypatch.setattr('glances.globals.MACOS', True)
+        monkeypatch.setattr('glances.globals.WINDOWS', False)
+
+    @staticmethod
+    def _run(output):
+        return patch('glances.globals.subprocess.run', return_value=SimpleNamespace(stdout=output))
+
+    def test_reads_the_gateway(self):
+        output = (
+            "   route to: default\n"
+            "destination: default\n"
+            "       mask: default\n"
+            "    gateway: 192.168.1.1\n"
+            "  interface: en0\n"
+            "      flags: <UP,GATEWAY,DONE,STATIC,PRCLONING,GLOBAL>\n"
+        )
+        with self._run(output) as run:
+            assert get_default_gateway() == '192.168.1.1'
+        assert run.call_args.args[0] == ['/sbin/route', '-n', 'get', 'default']
+
+    def test_reads_the_ipv6_gateway_with_its_zone(self):
+        with self._run("   route to: default\n    gateway: fe80::1%en0\n  interface: en0\n") as run:
+            assert get_default_gateway(ipv6=True) == 'fe80::1%en0'
+        assert '-inet6' in run.call_args.args[0]
+
+    @pytest.mark.parametrize(
+        'output',
+        [
+            "",
+            "   route to: default\n  interface: utun4\n",
+            "   route to: default\n    gateway: link#21\n  interface: utun4\n",
+        ],
+    )
+    def test_returns_none_without_a_gateway(self, output):
+        with self._run(output):
+            assert get_default_gateway() is None
+
+    @pytest.mark.parametrize('error', [FileNotFoundError(), subprocess.TimeoutExpired('route', 3)])
+    def test_returns_none_when_the_command_fails(self, error):
+        with patch('glances.globals.subprocess.run', side_effect=error):
+            assert get_default_gateway() is None
+
+
+def _ipv4_route(destination, mask, next_hop, metric, route_type=4):
+    """A row of the Windows routing table."""
+    row = gateway_windows.IpForwardRow(ForwardMetric1=metric, ForwardType=route_type)
+    for field, address in (('ForwardDest', destination), ('ForwardMask', mask), ('ForwardNextHop', next_hop)):
+        getattr(row, field)[:] = socket.inet_aton(address)
+    return row
+
+
+class TestGetDefaultGatewayOnWindows:
+    """get_default_gateway() should read the routing table of Windows."""
+
+    def test_takes_the_route_with_the_lowest_metric(self, monkeypatch):
+        routes = [
+            _ipv4_route('0.0.0.0', '0.0.0.0', '10.0.0.1', 50),
+            _ipv4_route('0.0.0.0', '0.0.0.0', '192.168.1.1', 35),
+            _ipv4_route('192.168.1.0', '255.255.255.0', '192.168.1.20', 1, route_type=3),
+        ]
+        monkeypatch.setattr('glances.globals.WINDOWS', True)
+        monkeypatch.setattr(gateway_windows, 'get_ipv4_routes', lambda: routes)
+        assert get_default_gateway() == '192.168.1.1'
+        assert get_default_gateway(ipv6=True) is None
+
+    def test_skips_a_route_without_a_gateway(self, monkeypatch):
+        routes = [
+            # Half of the addresses, through a VPN
+            _ipv4_route('0.0.0.0', '128.0.0.0', '10.8.0.1', 1),
+            # A device only: no next hop, or the address of the device itself
+            _ipv4_route('0.0.0.0', '0.0.0.0', '0.0.0.0', 2),
+            _ipv4_route('0.0.0.0', '0.0.0.0', '100.64.0.7', 3, route_type=3),
+        ]
+        monkeypatch.setattr(gateway_windows, 'get_ipv4_routes', lambda: routes)
+        assert gateway_windows.get_default_gateway() is None
+
+    @pytest.mark.skipif(not WINDOWS, reason='needs Windows')
+    def test_reads_the_table_of_the_system(self):
+        # The loopback routes are there without a network too
+        destinations = [bytes(route.ForwardDest) for route in gateway_windows.get_ipv4_routes()]
+        assert socket.inet_aton('127.0.0.1') in destinations
