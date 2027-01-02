@@ -81,7 +81,8 @@ class RockchipNPU:
         stats.name = self._get_npu_name()
         stats.freq_current = self._read_file(os.path.join(self.freq_folder, 'cur_freq'), as_int=True)
         stats.freq_max = self._read_file(os.path.join(self.freq_folder, 'max_freq'), as_int=True)
-        stats.freq = int(stats.freq_current / stats.freq_max * 100)
+        if stats.freq_current is not None and stats.freq_max is not None and stats.freq_max > 0:
+            stats.freq = int(stats.freq_current / stats.freq_max * 100)
         stats.load = self.parse_rknpu_load(self._read_file(os.path.join(self.debug_folder, 'load')))
 
         # Return stats as a dictionary
