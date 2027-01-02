@@ -50,3 +50,36 @@ def test_amd_memory_hwmon_index(tmp_path, index, integrated):
 @pytest.mark.parametrize('backend', [amd, arm], ids=['amd', 'arm'])
 def test_temperature_without_hwmon(tmp_path, backend):
     assert backend.get_temperature(str(tmp_path)) is None  # nosec B101
+
+
+def test_amd_temperature_skips_unreadable_and_invalid_sensors(tmp_path, monkeypatch):
+    device = tmp_path / 'card0' / 'device'
+    hwmon = device / 'hwmon' / 'hwmon0'
+    hwmon.mkdir(parents=True)
+    (hwmon / 'temp1_input').write_text('50000')
+    (hwmon / 'temp2_input').write_text('')
+    (hwmon / 'temp3_input').write_text('not-a-number')
+    (hwmon / 'temp4_input').write_text('70000')
+    unreadable = hwmon / 'temp5_input'
+    unreadable.write_text('90000')
+
+    orig_read_file = amd.read_file
+
+    def fake_read_file(*segments):
+        if segments[-1].endswith('temp5_input'):
+            return None
+        return orig_read_file(*segments)
+
+    monkeypatch.setattr(amd, 'read_file', fake_read_file)
+
+    assert amd.get_temperature(str(device)) == 60  # nosec B101
+
+
+def test_amd_temperature_returns_none_when_all_sensors_unreadable(tmp_path):
+    device = tmp_path / 'card0' / 'device'
+    hwmon = device / 'hwmon' / 'hwmon0'
+    hwmon.mkdir(parents=True)
+    (hwmon / 'temp1_input').write_text('')
+    (hwmon / 'temp2_input').write_text('invalid')
+
+    assert amd.get_temperature(str(device)) is None  # nosec B101
