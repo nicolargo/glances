@@ -119,6 +119,40 @@ def test_meangpu_fahrenheit_default_false():
     assert getattr(args, "fahrenheit", False) is False
 
 
+def _args_seen_by(entry: str, argv: list[str], conf_text: str, tmp_path, monkeypatch):
+    """Run `main()` up to `entry` (`assemble`, `run_client`...) and return the args it got."""
+    monkeypatch.delenv("GLANCES_GPU__MEAN", raising=False)
+    conf = tmp_path / "glances.conf"
+    conf.write_text(conf_text)
+    with patch(f"glances.main.{entry}", side_effect=SystemExit) as mock, pytest.raises(SystemExit):
+        main(["-C", str(conf), *argv])
+    return mock.call_args.args[0]
+
+
+@pytest.mark.parametrize(
+    ("entry", "argv"),
+    [("assemble", []), ("assemble", ["-s"]), ("run_client", ["-c", "localhost"]), ("run_browser", ["--browser"])],
+)
+def test_gpu_mean_config_key_is_meangpu_in_every_mode(entry, argv, tmp_path, monkeypatch):
+    args = _args_seen_by(entry, argv, "[gpu]\nmean=True\n", tmp_path, monkeypatch)
+    assert args.meangpu is True
+
+
+@pytest.mark.parametrize(
+    ("argv", "conf_text", "expected"),
+    [
+        ([], "[gpu]\n", False),
+        ([], "[gpu]\nmean=False\n", False),
+        (["--meangpu"], "[gpu]\nmean=False\n", True),
+        ([], "[gpu]\nmean=maybe\n", False),
+    ],
+    ids=["absent", "false", "cli-wins", "invalid"],
+)
+def test_gpu_mean_config_key_default_and_precedence(argv, conf_text, expected, tmp_path, monkeypatch):
+    args = _args_seen_by("assemble", argv, conf_text, tmp_path, monkeypatch)
+    assert args.meangpu is expected
+
+
 def test_disable_unicode_flag_parses():
     parser = build_parser()
     args = parser.parse_args(["--disable-unicode"])

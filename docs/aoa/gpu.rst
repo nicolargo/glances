@@ -50,7 +50,12 @@ per-GPU view and the mean view (above):
 
 .. note::
     You can also start Glances with the ``--meangpu`` option to display
-    the mean view by default.
+    the mean view by default, or set it in the configuration file:
+
+    .. code-block:: ini
+
+        [gpu]
+        mean=True
 
 The temperature of AMD and Intel cards is read from hwmon, so the
 :ref:`sensors <sensors>` plugin already displays it: the GPU plugin does not

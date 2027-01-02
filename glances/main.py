@@ -1896,6 +1896,18 @@ def apply_disable_config_exec(args: argparse.Namespace, config: GlancesConfig) -
         config._merged.setdefault("global", {})["disable_config_exec"] = True
 
 
+def apply_gpu_mean(args: argparse.Namespace, config: GlancesConfig) -> None:
+    """`[gpu] mean=True` → `--meangpu`, the flag the TUI and the WebUI read.
+
+    Applied by `main()`, so it holds in every mode, client included.
+    """
+    try:
+        if config.get("gpu", "mean", False):
+            args.meangpu = True
+    except ValueError as e:
+        logger.warning("Ignoring [gpu] mean: %s", e)
+
+
 # --------------------------------------------------------------- issue
 
 
@@ -2083,6 +2095,7 @@ def main(argv: list[str] | None = None) -> int:
         logger.critical("%s", e)
         sys.exit(2)
     apply_disable_config_exec(args, config)
+    apply_gpu_mean(args, config)
     if getattr(args, "memory_leak", False):
         return run_memory_leak(args, config)
     if getattr(args, "client", None):
