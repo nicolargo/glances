@@ -18,6 +18,8 @@ import importlib
 import json
 import logging
 import re
+import threading
+import time
 import types
 from unittest.mock import Mock
 
@@ -360,6 +362,54 @@ def test_nats_unreachable_at_start_is_not_fatal(monkeypatch, caplog):
         exporter.exit()
     assert "Cannot export fakescalar stats to NATS (not connected)" in caplog.text
     assert [name for name, _, _ in _FakeNats.instances[0].calls] == ["close"]
+
+
+class _LateNats(_FakeNats):
+    """A server that starts after Glances: nats-py's connect() only returns once connected."""
+
+    up = threading.Event()
+
+    async def connect(self, **kwargs):
+        try:
+            while not self.up.is_set():
+                await asyncio.sleep(0.01)
+        except asyncio.CancelledError:
+            self.calls.append(("connect cancelled", (), {}))
+            raise
+        self.calls.append(("connect", (), kwargs))
+
+
+@pytest.fixture
+def _late_nats(monkeypatch):
+    _LateNats.up.clear()
+    _fake_nats(monkeypatch, _LateNats)
+    monkeypatch.setattr("glances.exports.glances_nats.export._CONNECT_TIMEOUT", 0.2)
+
+
+def test_nats_exports_once_a_late_server_is_up(_late_nats):
+    exporter, config = _exporter("nats")
+    client = _FakeNats.instances[0]
+    try:
+        exporter.update(plugins(config))
+        assert client.calls == []
+        _LateNats.up.set()
+        deadline = time.monotonic() + 5
+        while not exporter._connected and time.monotonic() < deadline:
+            time.sleep(0.01)
+        exporter.update(plugins(config))
+    finally:
+        exporter.exit()
+    assert {args[0] for name, args, _ in client.calls if name == "publish"} == {
+        "glances.fakescalar",
+        "glances.fakecollection",
+    }
+
+
+def test_nats_exit_stops_the_connection_attempts(_late_nats):
+    exporter, _config = _exporter("nats")
+    exporter.exit()
+    assert [name for name, _, _ in _FakeNats.instances[0].calls] == ["connect cancelled", "close"]
+    assert not exporter._thread.is_alive() and exporter._loop.is_closed()
 
 
 # --------------------------------------------------------------- rabbitmq
