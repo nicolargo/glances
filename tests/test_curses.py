@@ -4531,15 +4531,26 @@ def test_no_summary_without_a_filter(filtered, fake_store, fake_alerts, fake_con
     assert "filter_summary" not in tui._build_view(120)
 
 
+_PYTHON = {"pid": 1, "name": "python", "cpu_percent": 1.0}
+_FIREFOX = {"pid": 2, "name": "firefox", "cpu_percent": 90.0}
+
+
+def _publish(store, filter_id, *processes):
+    """Publish a process list, built by the engine when its filter had this ID."""
+    store.as_dict.return_value = {"processlist": {"data": list(processes), "_filter_id": filter_id}}
+
+
 def test_the_summary_sums_the_rows_on_screen(filtered, fake_store, fake_alerts, fake_config):
     from glances.outputs import glances_curses as tui_mod
 
     tui = _make_tui(tui_mod, fake_store, fake_alerts, fake_config)
     filtered.process_filter = "python"
-    tui._cursor_items = [
-        {"pid": 1, "cpu_percent": 2.0, "memory_percent": 1.0},
-        {"pid": 2, "cpu_percent": 3.0, "memory_percent": 0.5},
-    ]
+    _publish(
+        fake_store,
+        filtered.process_filter_id,
+        {"pid": 1, "name": "python", "cpu_percent": 2.0, "memory_percent": 1.0},
+        {"pid": 2, "name": "python", "cpu_percent": 3.0, "memory_percent": 0.5},
+    )
 
     summary = tui._filter_summary()
     assert summary["current"]["cpu_percent"] == 5.0
@@ -4558,7 +4569,7 @@ def test_min_and_max_accumulate_across_frames(filtered, fake_store, fake_alerts,
     # Neither extreme is the LAST sample, on purpose: with 5, 2, 9 an
     # accumulator that simply overwrote would still report max 9.
     for total in (5.0, 9.0, 2.0):
-        tui._cursor_items = [{"pid": 1, "cpu_percent": total}]
+        _publish(fake_store, filtered.process_filter_id, {"pid": 1, "name": "python", "cpu_percent": total})
         summary = tui._filter_summary()
 
     assert summary["current"]["cpu_percent"] == 2.0
@@ -4572,14 +4583,14 @@ def test_M_resets_the_accumulated_min_and_max(filtered, fake_store, fake_alerts,
     tui = _make_tui(tui_mod, fake_store, fake_alerts, fake_config)
     filtered.process_filter = "python"
     for total in (5.0, 2.0, 9.0):
-        tui._cursor_items = [{"pid": 1, "cpu_percent": total}]
+        _publish(fake_store, filtered.process_filter_id, {"pid": 1, "name": "python", "cpu_percent": total})
         tui._filter_summary()
 
     assert tui._handle_key(ord("M")) == "modal"
     tui._pending = "reset_minmax"
     tui._run_pending(MagicMock())
 
-    tui._cursor_items = [{"pid": 1, "cpu_percent": 4.0}]
+    _publish(fake_store, filtered.process_filter_id, {"pid": 1, "name": "python", "cpu_percent": 4.0})
     summary = tui._filter_summary()
     assert summary["min"]["cpu_percent"] == 4.0
     assert summary["max"]["cpu_percent"] == 4.0
@@ -4607,13 +4618,59 @@ def test_changing_the_filter_resets_the_memory(filtered, fake_store, fake_alerts
 
     tui = _make_tui(tui_mod, fake_store, fake_alerts, fake_config)
     filtered.process_filter = "python"
-    tui._cursor_items = [{"pid": 1, "cpu_percent": 90.0}]
+    _publish(fake_store, filtered.process_filter_id, {"pid": 1, "name": "python", "cpu_percent": 90.0})
     tui._filter_summary()
 
     tui._set_filter("bash")
-    tui._cursor_items = [{"pid": 2, "cpu_percent": 1.0}]
+    _publish(fake_store, filtered.process_filter_id, {"pid": 2, "name": "bash", "cpu_percent": 1.0})
 
     assert tui._filter_summary()["max"]["cpu_percent"] == 1.0
+
+
+@pytest.mark.parametrize(
+    ("old", "old_rows", "new", "new_rows"),
+    [
+        pytest.param(None, [_PYTHON, _FIREFOX], "python", [_PYTHON], id="first filter"),
+        pytest.param("firefox", [_FIREFOX], "python", [_PYTHON], id="another filter"),
+        pytest.param("python", [_PYTHON], "python|firefox", [_PYTHON, _FIREFOX], id="wider filter"),
+    ],
+)
+def test_the_rows_of_the_previous_filter_are_not_a_sample(
+    filtered, fake_store, fake_alerts, fake_config, old, old_rows, new, new_rows
+):
+    """The engine applies a new filter to its next list only. Until then, the
+    min and max took the rows of the previous one, and kept them."""
+    from glances.outputs import glances_curses as tui_mod
+
+    tui = _make_tui(tui_mod, fake_store, fake_alerts, fake_config)
+    filtered.process_filter = old
+    _publish(fake_store, filtered.process_filter_id, *old_rows)
+    tui._build_frame()
+
+    tui._set_filter(new)
+    tui._build_frame()
+    _publish(fake_store, filtered.process_filter_id, *new_rows)
+    tui._build_frame()
+    summary = tui._build_view(120)["filter_summary"]
+    expected = sum(row["cpu_percent"] for row in new_rows)
+    assert [summary[row]["cpu_percent"] for row in ("current", "min", "max")] == [expected] * 3
+
+
+def test_the_list_published_before_the_first_scan_is_not_a_sample(filtered, fake_store, fake_alerts, fake_config):
+    """With `--process-filter`, the min stayed at 0 from that empty list. Once
+    the filter is applied, an empty list is a sample: the program has stopped."""
+    from glances.outputs import glances_curses as tui_mod
+
+    tui = _make_tui(tui_mod, fake_store, fake_alerts, fake_config)
+    filtered.process_filter = "python"
+    _publish(fake_store, None)
+    tui._build_frame()
+    assert set(tui._build_view(120)["filter_summary"]) == {"current"}, "no min/max to show yet"
+
+    for rows, expected in (([_PYTHON], 1.0), ([], 0.0)):
+        _publish(fake_store, filtered.process_filter_id, *rows)
+        tui._build_frame()
+        assert tui._build_view(120)["filter_summary"]["min"]["cpu_percent"] == expected
 
 
 def test_erasing_the_filter_resets_the_memory(filtered, fake_store, fake_alerts, fake_config):
@@ -4621,7 +4678,7 @@ def test_erasing_the_filter_resets_the_memory(filtered, fake_store, fake_alerts,
 
     tui = _make_tui(tui_mod, fake_store, fake_alerts, fake_config)
     filtered.process_filter = "python"
-    tui._cursor_items = [{"pid": 1, "cpu_percent": 90.0}]
+    _publish(fake_store, filtered.process_filter_id, {"pid": 1, "name": "python", "cpu_percent": 90.0})
     tui._filter_summary()
 
     tui._handle_key(ord("E"))

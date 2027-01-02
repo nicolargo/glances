@@ -81,6 +81,8 @@ class GlancesProcesses:
         self.processlist = []
         # Same, before the process filter and focus are applied
         self.processlist_full = []
+        # The value of `process_filter_id` just before the filter was applied to `processlist`
+        self.processlist_filter_id = None
         self.reset_processcount()
 
         # Aggregation of processlist, valid while _programs_source is still the current list
@@ -126,6 +128,8 @@ class GlancesProcesses:
 
         # Process filter
         self._filter = GlancesFilter()
+        # Incremented each time the filter is set: the same pattern set twice has two IDs
+        self.process_filter_id = 0
 
         # Whether or not to hide kernel threads
         self.no_kernel_threads = False
@@ -308,6 +312,8 @@ class GlancesProcesses:
     def process_filter(self, value):
         """Set the process filter."""
         self._filter.filter = value
+        # Last: a list built meanwhile keeps the previous ID
+        self.process_filter_id += 1
 
     @property
     def process_filter_key(self):
@@ -851,6 +857,7 @@ class GlancesProcesses:
 
         # Filter and transform process list
         self.processlist_full = processlist
+        filter_id = self.process_filter_id  # Before: the user can change the filter meanwhile
         processlist = self.update_list(processlist)
 
         # Compute the maximum value for keys in self._max_values_list: CPU, MEM
@@ -859,6 +866,7 @@ class GlancesProcesses:
 
         # Update the stats
         self.processlist = processlist
+        self.processlist_filter_id = filter_id
 
         return self.processlist
 

@@ -206,6 +206,9 @@ class PluginModel(ProcessListModelBase):
         "udp",
     )
 
+    # The ID of the process filter the list was built with (`_get_engine_list`).
+    _filter_id: int | None = None
+
     def _add_metadata(self) -> None:
         """Publish the pinned process' extended stats as payload metadata.
 
@@ -227,6 +230,9 @@ class PluginModel(ProcessListModelBase):
         the signal.
         """
         super()._add_metadata()
+        if self._filter_id:
+            # Only once a filter has been set: never on a server.
+            self._metadata["_filter_id"] = self._filter_id
         payload = getattr(glances_processes, "extended_process", None)
         pinned = getattr(glances_processes, "extended_pid", None)
         # The pid guard covers the cycle right after a pin, where the engine
@@ -238,4 +244,7 @@ class PluginModel(ProcessListModelBase):
         self._metadata["extended"] = {k: payload[k] for k in self._EXTENDED_KEYS if k in payload}
 
     def _get_engine_list(self) -> Any:
+        # Before the list, which the engine sets first: at worst a new list is
+        # published with the ID of an old filter, never the reverse.
+        self._filter_id = glances_processes.processlist_filter_id
         return glances_processes.get_list()
