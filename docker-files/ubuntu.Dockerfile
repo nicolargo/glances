@@ -124,7 +124,7 @@ HEALTHCHECK --interval=30s --timeout=10s --start-period=40s --retries=3 \
 # Define default command.
 WORKDIR /app
 ENV PYTHON_VERSION=${PYTHON_VERSION}
-CMD ["/bin/sh", "-c", "/venv/bin/python${PYTHON_VERSION} -m glances ${GLANCES_OPT}"]
+CMD ["/bin/sh", "-c", "exec /venv/bin/python${PYTHON_VERSION} -m glances ${GLANCES_OPT}"]
 
 ################################################################################
 # RELEASE: minimal
@@ -171,4 +171,4 @@ ENV LOG_CFG=/app/docker-logger.json
 
 WORKDIR /app
 ENV PYTHON_VERSION=${PYTHON_VERSION}
-CMD ["/bin/sh", "-c", "/venv/bin/python${PYTHON_VERSION} -m glances ${GLANCES_OPT}"]
+CMD ["/bin/sh", "-c", "exec /venv/bin/python${PYTHON_VERSION} -m glances ${GLANCES_OPT}"]

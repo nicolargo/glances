@@ -872,7 +872,7 @@ async def serve(app, scheduler, host, port):
         await scheduler_task   # swallowed CancelledError
 ```
 
-`Ctrl-C` / `SIGTERM` → uvicorn shuts down → finally branch → scheduler.stop() cancels every plugin task → drain. No fuite, no zombie tasks.
+`Ctrl-C` / `SIGTERM` / `SIGHUP` → uvicorn shuts down → finally branch → scheduler.stop() cancels every plugin task → drain. No fuite, no zombie tasks.
 
 #### `--set-password` flow
 

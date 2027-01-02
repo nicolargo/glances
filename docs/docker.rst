@@ -81,7 +81,7 @@ Additionally, if you want to use your own glances.conf file, you can create your
 
     FROM nicolargo/glances
     COPY glances.conf /glances/conf/glances.conf
-    CMD python -m glances -C /glances/conf/glances.conf $GLANCES_OPT
+    CMD exec python -m glances -C /glances/conf/glances.conf $GLANCES_OPT
 
 Alternatively, you can specify something along the same lines with docker run options:
 
@@ -114,6 +114,10 @@ Run the container in *Web server mode* (notice the `GLANCES_OPT` environment var
 
 Only the port ``61208`` (REST API ``/api/5`` and Web UI) is exposed: the Glances v4 XML-RPC server
 (port ``61209``) does not exist anymore. ``-w`` and ``-s`` start the same server mode.
+
+``docker stop`` waits for 10 seconds, then it kills the container. Glances first writes the points which its
+exporters still hold, and gives up after 55 seconds. If you export the stats, leave it enough time with the
+``--stop-timeout 60`` option of ``docker run``, or with ``stop_grace_period: 60s`` in your ``docker-compose.yml``.
 
 A liveness probe is available, without authentication, on ``/healthz``. The provided
 ``docker-compose/docker-compose.yml`` uses it as the container healthcheck:

@@ -30,6 +30,7 @@ import asyncio
 import importlib.util
 import logging
 import os
+import select
 import signal
 import socket
 import subprocess
@@ -45,8 +46,9 @@ from glances.config import GlancesConfig
 from glances.main import (
     _STOP_LIMIT,
     _console_handlers,
+    _interrupt,
     _load_server_webserver,
-    _quit_on_sigterm,
+    _quit_on_stop_signals,
     apply_plugin_flags,
     assemble,
     build_parser,
@@ -1440,9 +1442,20 @@ def test_stdout_mode_quits_in_the_background_of_a_script():
     assert result.stdout.count("cpu.total: ") == 2
 
 
+# Windows has no SIGHUP: the tests which send it are skipped there.
+_SIGHUP = getattr(signal, "SIGHUP", None)
+
+
+def _reset_signals(sigint=signal.default_int_handler):
+    """Start a command as a terminal does, even if `nohup` or a script started pytest."""
+    signal.signal(signal.SIGINT, sigint)
+    signal.signal(signal.SIGHUP, signal.SIG_DFL)
+
+
 # A real Glances whose CSV exporter says when it is closed: `serve()` closes
 # the exporters last, so the line shows that the whole cleanup ran.
 _GLANCES_WITH_A_TALKING_EXPORTER = """
+import os
 import sys
 from glances.exports.glances_csv.export import Export
 from glances.main import main
@@ -1451,7 +1464,7 @@ close = Export.exit
 
 def exit(self):
     close(self)
-    print("exporter closed", flush=True)
+    os.write(int(os.environ.get("TALK_TO", "1")), b"exporter closed\\n")
 
 Export.exit = exit
 sys.exit(main(sys.argv[1:]))
@@ -1468,11 +1481,21 @@ sys.exit(main(sys.argv[1:]))
         (signal.SIGTERM, "server", signal.SIG_IGN),
         (signal.SIGTERM, "quiet", signal.SIG_IGN),
         (signal.SIGINT, "server", signal.default_int_handler),
+        (_SIGHUP, "server", signal.default_int_handler),
+        (_SIGHUP, "quiet", signal.default_int_handler),
     ],
-    ids=["term-server", "term-quiet", "term-server-background", "term-quiet-background", "int-server"],
+    ids=[
+        "term-server",
+        "term-quiet",
+        "term-server-background",
+        "term-quiet-background",
+        "int-server",
+        "hup-server",
+        "hup-quiet",
+    ],
 )
 def test_a_signal_stops_glances_after_its_cleanup(sig, mode, sigint, tmp_path):
-    """`systemctl stop`, `docker stop` and Ctrl-C: the exporters are closed first."""
+    """`systemctl stop`, `docker stop`, Ctrl-C and a closed terminal: the exporters are closed first."""
     with socket.socket() as sock:
         sock.bind(("127.0.0.1", 0))
         port = sock.getsockname()[1]
@@ -1484,7 +1507,7 @@ def test_a_signal_stops_glances_after_its_cleanup(sig, mode, sigint, tmp_path):
         stdout=subprocess.PIPE,
         stderr=subprocess.DEVNULL,
         text=True,
-        preexec_fn=lambda: signal.signal(signal.SIGINT, sigint),
+        preexec_fn=lambda: _reset_signals(sigint),
     )
     try:
         deadline = time.monotonic() + 30
@@ -1498,6 +1521,77 @@ def test_a_signal_stops_glances_after_its_cleanup(sig, mode, sigint, tmp_path):
         process.kill()
     assert stdout == "exporter closed\n"
     assert process.returncode == 0
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="a POSIX terminal")
+def test_closing_the_terminal_stops_the_tui_after_its_cleanup(tmp_path):
+    """The terminal is gone during the cleanup: nothing may fail on it."""
+    import fcntl
+    import pty
+    import termios
+
+    csv_file = tmp_path / "glances.csv"
+    master, slave = pty.openpty()
+    reader, writer = os.pipe()
+    process = subprocess.Popen(  # nosec B603
+        [sys.executable, "-c", _GLANCES_WITH_A_TALKING_EXPORTER, "--export", "csv", "--export-csv-file", str(csv_file)],
+        stdin=slave,
+        stdout=slave,
+        stderr=slave,
+        pass_fds=[writer],
+        env={**os.environ, "TERM": "xterm", "TALK_TO": str(writer)},
+        start_new_session=True,
+        # Its controlling terminal: closing it sends the SIGHUP.
+        preexec_fn=lambda: (_reset_signals(), fcntl.ioctl(0, termios.TIOCSCTTY, 0)),
+    )
+    os.close(slave)
+    os.close(writer)
+    try:
+        deadline = time.monotonic() + 30
+        while not (csv_file.exists() and csv_file.stat().st_size):
+            assert process.poll() is None, "Glances stopped before its first export"
+            assert time.monotonic() < deadline, "Glances exported nothing in 30 s"
+            if select.select([master], [], [], 0.1)[0]:
+                os.read(master, 65536)  # or the TUI waits for ever on a full terminal
+        os.close(master)
+        process.wait(timeout=30)
+    finally:
+        process.kill()
+    with open(reader) as talk:
+        assert talk.read() == "exporter closed\n"
+    assert process.returncode == 0
+
+
+# The output thread is stopped first in the cleanup: SIGHUP comes in the middle.
+_SIGHUP_DURING_THE_CLEANUP = """
+import os
+import signal
+from glances.outputs.stdout import Stdout
+
+stop = Stdout.stop
+
+def stop_then_sighup(self):
+    stop(self)
+    os.kill(os.getpid(), signal.SIGHUP)
+
+Stdout.stop = stop_then_sighup
+"""
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="Windows has no SIGHUP")
+def test_closing_the_terminal_after_ctrl_c_does_not_abort_the_cleanup(tmp_path):
+    """Ctrl-C or `q`, then the terminal is closed while Glances still writes its last points."""
+    result = subprocess.run(  # nosec B603
+        [sys.executable, "-c", _SIGHUP_DURING_THE_CLEANUP + _GLANCES_WITH_A_TALKING_EXPORTER]
+        + ["--stdout", "cpu.total", "--stop-after", "1"]
+        + ["--export", "csv", "--export-csv-file", str(tmp_path / "glances.csv")],
+        capture_output=True,
+        text=True,
+        timeout=60,
+        preexec_fn=_reset_signals,
+    )
+    assert result.stdout.endswith("exporter closed\n")
+    assert result.returncode == 0
 
 
 # A real Glances which cannot stop by itself: its exporter never closes (maybe
@@ -1546,9 +1640,12 @@ sys.exit(glances.main.main(sys.argv[1:]))
 
 
 @pytest.mark.skipif(sys.platform == "win32", reason="Windows cannot send SIGTERM to a process")
-@pytest.mark.parametrize("hang", ["exporter", "stderr", "main thread"])
-@pytest.mark.parametrize("mode", ["server", "quiet"])
-def test_sigterm_ends_a_glances_that_hangs(mode, hang, tmp_path):
+@pytest.mark.parametrize(
+    ("sig", "mode", "hang"),
+    [(signal.SIGTERM, mode, hang) for mode in ("server", "quiet") for hang in ("exporter", "stderr", "main thread")]
+    + [(_SIGHUP, "quiet", "exporter")],
+)
+def test_a_signal_ends_a_glances_that_hangs(sig, mode, hang, tmp_path):
     """`systemctl stop`, `docker stop`: the cleanup has a time limit, whatever hangs."""
     assert _STOP_LIMIT < 60
     with socket.socket() as sock:
@@ -1562,6 +1659,7 @@ def test_sigterm_ends_a_glances_that_hangs(mode, hang, tmp_path):
         stdout=subprocess.DEVNULL,
         stderr=subprocess.PIPE,
         text=True,
+        preexec_fn=_reset_signals,
     )
     try:
         deadline = time.monotonic() + 30
@@ -1569,7 +1667,7 @@ def test_sigterm_ends_a_glances_that_hangs(mode, hang, tmp_path):
             assert process.poll() is None, "Glances stopped before its first export"
             assert time.monotonic() < deadline, "Glances exported nothing in 30 s"
             time.sleep(0.1)
-        process.send_signal(signal.SIGTERM)
+        process.send_signal(sig)
         _, stderr = process.communicate(timeout=15)
     finally:
         process.kill()
@@ -1588,7 +1686,7 @@ import glances.main
 from glances.globals import exit_after
 
 glances.main._STOP_LIMIT = 1
-glances.main._quit_on_sigterm()
+glances.main._quit_on_stop_signals()
 exit_after(0.5)(time.sleep)(60)
 time.sleep(2)
 print("alive")
@@ -1597,25 +1695,142 @@ print("alive")
     assert (result.returncode, result.stdout) == (0, "alive\n")
 
 
-def test_a_second_sigterm_ends_glances_at_once(monkeypatch):
+@pytest.fixture
+def signal_handlers():
+    """Put the signal handlers back after the test, which runs with the default one for SIGINT."""
+    before = {sig: signal.getsignal(sig) for sig in (signal.SIGINT, signal.SIGTERM, _SIGHUP) if sig is not None}
+    signal.signal(signal.SIGINT, signal.default_int_handler)
+    yield
+    for sig, handler in before.items():
+        signal.signal(sig, handler)
+
+
+def test_a_second_sigterm_ends_glances_at_once(signal_handlers, monkeypatch):
     """The cleanup may wait for a thread that hangs (a dead mount, a lost server)."""
-    before = signal.getsignal(signal.SIGTERM)
     monkeypatch.setattr(signal, "raise_signal", MagicMock())
     monkeypatch.setattr("glances.main._limit_the_stop", MagicMock())
-    try:
-        _quit_on_sigterm()
-        signal.getsignal(signal.SIGTERM)(signal.SIGTERM, None)
-        signal.raise_signal.assert_called_once_with(signal.SIGINT)
-        assert signal.getsignal(signal.SIGTERM) is signal.SIG_DFL
-    finally:
-        signal.signal(signal.SIGTERM, before)
+    _quit_on_stop_signals()
+    signal.getsignal(signal.SIGTERM)(signal.SIGTERM, None)
+    signal.raise_signal.assert_called_once_with(signal.SIGINT)
+    assert signal.getsignal(signal.SIGTERM) is signal.SIG_DFL
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="Windows has no SIGHUP")
+def test_only_the_first_signal_interrupts_the_cleanup(signal_handlers, monkeypatch):
+    """A closing terminal sends SIGHUP more than once, `systemctl stop` maybe SIGTERM and SIGHUP.
+
+    A second SIGINT would make asyncio give up the cleanup.
+    """
+    monkeypatch.setattr(signal, "raise_signal", MagicMock())
+    monkeypatch.setattr("glances.main._limit_the_stop", MagicMock())
+    signal.signal(signal.SIGHUP, signal.SIG_DFL)
+    _quit_on_stop_signals()
+    handler = signal.getsignal(signal.SIGTERM)
+    for sig in (signal.SIGHUP, signal.SIGHUP, signal.SIGTERM, signal.SIGHUP):
+        assert signal.getsignal(sig) is handler
+        handler(sig, None)
+    signal.raise_signal.assert_called_once_with(signal.SIGINT)
+    # Nor does the last print of `--stop-after`, or `q`.
+    monkeypatch.setattr(os, "kill", MagicMock())
+    _interrupt()
+    os.kill.assert_not_called()
+    # A second SIGTERM still ends Glances at once.
+    assert signal.getsignal(signal.SIGTERM) is signal.SIG_DFL
+
+
+# A client with two exporters. `first` is the signal which stops it; the
+# terminal is closed while the first exporter writes its last points.
+_CLIENT_WITH_TWO_EXPORTERS = """
+import asyncio
+import contextlib
+import os
+import signal
+import sys
+import threading
+import time
+import glances.main
+from glances.main import _client_exports, _quit_on_stop_signals, _serve_client
+
+first = getattr(signal, sys.argv[1])
+
+class Source:
+    connected = True
+    async def run_forever(self, _refresh):
+        await asyncio.sleep(0.2)
+        os.kill(os.getpid(), first)
+        await asyncio.sleep(600)
+    def unpin_on_exit(self):
+        pass
+
+class First:
+    def exit(self):
+        os.kill(os.getpid(), signal.SIGHUP)
+        time.sleep(0.5)
+
+class Second:
+    def exit(self):
+        print("second exporter closed", flush=True)
+
+class Screen:
+    def __init__(self):
+        self.stopped = threading.Event()
+    def start(self):
+        pass
+    def stop(self):
+        self.stopped.set()
+    def join(self, timeout=None):
+        if timeout and "twice" in sys.argv:
+            os.kill(os.getpid(), signal.SIGINT)
+            time.sleep(0.3)
+        self.stopped.wait(timeout)
+
+def build_plugins():
+    raise ValueError("the exports end, the screen stays")
+
+source, exporters = Source(), [First(), Second()]
+if "ignored" in sys.argv:
+    signal.signal(signal.SIGINT, signal.SIG_IGN)
+failed = "failed" in sys.argv
+exports = _client_exports(source, exporters, build_plugins, 0.01 if failed else 600)
+screen = Screen() if failed or "twice" in sys.argv else None
+glances.main._STOP_LIMIT = 5
+_quit_on_stop_signals()
+with contextlib.suppress(KeyboardInterrupt):
+    asyncio.run(_serve_client(source, screen, 1, exports, exporters))
+"""
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="Windows has no SIGHUP")
+@pytest.mark.parametrize(
+    "case",
+    [["SIGINT"], ["SIGHUP"], ["SIGHUP", "ignored"], ["SIGTERM", "failed"], ["SIGINT", "twice"], ["SIGHUP", "twice"]],
+    ids=["ctrl-c", "hup", "hup-background", "failed-exports", "ctrl-c-twice", "hup-ctrl-c"],
+)
+def test_a_client_closes_all_its_exporters(case):
+    result = subprocess.run(  # nosec B603
+        [sys.executable, "-c", _CLIENT_WITH_TWO_EXPORTERS, *case],
+        capture_output=True,
+        text=True,
+        timeout=60,
+        preexec_fn=_reset_signals,
+    )
+    assert (result.returncode, result.stdout) == (0, "second exporter closed\n"), result.stderr
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="Windows has no SIGHUP")
+def test_nohup_keeps_glances_alive(signal_handlers, monkeypatch):
+    """`nohup glances -s &` starts it with SIGHUP ignored, to outlive the terminal."""
+    monkeypatch.setattr("glances.main._limit_the_stop", MagicMock())
+    signal.signal(signal.SIGHUP, signal.SIG_IGN)
+    _quit_on_stop_signals()
+    assert signal.getsignal(signal.SIGHUP) is signal.SIG_IGN
 
 
 def test_sigterm_is_left_alone_outside_the_main_thread():
     """Only the main thread may set a signal handler: elsewhere `main()` runs without it."""
     before = signal.getsignal(signal.SIGTERM)
     with ThreadPoolExecutor(1) as pool:
-        pool.submit(_quit_on_sigterm).result()
+        pool.submit(_quit_on_stop_signals).result()
     assert signal.getsignal(signal.SIGTERM) is before
 
 

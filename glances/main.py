@@ -88,9 +88,13 @@ logger = logging.getLogger(__name__)
 _DEFAULT_BIND_ADDRESS = "127.0.0.1"
 _DEFAULT_PORT = 61208
 
-# Seconds from a SIGTERM to the end of the process, at most. 60 were agreed
+# Seconds from a SIGTERM or a SIGHUP to the end of the process, at most. 60 were agreed
 # on (#4113): the rest is a margin for a loaded machine.
 _STOP_LIMIT = 55
+
+# Held once Glances stops, whatever asked for it: a signal, `q`, `--stop-after`.
+# A lock, as a signal handler may interrupt itself: taking it is atomic.
+_stopping = threading.Lock()
 
 
 # --------------------------------------------------------------- argparse
@@ -118,6 +122,8 @@ def _interrupt() -> None:
     once, without the cleanup and with the exit code 2. Elsewhere it is needed:
     called from a thread, `raise_signal` would not wake up the main one.
     """
+    if not _stopping.acquire(blocking=False):
+        return
     if WINDOWS:
         signal.raise_signal(signal.SIGINT)
     else:
@@ -125,7 +131,7 @@ def _interrupt() -> None:
 
 
 def _limit_the_stop() -> None:
-    """End the process `_STOP_LIMIT` seconds after a SIGTERM, whatever hangs.
+    """End the process `_STOP_LIMIT` seconds after a SIGTERM or a SIGHUP, whatever hangs.
 
     The exit code is then 1. Just before, the stacks of the threads go to
     stderr: they help to find the exporter or the plugin to blame.
@@ -142,25 +148,26 @@ def _limit_the_stop() -> None:
     devnull = os.open(os.devnull, os.O_WRONLY)
 
     def watch() -> None:
-        while signal.SIGTERM not in os.read(reader, 512):
+        while not {signal.SIGTERM, signal.SIGHUP}.intersection(os.read(reader, 512)):
             pass
         # Not a `threading.Timer`: this one needs no Python code to run, so it
         # also fires while the interpreter shuts down. It prints nothing, as
         # it would wait for ever on a stderr which nobody reads.
         faulthandler.dump_traceback_later(_STOP_LIMIT, exit=True, file=devnull)
         time.sleep(_STOP_LIMIT - 1)
-        logger.critical("Glances still runs %d s after SIGTERM: ending it, points may be lost", _STOP_LIMIT - 1)
+        logger.critical("Glances still runs %d s after the stop signal: ending it, points may be lost", _STOP_LIMIT - 1)
         faulthandler.dump_traceback(file=2)
 
     threading.Thread(target=watch, name="glances-stop-limit", daemon=True).start()
 
 
-def _quit_on_sigterm() -> None:
-    """Make SIGTERM (`systemctl stop`, `docker stop`) quit as Ctrl-C does.
+def _quit_on_stop_signals() -> None:
+    """Make SIGTERM and SIGHUP quit as Ctrl-C does.
 
-    By default it ends the process without closing the exporters, and the
-    points they still hold are lost. To be called right before `asyncio.run`,
-    whose callers handle `KeyboardInterrupt`.
+    `systemctl stop` and `docker stop` send SIGTERM, a terminal which closes
+    sends SIGHUP. By default they end the process without closing the
+    exporters, and the points they still hold are lost. To be called right
+    before `asyncio.run`, whose callers handle `KeyboardInterrupt`.
     """
     if threading.current_thread() is not threading.main_thread():
         # Python only lets the main thread set a handler.
@@ -169,16 +176,27 @@ def _quit_on_sigterm() -> None:
         # Nothing can send a SIGTERM to a Windows process.
         _limit_the_stop()
 
-    def quit_as_ctrl_c(_signum: int, _frame: Any) -> None:
-        # The exit waits for the worker threads, and one may hang (a dead
-        # mount, a lost server): a second SIGTERM ends the process at once.
-        signal.signal(signal.SIGTERM, signal.SIG_DFL)
+    if _stopping.locked():
+        _stopping.release()
+
+    def quit_as_ctrl_c(signum: int, _frame: Any) -> None:
+        if signum == signal.SIGTERM:
+            # The exit waits for the worker threads, and one may hang (a dead
+            # mount, a lost server): a second SIGTERM ends the process at once.
+            signal.signal(signal.SIGTERM, signal.SIG_DFL)
+        if not _stopping.acquire(blocking=False):
+            # A closed terminal sends SIGHUP more than once, and maybe after
+            # Ctrl-C or SIGTERM: a second SIGINT would abort the cleanup.
+            return
         if signal.getsignal(signal.SIGINT) is signal.SIG_IGN:
             # Started in the background by a shell script: a SIGINT would be lost.
             raise KeyboardInterrupt
         signal.raise_signal(signal.SIGINT)
 
     signal.signal(signal.SIGTERM, quit_as_ctrl_c)
+    # Windows has no SIGHUP. `nohup` starts Glances with SIGHUP ignored.
+    if not WINDOWS and signal.getsignal(signal.SIGHUP) is not signal.SIG_IGN:
+        signal.signal(signal.SIGHUP, quit_as_ctrl_c)
 
 
 def modules_list() -> str:
@@ -1810,9 +1828,9 @@ def open_client(
         )
     if getattr(args, "client", None):
         # Not from the browser: quitting a client goes back to its list.
-        _quit_on_sigterm()
+        _quit_on_stop_signals()
     try:
-        asyncio.run(_serve_client(source, tui, refresh, exports))
+        asyncio.run(_serve_client(source, tui, refresh, exports, exporters))
     except KeyboardInterrupt:
         pass
     finally:
@@ -1823,7 +1841,9 @@ def open_client(
     return None
 
 
-async def _serve_client(source: Any, tui: Any, refresh: float, exports: Any = None) -> None:
+async def _serve_client(
+    source: Any, tui: Any, refresh: float, exports: Any = None, exporters: list[Any] | tuple = ()
+) -> None:
     """The client's poller, its exports and the TUI thread, until the TUI ends (`q`, ESC) or Ctrl-C.
 
     Without a TUI (`--quiet`), until the exports end (`--stop-after`) or Ctrl-C.
@@ -1842,14 +1862,23 @@ async def _serve_client(source: Any, tui: Any, refresh: float, exports: Any = No
             tui.start()
             await asyncio.to_thread(tui.join)
     finally:
-        if tui is not None:
-            tui.stop()
-            await asyncio.to_thread(tui.join, 2.0)
+        _stopping.acquire(blocking=False)
         for task in tasks:
             task.cancel()
-            with contextlib.suppress(asyncio.CancelledError, Exception):
-                await task
-        await asyncio.to_thread(source.unpin_on_exit)
+        try:
+            if tui is not None:
+                tui.stop()
+                await asyncio.to_thread(tui.join, 2.0)
+            await asyncio.gather(*tasks, return_exceptions=True)
+        finally:
+            # Also after a second Ctrl-C. Not in the exports task: it may be
+            # cancelled twice, which would skip some exporters.
+            try:
+                for exporter in exporters:
+                    with contextlib.suppress(Exception):
+                        await asyncio.to_thread(exporter.exit)
+            finally:
+                await asyncio.to_thread(source.unpin_on_exit)
 
 
 async def _client_exports(
@@ -1864,23 +1893,18 @@ async def _client_exports(
     """
     plugins: list[Any] = []
     cycles = 0
-    try:
-        while stop_after is None or cycles < stop_after:
-            await asyncio.sleep(interval)
-            if not source.connected:
-                continue
-            if not plugins:
-                plugins = build_plugins()
-            for exporter in exporters:
-                try:
-                    await asyncio.to_thread(exporter.update, plugins)
-                except Exception as e:
-                    logger.warning("Export %s failed: %s", exporter.export_name or type(exporter).__name__, e)
-            cycles += 1
-    finally:
+    while stop_after is None or cycles < stop_after:
+        await asyncio.sleep(interval)
+        if not source.connected:
+            continue
+        if not plugins:
+            plugins = build_plugins()
         for exporter in exporters:
-            with contextlib.suppress(Exception):
-                await asyncio.to_thread(exporter.exit)
+            try:
+                await asyncio.to_thread(exporter.update, plugins)
+            except Exception as e:
+                logger.warning("Export %s failed: %s", exporter.export_name or type(exporter).__name__, e)
+        cycles += 1
 
 
 def apply_disable_config_exec(args: argparse.Namespace, config: GlancesConfig) -> None:
@@ -2042,6 +2066,7 @@ async def serve(
                 with contextlib.suppress(asyncio.CancelledError):
                     await asyncio.Event().wait()
     finally:
+        _stopping.acquire(blocking=False)
         if announcer is not None:
             await asyncio.to_thread(announcer.close)
         if tui is not None:
@@ -2135,7 +2160,7 @@ def main(argv: list[str] | None = None) -> int:
         # A shell script starts its background commands with SIGINT ignored,
         # and `_interrupt` needs it to end this process (`--stop-after`, `q`).
         signal.signal(signal.SIGINT, signal.default_int_handler)
-    _quit_on_sigterm()
+    _quit_on_stop_signals()
     try:
         asyncio.run(serve(args, app, scheduler, host, port, tui, ssl))
     except KeyboardInterrupt:

@@ -726,20 +726,17 @@ def test_remote_processlist_export_follows_a_key_filter():
     assert [p["pid"] for p in plugins["processlist"].get_export()] == [1]
 
 
-def test_client_exports_only_while_connected_and_exits_the_exporters():
+def test_client_exports_only_while_connected():
     from glances.main import _client_exports
 
     class _Exporter:
         export_name = "fake"
 
         def __init__(self):
-            self.ticks, self.exited = [], False
+            self.ticks = []
 
         def update(self, plugins):
             self.ticks.append([p.plugin_name for p in plugins])
-
-        def exit(self):
-            self.exited = True
 
     class _Source:
         connected = False
@@ -764,7 +761,6 @@ def test_client_exports_only_while_connected_and_exits_the_exporters():
     asyncio.run(scenario())
     assert exporter.ticks and "mem" in exporter.ticks[0]
     assert len(built) == 1, "the plugins are built once, from the schema"
-    assert exporter.exited
 
 
 def test_client_quiet_exports_without_a_tui_and_stops_after(tmp_path, monkeypatch):
@@ -818,7 +814,7 @@ def open_flagged_client(tmp_path, monkeypatch):
     session.routes["/api/5/all/info"] = {name: {"value": {}} for name in plugins}
     session.routes["/api/5/all"] = {name: {"value": 1} for name in plugins}
 
-    async def serve(source, tui, refresh, exports):
+    async def serve(source, tui, refresh, exports, exporters):
         await source.poll_once()
         opened.append(source)
 
