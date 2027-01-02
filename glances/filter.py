@@ -111,6 +111,7 @@ class GlancesFilter:
         - python > Process name start with python
         - .*python.* > Process name contain python
         - user:nicolargo > Process belong to nicolargo user
+        - (?:python|java).* > No key: what precedes the colon is not a field name
         """
         self._filter_input = value
         if value is None:
@@ -122,8 +123,11 @@ class GlancesFilter:
             # leading fragment usually still compiles -- `cmdline:C:\Program Files\.*`
             # became the pattern `C`, which matches nothing and raises nothing.
             new_filter = value.split(':', 1)
-            if len(new_filter) == 1:
-                self._filter = new_filter[0]
+            # A key is a field name, so a plain word. Anything else before the colon
+            # belongs to the regex: `(?:python|java).*` was cut into the key `(?` and a
+            # pattern which does not compile, `.*localhost:8080` into a key no process has.
+            if len(new_filter) == 1 or not re.fullmatch(r'\w+', new_filter[0]):
+                self._filter = value
                 self._filter_key = None
             else:
                 self._filter = new_filter[1]

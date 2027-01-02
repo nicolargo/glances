@@ -48,3 +48,31 @@ def test_filter_list_matches_float_or_username():
     assert filters.is_filtered({'cpu_percent': 12.5})
     assert filters.is_filtered({'username': 'alice'})
     assert not filters.is_filtered({'cpu_percent': 125})
+
+
+def test_filter_keeps_a_regex_whose_colon_does_not_follow_a_field_name():
+    server = {'name': 'python3', 'cmdline': ['/usr/bin/python3', '-m', 'http.server', '--bind', 'localhost:8080']}
+    java = {'name': 'java', 'cmdline': ['java', '-jar', 'app.jar']}
+    shell = {'name': 'bash', 'cmdline': ['bash']}
+    processes = (server, java, shell)
+    # A non-capturing group, an inline flag, a port: the colon is part of the regex.
+    for pattern, expected in (
+        ('(?:python|java).*', ['python3', 'java']),
+        ('(?i:JAVA)', ['java']),
+        ('.*localhost:8080', ['python3']),
+        (r'.*:\d+', ['python3']),
+    ):
+        f = _filter(pattern)
+        assert f.filter_key is None
+        assert f.filter == pattern
+        assert [p['name'] for p in processes if f.is_filtered(p)] == expected
+
+
+def test_filter_reads_a_field_name_before_the_colon_as_the_key():
+    f = _filter('cmdline:.*localhost:8080')
+    assert f.filter_key == 'cmdline'
+    assert f.filter == '.*localhost:8080'
+    assert f.is_filtered({'cmdline': ['python3', '--bind', 'localhost:8080']})
+    f = _filter('cpu_percent:(?:12|13)\\.5')
+    assert f.filter_key == 'cpu_percent'
+    assert f.is_filtered({'cpu_percent': 13.5})
