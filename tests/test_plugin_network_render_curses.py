@@ -399,6 +399,26 @@ def test_render_sorts_interfaces_naturally_by_alias_or_name(network_fields):
     assert [r.cells[0].text.strip() for r in rows[1:]] == ["aaa", "eth1", "eth2", "eth10", "Wlan0"]
 
 
+def test_render_sorts_aliases_with_non_decimal_digits(network_fields):
+    """A superscript digit in a user-defined alias must not break rendering."""
+    aliases = ["LAN10", "LAN2", "LAN1²"]
+    payload = {
+        "data": [
+            {
+                "interface_name": f"eth{i}",
+                "alias": alias,
+                "bytes_recv": 0.0,
+                "bytes_sent": 0.0,
+                "is_up": True,
+            }
+            for i, alias in enumerate(aliases)
+        ],
+        "_levels": {},
+    }
+    rows = render(payload, network_fields)
+    assert [r.cells[0].text.strip() for r in rows[1:]] == ["LAN1²", "LAN2", "LAN10"]
+
+
 @pytest.mark.parametrize("scaled", [999.96, 1000.0, 1023.9])
 @pytest.mark.parametrize("symbol, factor", [("K", 1024), ("M", 1024**2), ("G", 1024**3)])
 def test_rate_between_1000_and_1024_units_fits_the_column(scaled, symbol, factor):
