@@ -11,6 +11,9 @@
 
 from __future__ import annotations
 
+from datetime import datetime
+from unittest.mock import patch
+
 import pytest
 
 from glances.config import GlancesConfig
@@ -62,3 +65,15 @@ async def test_custom_format_from_config(tmp_path, monkeypatch, store):
     await plugin.update()
     custom = store.get("now")["custom"]
     assert len(custom) == 4 and custom.isdigit()
+
+
+async def test_custom_format_with_microseconds(tmp_path, monkeypatch, store):
+    config = _config_with(tmp_path, monkeypatch, "[global]\nstrftime_format=%H:%M:%S.%f\n")
+    plugin = PluginModel(store, config)
+    instant = datetime(2026, 7, 10, 12, 34, 56, 123456)
+    with patch("glances.plugins.now.model.datetime") as clock:
+        clock.now.return_value = instant
+        await plugin.update()
+    payload = store.get("now")
+    assert payload["custom"] == "12:34:56.123456"
+    assert payload["iso"] == instant.astimezone().isoformat(timespec="seconds")
