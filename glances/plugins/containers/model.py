@@ -246,11 +246,13 @@ class PluginModel(GlancesPluginBase[list]):
           Feeds alerting (thresholds, ``threshold_field="mem"``).
         """
         mem = container.get("memory") or {}
-        if "usage" not in mem:
+        usage = mem.get("usage")
+        if usage is None:
             return
-        usage_no_cache = mem["usage"] - mem.get("inactive_file", 0)
+        inactive_file = mem.get("inactive_file")
+        usage_no_cache = usage - (inactive_file or 0)
         container["memory_usage_no_cache"] = usage_no_cache
-        container["memory_inactive_file"] = mem.get("inactive_file")
+        container["memory_inactive_file"] = inactive_file
         limit = mem.get("limit")
         container["memory_percent"] = (usage_no_cache / limit * 100.0) if limit else None
 
