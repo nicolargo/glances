@@ -738,6 +738,16 @@ def test_normalize_for_influxdb_keeps_a_numeric_username_a_string():
     assert isinstance(ret[0]["fields"]["username"], str)
 
 
+def test_normalize_for_influxdb_keeps_numeric_tags_as_written():
+    exporter = make_influx_exporter()
+
+    percpu = exporter.normalize_for_influxdb("percpu", ["0.key", "0.cpu_number", "0.total"], ["cpu_number", 0, 1.0])
+    named = exporter.normalize_for_influxdb("containers", ["1234.key", "1234.name", "1234.cpu"], ["name", "1234", 1])
+
+    assert percpu[0]["tags"]["cpu_number"] == "0"
+    assert named[0]["tags"]["name"] == "1234"
+
+
 def test_limits_for_falls_back_on_an_empty_history_size():
     config = make_config({"global": {"history_size": ""}})
     exporter = FakeExport(config, args=None)
