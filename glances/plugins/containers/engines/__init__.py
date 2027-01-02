@@ -9,6 +9,19 @@
 from typing import Any, Protocol
 
 
+def count_cpuset(cpuset: str | None) -> int:
+    """Return the number of CPUs in a `--cpuset-cpus` value ("0-3", "0,2"), 0 when there is none."""
+    cpus = set()
+    try:
+        for part in (cpuset or '').split(','):
+            first, _, last = part.partition('-')
+            cpus.update(range(int(first), int(last or first) + 1))
+    except ValueError:
+        # Not set, or not a list of CPUs
+        return 0
+    return len(cpus)
+
+
 class ContainerEngineMonitor(Protocol):
     """Abstraction for any container engine monitor that needs to be supported by glances
 

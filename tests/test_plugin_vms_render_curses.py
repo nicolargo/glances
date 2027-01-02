@@ -77,6 +77,19 @@ def test_load_columns_hidden_when_load_none():
     assert "LOAD 1/5/15min" not in _flat([rows[0]])
 
 
+def test_mixed_engines_keep_load_and_release_aligned():
+    loaded = _vm(load_1min=0.5, load_5min=0.4, load_15min=0.3)
+    missing = _vm(name="vm-b", engine="virsh", release="debian12")
+    for items in ([loaded, missing], [missing, loaded]):
+        header, *rows = render(_payload(items))
+        assert "LOAD 1/5/15min" in _flat([header])
+        row = rows[items.index(missing)]
+        assert len(row.cells) == len(header.cells)
+        assert row.cells[-2].text.strip() == "-"
+        assert len(row.cells[-2].text) == len(header.cells[-2].text)
+        assert row.cells[-1].text == "debian12"
+
+
 def test_load_columns_shown_when_load_present():
     rows = render(_payload([_vm(load_1min=0.5, load_5min=0.4, load_15min=0.3)]))
     assert "LOAD 1/5/15min" in _flat([rows[0]])

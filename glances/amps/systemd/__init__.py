@@ -60,6 +60,8 @@ class Amp(GlancesAmp):
             res = check_output(self.get('systemctl_cmd').split(), timeout=self.timeout())
         except (OSError, CalledProcessError, TimeoutExpired) as e:
             logger.debug(f'{self.NAME}: Error while executing systemctl ({e})')
+            # The result is public: do not add the error to it, it may hold the command
+            self.set_result('Systemd status unavailable')
         else:
             status = {}
             # For each line

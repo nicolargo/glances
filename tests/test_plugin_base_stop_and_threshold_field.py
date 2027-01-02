@@ -129,6 +129,14 @@ def test_threshold_field_alias_resolves_per_pk_override(store_with, config_with)
     assert plugin._levels["web"]["cpu_percent"]["level"] == "warning"
 
 
+def test_per_pk_override_for_name_starting_with_field_prefix(store_with, config_with):
+    config = config_with({"alias_collection": {"cpu_warning": "70", "cpu_worker_cpu_warning": "10"}})
+    plugin = _AliasCollection(store_with(), config)
+    plugin._stats = [{"name": "cpu_worker", "cpu_percent": 15.0}]
+    plugin._derived_parameters()
+    assert plugin._levels["cpu_worker"]["cpu_percent"]["level"] == "warning"
+
+
 def test_absent_threshold_field_preserves_field_name_default(store_with, config_with):
     # A field WITHOUT threshold_field keeps the field-name prefix.
     class _Plain(GlancesPluginBase[list]):

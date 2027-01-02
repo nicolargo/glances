@@ -142,10 +142,8 @@ export default {
 		showEngine() {
 			return new Set(this.allRows.map((item) => String(item.engine ?? ""))).size > 1;
 		},
-		// :162 -- the FIRST item decides, exactly as the TUI does: the engine
-		// either publishes load for all its VMs or for none.
 		showLoad() {
-			return this.allRows.length > 0 && this.allRows[0].load_1min !== null && this.allRows[0].load_1min !== undefined;
+			return this.allRows.some((item) => item.load_1min !== null && item.load_1min !== undefined);
 		},
 		// Fixed at the configured cap (vms/render_curses.py), like containers'
 		// usual name column, so the blocks line up.
@@ -192,9 +190,7 @@ export default {
 		},
 		// vms/render_curses.py `_fmt`: a null renders as the placeholder.
 		fmt: dashIfMissing,
-		// The TUI formats the three averages at one decimal and drops the whole
-		// cell if any is missing (`except (KeyError, TypeError)`); showLoad has
-		// already established that the engine publishes them.
+		// Keep the cell when another VM reports load but this one does not.
 		loadText(item) {
 			const parts = [item.load_1min, item.load_5min, item.load_15min];
 			if (parts.some((value) => typeof value !== "number")) return "-";

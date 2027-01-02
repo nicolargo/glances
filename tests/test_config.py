@@ -13,7 +13,7 @@ Test stack: pytest + pytest-asyncio (auto mode). See architecture decisions §9.
 
 Tests cover the **single-file** loading model (v4-aligned):
 - DEFAULTS layer always applied (codebase baseline).
-- ``-C`` selects exactly one file (no search). Missing path → DEFAULTS only.
+- ``-C`` selects exactly one file (no search). Missing path → ConfigFileError.
 - Without ``-C``, v4 search order: user (XDG) → system. First existing wins.
 - No cross-file merging — keys present in /etc but absent from XDG are
   **not** inherited when XDG is the chosen file.
@@ -222,6 +222,13 @@ def test_unparsable_cli_file_raises(env: Path) -> None:
         GlancesConfig(cli_config_path=str(cli_file))
 
 
+def test_file_with_byte_order_mark_is_read(env: Path) -> None:
+    path = xdg_path(env)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_bytes(b"\xef\xbb\xbf[outputs]\r\npassword = secret\r\n")
+    assert GlancesConfig().get_value("outputs", "password") == "secret"
+
+
 def test_non_utf8_file_raises(env: Path) -> None:
     path = xdg_path(env)
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -387,6 +394,19 @@ def test_lower_case_key_still_matches_a_mixed_case_item(env: Path) -> None:
     write(etc_path(env), "[folders]\n/home/user/videos_size_critical_action = legacy\n")
     config = GlancesConfig()
     assert config.get_value("folders", "/home/user/Videos_size_critical_action") == "legacy"
+
+
+@pytest.mark.parametrize("delimiter", ["=", " = ", ": "])
+def test_option_name_may_start_with_a_windows_drive(env: Path, delimiter: str) -> None:
+    # `C:\` is a mount point: its ':' belongs to the name, it is not the delimiter.
+    keys = {"C:\\_percent_careful": "40", "C:\\_percent_warning": "60", "D:\\_percent_careful": "50"}
+    write(etc_path(env), "[fs]\n" + "".join(f"{key}{delimiter}{value}\n" for key, value in keys.items()))
+    assert dict(GlancesConfig().items("fs")) == keys
+
+
+def test_a_colon_is_still_a_delimiter(env: Path) -> None:
+    write(etc_path(env), "[test]\nname: a\nc: D:\\data\nd:C:\\data\ne:\\data\n")
+    assert dict(GlancesConfig().items("test")) == {"name": "a", "c": "D:\\data", "d": "C:\\data", "e": "\\data"}
 
 
 def test_ambiguous_case_fallback_returns_the_default_and_warns_once(

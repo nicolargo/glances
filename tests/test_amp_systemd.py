@@ -1,4 +1,4 @@
-"""Tests for the Systemd AMP parsing of the systemctl output."""
+"""Tests for the Systemd AMP: parsing of the systemctl output, and systemctl failures."""
 
 from argparse import Namespace
 
@@ -64,3 +64,53 @@ def test_a_status_mark_before_the_unit_name_is_skipped(monkeypatch):
 
 def test_no_unit_listed_gives_no_count(monkeypatch):
     assert run_amp(monkeypatch, HEADER + '0 loaded units listed.\n') == 'Services\n'
+
+
+SYSTEMCTL_CMD = 'systemctl --plain --host=admin@private-host'
+HEALTHY = 'Services\nloaded: 3\nactive: 2\nfailed: 1\n'
+UNAVAILABLE = 'Systemd status unavailable'
+FAILURES = [
+    pytest.param(systemd_amp.CalledProcessError(1, SYSTEMCTL_CMD.split()), id='exit 1'),
+    pytest.param(systemd_amp.TimeoutExpired(SYSTEMCTL_CMD.split(), 3), id='timeout'),
+    pytest.param(FileNotFoundError(2, 'No such file or directory', 'systemctl'), id='missing command'),
+]
+
+
+def systemctl_works(*args, **kwargs):
+    return (HEADER + UNITS + LEGEND + COUNT + HINT).encode()
+
+
+def systemctl_fails(error):
+    def fail(*args, **kwargs):
+        raise error
+
+    return fail
+
+
+@pytest.fixture
+def healthy_amp(monkeypatch):
+    """A Systemd AMP which already shows the units of a working systemctl."""
+    monkeypatch.setattr(systemd_amp, 'check_output', systemctl_works)
+    amp = systemd_amp.Amp(name='systemd', args=Namespace())
+    amp.configs = {'enable': 'true', 'refresh': '3', 'systemctl_cmd': SYSTEMCTL_CMD}
+    assert amp.update([]) == HEALTHY
+    return amp
+
+
+@pytest.mark.parametrize('error', FAILURES)
+def test_a_systemctl_failure_replaces_the_last_units(monkeypatch, healthy_amp, error):
+    monkeypatch.setattr(systemd_amp, 'check_output', systemctl_fails(error))
+
+    # The result is public: it must not hold the command, unlike the exception
+    assert healthy_amp.update([]) == UNAVAILABLE
+    assert healthy_amp.result() == UNAVAILABLE
+
+
+@pytest.mark.parametrize('error', FAILURES)
+def test_the_units_come_back_when_systemctl_works_again(monkeypatch, healthy_amp, error):
+    monkeypatch.setattr(systemd_amp, 'check_output', systemctl_fails(error))
+    healthy_amp.update([])
+
+    monkeypatch.setattr(systemd_amp, 'check_output', systemctl_works)
+
+    assert healthy_amp.update([]) == HEALTHY

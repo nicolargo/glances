@@ -39,6 +39,7 @@ class Export(GlancesExportBase):
     """Write the whole cycle to a JSON file."""
 
     export_name = "json"
+    WAIT_FOR_FIRST_UPDATE = True
 
     def __init__(self, config: GlancesConfig, args: argparse.Namespace) -> None:
         super().__init__(config, args)
@@ -49,7 +50,8 @@ class Export(GlancesExportBase):
         # Snap's strict confinement blocks at open(), so the open() call
         # itself must be inside the try — not just the write.
         try:
-            with open(self.json_filename, "w"):
+            # Probe writability without clearing the last snapshot while the first sample is pending.
+            with open(self.json_filename, "ab"):
                 pass
         except OSError as e:
             logger.critical("Cannot create the JSON file: %s", e)
@@ -64,8 +66,9 @@ class Export(GlancesExportBase):
         super().update(plugins)
 
         try:
+            payload = json_dumps(self.buffer) + b"\n"
             with open(self.json_filename, "wb") as json_file:
-                json_file.write(json_dumps(self.buffer) + b"\n")
+                json_file.write(payload)
         except Exception as e:
             logger.error("Can not export data to JSON (%s)", e)
 

@@ -305,6 +305,7 @@ async def test_sampler_never_calls_blocking_cpu_times_percent():
     blocking.assert_not_called()
 
 
+@pytest.mark.performance
 async def test_first_per_core_sample_is_accurate_and_does_not_block():
     """End-to-end against the real psutil: a 0.25 s window must return settled
     per-core percentages without the 1 s blocking recovery."""

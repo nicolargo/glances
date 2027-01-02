@@ -21,6 +21,7 @@ import pytest
 from glances import amps_list as amps_module
 from glances.amps_list import AmpsList
 from glances.config import GlancesConfig
+from glances.processes import GlancesProcesses
 
 
 @pytest.fixture
@@ -321,7 +322,7 @@ def procs(monkeypatch):
     def _set(processlist):
         monkeypatch.setattr(
             amps_module.glances_processes,
-            "get_list",
+            "get_full_list",
             lambda: list(processlist),
             raising=False,
         )
@@ -342,6 +343,22 @@ async def test_count_reflects_the_matching_processes(cfg, procs):
     await amps.update()
     await _settle(amps)
     assert amps._amps["python"].count() == 1
+
+
+@pytest.mark.parametrize("option", ["process_filter", "process_focus"])
+async def test_process_filter_does_not_hide_the_processes_from_the_amps(cfg, monkeypatch, option):
+    """The filter is about the displayed list: the AMP process is still running."""
+    engine = GlancesProcesses()
+    monkeypatch.setattr(amps_module, "glances_processes", engine)
+    amps = AmpsList(cfg("[amp_python]\nenable=true\nregex=.*python.*\nrefresh=3\ncountmin=1\n"))
+    monkeypatch.setattr(engine, "build_process_list", lambda _: [dict(_PROC_PYTHON), dict(_PROC_NGINX)])
+    setattr(engine, option, ".*nginx.*")
+    engine.update()
+    assert [p["name"] for p in engine.get_list()] == ["nginx"]
+    await amps.update()
+    await _settle(amps)
+    assert amps._amps["python"].count() == 1
+    assert amps._amps["python"].result() != "No running process"
 
 
 async def test_cmdline_is_searched_too(cfg, procs):
@@ -551,3 +568,11 @@ async def test_update_returns_every_loaded_amp(cfg, procs):
     await _settle(amps)
     assert [type(a).__module__ for a in returned] == ["glances.amps.default", "glances.amps.default"]
     assert len(returned) == 2
+
+
+async def test_empty_regex_counts_no_process(cfg, procs):
+    procs([{"pid": 1, "name": "python3", "cpu_percent": 0.0, "memory_percent": 0.0}])
+    amps = AmpsList(cfg("[amp_a]\nenable=true\nregex=\nrefresh=3\ncommand=echo a\n"))
+    await amps.update()
+    await _settle(amps)
+    assert amps._amps["a"].count() == 0

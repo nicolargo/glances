@@ -50,7 +50,7 @@ class _FakeRequests:
         self._responses = responses
         self.record = record if record is not None else []
 
-    def get(self, url: str, timeout: int | None = None):
+    def get(self, url: str, headers: dict | None = None, timeout: int | None = None):
         self.record.append(url)
         for path, body in self._responses.items():
             if url.endswith("/" + path):
@@ -102,6 +102,27 @@ def test_falls_back_to_ec2_when_openstack_is_silent(store_with, config_with, mon
     assert stats["region"] == "us-east-1b"
 
 
+def test_ec2_requiring_imdsv2_is_detected(store_with, config_with, monkeypatch):
+    """An instance with HttpTokens=required refuses every GET without a token."""
+
+    class _ImdsV2Only(_FakeRequests):
+        def put(self, url, headers=None, timeout=None):
+            assert url == "http://169.254.169.254/latest/api/token"
+            assert "X-aws-ec2-metadata-token-ttl-seconds" in headers
+            return _FakeResponse(True, "tok")
+
+        def get(self, url, headers=None, timeout=None):
+            if (headers or {}).get("X-aws-ec2-metadata-token") != "tok":
+                return _FakeResponse(False, "")
+            return super().get(url)
+
+    monkeypatch.setattr("glances.plugins.cloud.model.requests", _ImdsV2Only(EC2_OK))
+    plugin = PluginModel(store_with(), config_with({}))
+    stats = asyncio.run(plugin._grab_stats())
+    assert stats.get("platform") == "Amazon EC2"
+    assert stats["name"] == "i-abc"
+
+
 def test_partial_metadata_is_discarded(store_with, config_with, monkeypatch):
     """v4 uses for/else: one missing key means no platform, hence no payload."""
     partial = dict(OPENSTACK_OK)
@@ -119,7 +140,7 @@ def test_no_metadata_service_yields_empty_dict(store_with, config_with, monkeypa
 
 def test_transport_error_yields_empty_dict(store_with, config_with, monkeypatch):
     class _Boom(_FakeRequests):
-        def get(self, url, timeout=None):
+        def get(self, url, headers=None, timeout=None):
             raise OSError("network unreachable")
 
     monkeypatch.setattr("glances.plugins.cloud.model.requests", _Boom({}))
@@ -136,7 +157,7 @@ def test_openstack_exception_does_not_prevent_ec2_fallback(store_with, config_wi
     """
 
     class _OpenStackBoom(_FakeRequests):
-        def get(self, url, timeout=None):
+        def get(self, url, headers=None, timeout=None):
             self.record.append(url)
             if "openstack" in url:
                 raise ConnectionError("OpenStack timeout")

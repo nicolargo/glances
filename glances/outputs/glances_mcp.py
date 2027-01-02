@@ -224,14 +224,16 @@ class GlancesMcpServer:
         """Return TransportSecuritySettings derived from mcp_allowed_hosts.
 
         Wildcard ("*") disables DNS rebinding protection entirely.
-        Otherwise each hostname is converted to a "host:*" pattern (any port)
-        and paired with http/https origin patterns.
+        Otherwise each hostname is allowed as is and as a "host:*" pattern
+        (any port), and paired with http/https origin patterns.
         """
         if self.mcp_allowed_hosts == ["*"]:
             return TransportSecuritySettings(enable_dns_rebinding_protection=False)
 
-        # Append :* to plain hostnames so the middleware matches any port.
-        allowed_hosts = [h if ":" in h else f"{h}:*" for h in self.mcp_allowed_hosts]
+        # "host:*" only matches a host followed by a port, and clients leave the
+        # default one (80, 443) out: a plain hostname is needed in both forms.
+        allowed_hosts = list(self.mcp_allowed_hosts)
+        allowed_hosts += [f"{h}:*" for h in self.mcp_allowed_hosts if ":" not in h]
         allowed_origins = [f"http://{h}" for h in allowed_hosts] + [f"https://{h}" for h in allowed_hosts]
         return TransportSecuritySettings(
             enable_dns_rebinding_protection=True,
@@ -573,7 +575,8 @@ class GlancesMcpServer:
                     all_procs = all_procs.get("data", [])
                 processes = sorted(
                     all_procs,
-                    key=lambda p: p.get("cpu_percent", 0),
+                    # The value can be None, e.g. macOS system processes.
+                    key=lambda p: p.get("cpu_percent") or 0,
                     reverse=True,
                 )[:nb]
             return (

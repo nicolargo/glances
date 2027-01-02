@@ -42,19 +42,37 @@ class FakeGauge:
         self.values.append(value)
 
 
+class FakeRegistry:
+    """Stand-in for prometheus_client.REGISTRY."""
+
+    def __init__(self):
+        self.registered: set[FakeGauge] = set()
+        self.unregistered: list[FakeGauge] = []
+
+    def register(self, gauge):
+        self.registered.add(gauge)
+
+    def unregister(self, gauge):
+        self.registered.remove(gauge)
+        self.unregistered.append(gauge)
+
+
 @pytest.fixture
 def prometheus_client(monkeypatch):
     """Install a fake `prometheus_client` module for the duration of a test."""
     created: dict[str, FakeGauge] = {}
     started: list[dict] = []
+    registry = FakeRegistry()
 
     def gauge_factory(name, doc, labelnames=()):
         gauge = FakeGauge(name, doc, labelnames)
         created[name] = gauge
+        registry.register(gauge)
         return gauge
 
     module = types.ModuleType("prometheus_client")
     module.Gauge = gauge_factory
+    module.REGISTRY = registry
     module.start_http_server = lambda port, addr: started.append({"port": port, "addr": addr})
     monkeypatch.setitem(sys.modules, "prometheus_client", module)
     module.created = created
@@ -260,6 +278,19 @@ def test_prometheus_sanitises_characters_forbidden_in_metric_names(prometheus_cl
     assert gauge.last_labels == {"src": "glances", "mnt_point": "/media/data"}
 
 
+def test_prometheus_sanitises_the_backslash_of_a_windows_drive(prometheus_client):
+    # The keys of `C:\` in glances.conf are exported too. prometheus_client < 0.22
+    # refuses a name with a backslash, which ended the export of the plugin.
+    from glances.exports.glances_prometheus.export import Export
+
+    exporter = Export(make_config(PROM_SECTION), args=None)
+    exporter.keys_name = {"fs": "mnt_point"}
+    exporter.export("fs", ["C:\\.fs_c:\\_percent_careful"], [40.0])
+
+    gauge = prometheus_client.created["glances_fs_fs_c___percent_careful"]
+    assert gauge.last_labels == {"src": "glances", "mnt_point": "C:\\"}
+
+
 def test_prometheus_a_key_holding_dots_is_one_label_value(prometheus_client):
     """A VLAN interface (`eth0.100`) or a mount point with a dot keeps the
     metric name of its plugin and carries its full key as the label value,
@@ -322,6 +353,52 @@ def test_prometheus_sets_an_unlabelled_gauge_without_labels_nor_key(prometheus_c
     assert gauge.labelnames == []
     assert gauge.last_labels is None
     assert gauge.values == [7.0]
+
+
+async def test_prometheus_removes_an_unlabelled_gauge_when_its_field_is_gone(prometheus_client, monkeypatch):
+    """A scalar field that disappears or turns non-numeric must not stay exposed."""
+    from glances.exports.glances_prometheus.export import Export
+
+    sections = {"prometheus": dict(PROM_SECTION["prometheus"], labels="")}
+    config = make_config(sections)
+    plugin = FakeScalarPlugin(StatsStore(), config)
+    exporter = Export(config, args=None)
+    payloads = iter(
+        [
+            {"percent": 7},
+            {},
+            {"percent": None},
+            {"percent": "N/A"},
+            {"percent": 0},
+            {"percent": 12},
+        ]
+    )
+    monkeypatch.setattr(plugin, "get_export", lambda: next(payloads))
+
+    exporter.update([plugin])
+    first = prometheus_client.created["glances_fakescalar_percent"]
+    assert first.values == [7.0]
+    assert first in prometheus_client.REGISTRY.registered
+
+    for _ in range(3):
+        exporter.update([plugin])
+        assert first not in prometheus_client.REGISTRY.registered
+        assert "glances_fakescalar_percent" not in exporter._metric_dict
+    assert first in prometheus_client.REGISTRY.unregistered
+
+    exporter.update([plugin])
+    second = prometheus_client.created["glances_fakescalar_percent"]
+    assert second is not first
+    assert second.values == [0.0]
+    assert second in prometheus_client.REGISTRY.registered
+
+    exporter.update([plugin])
+    assert second.values == [0.0, 12.0]
+
+    exporter.update([])
+    assert second not in prometheus_client.REGISTRY.registered
+    assert second in prometheus_client.REGISTRY.unregistered
+    assert "glances_fakescalar_percent" not in exporter._metric_dict
 
 
 async def test_prometheus_removes_the_series_of_an_item_that_is_gone(prometheus_client, monkeypatch):

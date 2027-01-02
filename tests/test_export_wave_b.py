@@ -301,6 +301,7 @@ def test_nats_publishes_json_on_prefixed_subjects_from_a_worker_thread(monkeypat
     connect = client.calls[0]
     assert connect[0] == "connect"
     assert connect[2]["servers"] == ["nats://u:pw-from-config@a:4222", "nats://b:4222"]
+    assert connect[2]["max_reconnect_attempts"] == -1, "a client that gives up never exports again"
     assert "pw-from-config" not in caplog.text
 
     published = {args[0]: json.loads(args[1]) for name, args, _ in client.calls if name == "publish"}

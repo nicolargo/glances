@@ -36,6 +36,7 @@ from __future__ import annotations
 
 import sys
 from datetime import UTC, datetime
+from functools import partial
 from platform import node
 from typing import TYPE_CHECKING, Any
 
@@ -107,13 +108,19 @@ class Export(GlancesExportBase):
             logger.critical("Export timescaledb needs the psycopg library (%s)", e)
             sys.exit(2)
         self.sql = sql
+        self._connect = partial(
+            psycopg.connect, host=self.host, port=self.port, dbname=self.db, user=self.user, password=self.password
+        )
         try:
-            client = psycopg.connect(
-                host=self.host, port=self.port, dbname=self.db, user=self.user, password=self.password
-            )
+            client = self._connect()
         except Exception as e:
             logger.critical("Cannot connect to TimescaleDB server %s:%s (%s)", self.host, self.port, e)
             sys.exit(2)
+        # The other exports wait for a reconnection: psycopg's own limit is 130 s.
+        self._reconnect_options: dict[str, Any] = {"connect_timeout": 5}
+        if client.pgconn.ssl_in_use and "sslmode" not in client.info.get_parameters():
+            # The default (`prefer`) would send the password again without TLS.
+            self._reconnect_options["sslmode"] = "require"
         logger.info("Stats will be exported to TimescaleDB server %s:%s", self.host, self.port)
         return client
 
@@ -160,6 +167,14 @@ class Export(GlancesExportBase):
         `_lifecycle_lock` itself, since it never calls `super().update()`.
         """
         with self._lifecycle_lock:
+            if self.client.closed:
+                # One try per cycle. %r: the server's error text may hold line breaks.
+                try:
+                    self.client = self._connect(**self._reconnect_options)
+                except Exception as e:
+                    logger.warning("Cannot reconnect to TimescaleDB server %s:%s (%r)", self.host, self.port, e)
+                    return
+                logger.info("Reconnected to TimescaleDB server %s:%s", self.host, self.port)
             for plugin in plugins:
                 if not getattr(plugin, "EXPORTABLE", True) or plugin.plugin_name in _SKIPPED_PLUGINS:
                     continue

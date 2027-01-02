@@ -62,6 +62,8 @@ class _Provider(NamedTuple):
     platform: str
     url: str
     metadata: dict[str, str]
+    # IMDSv2 session token endpoint (EC2 only).
+    imdsv2_url: str | None = None
 
 
 # Order matters: vanilla OpenStack is probed first, EC2 only if it is silent
@@ -86,6 +88,7 @@ PROVIDERS: tuple[_Provider, ...] = (
             "type": "instance-type",
             "region": "placement/availability-zone",
         },
+        imdsv2_url="http://169.254.169.254/latest/api/token",
     ),
 )
 
@@ -115,6 +118,24 @@ class PluginModel(GlancesPluginBase[dict]):
         self._fetched = False
         self._cached: dict[str, Any] = {}
 
+    def _token_headers(self, provider: _Provider) -> dict[str, str]:
+        """Return the IMDSv2 session token header, or {} if none is served.
+
+        EC2 instances which require IMDSv2 answer 401 to a request without it.
+        """
+        if provider.imdsv2_url is None:
+            return {}
+        try:
+            response = requests.put(
+                provider.imdsv2_url,
+                headers={"X-aws-ec2-metadata-token-ttl-seconds": "60"},
+                timeout=_TIMEOUT_SECONDS,
+            )
+        except Exception as exc:  # noqa: BLE001 — fall back to IMDSv1
+            logger.debug("cloud: %s token request failed: %s", provider.platform, exc)
+            return {}
+        return {"X-aws-ec2-metadata-token": response.text} if response.ok else {}
+
     def _probe_provider(self, provider: _Provider) -> dict[str, Any]:
         """Resolve every key of one provider, or return {}.
 
@@ -126,8 +147,9 @@ class PluginModel(GlancesPluginBase[dict]):
         """
         try:
             out: dict[str, Any] = {}
+            headers = self._token_headers(provider)
             for field, path in provider.metadata.items():
-                response = requests.get(f"{provider.url}/{path}", timeout=_TIMEOUT_SECONDS)
+                response = requests.get(f"{provider.url}/{path}", headers=headers, timeout=_TIMEOUT_SECONDS)
                 if not response.ok:
                     return {}
                 out[field] = response.text.strip()

@@ -14,11 +14,12 @@ from __future__ import annotations
 import importlib.util
 import time
 from types import SimpleNamespace
-from unittest.mock import MagicMock, PropertyMock, call, patch
+from unittest.mock import AsyncMock, MagicMock, PropertyMock, call, patch
 
 import pytest
 
 import glances.plugins.containers.model as model_mod
+from glances.alerts import GlancesAlerts
 from glances.plugins.containers.model import PluginModel
 
 
@@ -389,6 +390,70 @@ async def test_grab_aggregates_multiple_monitors_for_same_engine(store_with, con
     assert urls == {"unix:///d1.sock", "unix:///d2.sock"}
 
 
+_LIMITS = {"cpu_warning": "70", "cpu_critical": "90", "mem_warning": "50", "mem_critical": "70"}
+
+
+def _host(name, cpu, mem):
+    """An endpoint with one container called `web`."""
+    container = {"name": "web", "id": name, "key": "name", "cpu_percent": cpu}
+    container["memory"] = {} if mem is None else {"usage": mem, "limit": 100}
+    return _FakeMonitor([container], engine_url=f"tcp://{name}:2375")
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("order", [1, -1])
+@pytest.mark.parametrize(
+    "hosts, expected",
+    [
+        # Sorted by CPU, the idle container comes last: its level replaced the critical one.
+        ([("a", 5.0, 10), ("b", 95.0, 10)], {"cpu_percent": "critical", "memory_percent": "ok"}),
+        # The most severe level of each field, whatever the container.
+        ([("a", 5.0, 80), ("b", 75.0, 10)], {"cpu_percent": "warning", "memory_percent": "critical"}),
+        # A container without stats hides nothing.
+        ([("a", None, None), ("b", 95.0, 60)], {"cpu_percent": "critical", "memory_percent": "warning"}),
+        # Three hosts, the most severe one in the middle for the memory.
+        ([("a", 1.0, 1), ("b", 80.0, 1), ("c", 40.0, 75)], {"cpu_percent": "warning", "memory_percent": "critical"}),
+        ([("a", 1.0, 1), ("b", 2.0, 2)], {"cpu_percent": "ok", "memory_percent": "ok"}),
+    ],
+)
+async def test_same_name_on_two_hosts_reports_the_most_severe_level(store_with, config_with, order, hosts, expected):
+    p = _model_with_monitors(store_with, config_with, [_host(*h) for h in hosts[::order]], _LIMITS)
+    await p.update()
+    assert {f: e["level"] for f, e in p.get_stats()["_levels"]["web"].items()} == expected
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("order", [1, -1])
+async def test_same_name_on_two_hosts_alert_and_action_name_the_right_container(store_with, config_with, order):
+    section = _LIMITS | {"cpu_percent_critical_action": "cpu", "memory_percent_critical_action": "mem"}
+    # The container without stats comes first in one of the two orders.
+    monitors = [_host("none", None, None), _host("a", 5.0, 80), _host("b", 95.0, 10), _host("c", 1.0, 1)][::order]
+    p = _model_with_monitors(store_with, config_with, monitors, section)
+    action = MagicMock(action_name="action", execute=AsyncMock())
+    config = config_with({"alerts": {"warmup_cycles": "0", "min_duration_seconds": "0"}, "containers": section})
+    alerts = GlancesAlerts(config, actions={"action": action})
+    p._sort = lambda stats: stats
+    await p.update()
+    await alerts.ingest_plugin(p)
+    await alerts.drain()
+    events = {e["field"]: (e["key"], e["level"], e["value"]) for e in alerts.get_history()}
+    assert events == {"cpu_percent": ("web", "critical", 95.0), "memory_percent": ("web", "critical", 80.0)}
+    called = {c.args[3]: c.args[2]["id"] for c in action.execute.await_args_list}
+    assert called == {"cpu": "b", "mem": "a"}
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("order", [1, -1])
+async def test_same_name_on_two_hosts_alert_value_when_one_has_no_stats(store_with, config_with, order):
+    monitors = [_host("none", None, None), _host("b", 95.0, 10)][::order]
+    p = _model_with_monitors(store_with, config_with, monitors, _LIMITS)
+    alerts = GlancesAlerts(config_with({"alerts": {"warmup_cycles": "0", "min_duration_seconds": "0"}}))
+    p._sort = lambda stats: stats
+    await p.update()
+    await alerts.ingest_plugin(p)
+    assert [(e["field"], e["level"], e["value"]) for e in alerts.get_history()] == [("cpu_percent", "critical", 95.0)]
+
+
 # started_at: the engines publish the container start time (Unix seconds). 2026-10-06T08:00:00Z == 1791273600.
 _STARTED_AT = 1791273600
 _ACTIVITY = {"cpu": {"total": 1.0}, "memory": {"usage": 100}, "io": {}, "network": {}}
@@ -519,6 +584,22 @@ def test_podman_running_container_without_healthcheck_reports_state():
 def test_podman_stopped_container_ignores_health():
     stats = _podman_monitor("healthy").generate_stats(_podman_container("exited"))
     assert stats["status"] == "exited"
+
+
+@requires_docker_deps
+def test_docker_ports_list_every_host_port_once():
+    container = _docker_container("running")
+    # 80 published on 8080 (IPv4 and IPv6) and on 9080, 443 exposed but not published
+    container.ports = {
+        "80/tcp": [
+            {"HostIp": "127.0.0.1", "HostPort": "8080"},
+            {"HostIp": "::1", "HostPort": "8080"},
+            {"HostIp": "127.0.0.1", "HostPort": "9080"},
+        ],
+        "443/tcp": None,
+    }
+    stats = _docker_monitor().generate_stats(container)
+    assert stats["ports"] == "8080->80/tcp,9080->80/tcp,443/tcp"
 
 
 def _podman_fetcher(inspect_data, later=None):

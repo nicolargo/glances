@@ -69,6 +69,10 @@ class Export(GlancesExportBase):
             response = requests.post(self.url, json=self._buffer, allow_redirects=True, timeout=TIMEOUT)
             response.raise_for_status()
         except requests.RequestException as e:
-            logger.warning("Cannot export stats to the RESTful endpoint %s (%s)", self._logged_url, e)
+            logger.warning(
+                "Cannot export stats to the RESTful endpoint %s (%s)",
+                self._logged_url,
+                secure_option("url", str(e)),
+            )
         else:
             logger.debug("Export %d plugins to the RESTful endpoint %s", len(self._buffer), self._logged_url)

@@ -288,7 +288,7 @@ class Stdout(threading.Thread):
         One that found nothing (no GPU, no container) has published an empty
         list: it is not late.
         """
-        return sorted(n for n in self._wanted() if n in self._plugins and not self._plugins[n].get_stats())
+        return sorted(n for n in self._wanted() if n in self._plugins and not self._plugins[n].is_collected())
 
     def run(self) -> None:
         printed = 0

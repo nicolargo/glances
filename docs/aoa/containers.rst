@@ -62,6 +62,11 @@ under the ``[containers]`` section:
     # Define Podman sock (legacy fallback if podman_urls is not set)
     #podman_sock=unix:///run/user/1000/podman/podman.sock
 
+When containers of several endpoints have the same name, they share one alert and one
+colour: the most severe level is reported, and ``min_duration_seconds`` applies to all of
+them together. The variables of an action (``{{id}}``, ``{{engine_url}}``) are those of
+the container which has this level.
+
 Every container is shown unless the right column runs out of height: the
 process list (down to 3 rows) and resolved alerts give way first, then the list
 is cut and the ``CONTAINER`` header shows ``N/M`` (``N`` displayed out of ``M``).
@@ -85,9 +90,11 @@ When omitted, all containers continue to be collected, regardless of the
     ``cpu_careful/cpu_warning/cpu_critical``,
     ``mem_careful/mem_warning/mem_critical``, and the per-container overrides
     ``<name>_cpu_*`` / ``<name>_mem_*``. MEM thresholds are evaluated as a
-    percentage of each container's memory **limit**. Action keys use the
-    stat names instead: ``<name>_cpu_percent_<level>_action`` and
-    ``<name>_memory_percent_<level>_action``.
+    percentage of each container's memory **limit**. Action keys accept
+    the threshold names (``<name>_cpu_<level>_action``,
+    ``<name>_mem_<level>_action``) and the stat names
+    (``<name>_cpu_percent_<level>_action``,
+    ``<name>_memory_percent_<level>_action``, used first).
     ``disable_stats`` accepts any of the following (case-insensitive):
     ``name,status,uptime,cpu,mem,diskio,networkio,ports,command``.
 

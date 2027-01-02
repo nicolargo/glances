@@ -103,6 +103,10 @@ class GlancesExportBase(ABC):
     (``glances/exports/glances_<export_name>/``) and the CLI token accepted
     by ``--export``."""
 
+    # One-shot snapshots can wait for the first collection. Other backends
+    # may infer column types from the first non-empty batch.
+    WAIT_FOR_FIRST_UPDATE: ClassVar[bool] = False
+
     # Numeric backends can keep booleans distinct from the strings "true" and "false".
     _PRESERVE_BOOLEANS: ClassVar[bool] = False
 
@@ -232,9 +236,11 @@ class GlancesExportBase(ABC):
                     value = " ".join([str(v) for v in value])
                 if isinstance(value, dict):
                     item_names, item_values = self.build_export(value)
-                    item_names = [pre_key + key + str(i) for i in item_names]
-                    export_names += item_names
-                    export_values += item_values
+                    for item_name, item_value in zip(item_names, item_values):
+                        full_name = pre_key + key + str(item_name)
+                        if not self.is_excluded(full_name):
+                            export_names.append(full_name)
+                            export_values.append(item_value)
                 else:
                     if self.is_excluded(pre_key + key):
                         continue
@@ -391,9 +397,13 @@ class GlancesExportBase(ABC):
         if cached is not None:
             return cached
 
-        limits: dict[str, Any] = {
-            "history_size": self.config.get_float_value("global", "history_size", self._DEFAULT_HISTORY_SIZE)
-        }
+        try:
+            history_size = self.config.get_float_value("global", "history_size", self._DEFAULT_HISTORY_SIZE)
+        except ValueError:
+            # An empty or non-numeric value must not stop the export
+            history_size = self._DEFAULT_HISTORY_SIZE
+
+        limits: dict[str, Any] = {"history_size": history_size}
 
         for option, _ in self.config.items(plugin.plugin_name):
             # Option names keep their case: test and export them lower-cased,

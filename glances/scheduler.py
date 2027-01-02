@@ -56,6 +56,10 @@ logger = logging.getLogger(__name__)
 # because that one is an actual cross-module call, not a bare constant.
 _DEFAULT_REFRESH_TIME = 2.0
 
+# Match the first collection deadline for --stdout-csv (#4051). A lookup
+# can itself take a full refresh, even at the default of two seconds.
+_FIRST_COLLECTION_TIMEOUT = 30.0
+
 # Idle mode: seconds without client activity before the loops slow down, and
 # the default slowdown factor (`[global] idle_refresh_factor`).
 _IDLE_AFTER = 30.0
@@ -94,6 +98,7 @@ class AsyncScheduler:
         # Idle mode (see `enable_idle_mode`): off until a server turns it on.
         self._idle_factor: float = 1.0
         self._last_activity: float = time.monotonic()
+        self._idle: bool = False
         self._wake = asyncio.Event()
 
     # ------------------------------------------------------------ idle mode
@@ -113,20 +118,48 @@ class AsyncScheduler:
 
     def touch(self) -> None:
         """Record client activity; wake the loops if they were in idle mode."""
-        was_idle = self._is_idle()
+        was_idle = self._idle or self._is_idle()
         self._last_activity = time.monotonic()
+        self._idle = False
         if was_idle:
+            self._notify_resume()
             woken, self._wake = self._wake, asyncio.Event()
             woken.set()
 
     def _is_idle(self) -> bool:
         return self._idle_factor > 1.0 and time.monotonic() - self._last_activity > _IDLE_AFTER
 
+    async def _notify_idle(self) -> None:
+        for entry in self._entries:
+            hook = getattr(entry.plugin, "on_idle", None)
+            if hook is None:
+                continue
+            try:
+                await asyncio.to_thread(hook)
+            except Exception as e:
+                logger.warning("Scheduler: on_idle() of %s failed: %s", entry.plugin.plugin_name, e)
+
+    def _notify_resume(self) -> None:
+        for entry in self._entries:
+            hook = getattr(entry.plugin, "on_resume", None)
+            if hook is None:
+                continue
+            try:
+                hook()
+            except Exception as e:
+                logger.warning("Scheduler: on_resume() of %s failed: %s", entry.plugin.plugin_name, e)
+
     async def _sleep(self, seconds: float) -> None:
         if self._idle_factor == 1.0:
             await asyncio.sleep(seconds)
             return
         if self._is_idle():
+            if not self._idle:
+                self._idle = True
+                await self._notify_idle()
+                # If client activity resumed while on_idle() ran, skip the idle sleep.
+                if not self._idle:
+                    return
             seconds *= self._idle_factor
         try:
             await asyncio.wait_for(self._wake.wait(), seconds)
@@ -271,9 +304,18 @@ class AsyncScheduler:
             raise RuntimeError("Cannot run scheduler with no registered plugins")
 
         self._running = True
-        self._tasks = [asyncio.create_task(self._plugin_loop(entry)) for entry in self._entries]
+        # A one-shot export has no later cycle to pick up a slow plugin.
+        # Never hold up a continuing export stream for the first snapshot.
+        wait_for_stats = stop_after == 1 and any(exporter.WAIT_FOR_FIRST_UPDATE for exporter in self._exporters)
+        first_updates: dict[asyncio.Future[None], str] = {}
+        for entry in self._entries:
+            first_update = None
+            if wait_for_stats and getattr(entry.plugin, "EXPORTABLE", True):
+                first_update = asyncio.get_running_loop().create_future()
+                first_updates[first_update] = entry.plugin.plugin_name
+            self._tasks.append(asyncio.create_task(self._plugin_loop(entry, first_update)))
         if self._exporters:
-            self._tasks.append(asyncio.create_task(self._export_loop(stop_after)))
+            self._tasks.append(asyncio.create_task(self._export_loop(first_updates, stop_after)))
         try:
             if stop_after is None:
                 # return_exceptions=True so a single task raising does not
@@ -347,7 +389,7 @@ class AsyncScheduler:
                 # Defensive: alerts must never tear down the loop either.
                 logger.warning("Alerts ingest failed for %s: %s", plugin_name, e)
 
-    async def _plugin_loop(self, entry: _PluginEntry) -> None:
+    async def _plugin_loop(self, entry: _PluginEntry, first_update: asyncio.Future[None] | None) -> None:
         """Per-plugin loop: `update()` → optional alerts ingest → `sleep`, forever.
 
         The *first* sleep of each loop uses `min(global_refresh,
@@ -370,13 +412,15 @@ class AsyncScheduler:
         while True:
             await self._update_once(entry)
             if first_cycle:
+                if first_update is not None:
+                    first_update.set_result(None)
                 sleep_time = min(self._global_refresh_time(), entry.refresh_time)
                 first_cycle = False
             else:
                 sleep_time = entry.refresh_time
             await self._sleep(sleep_time)
 
-    async def _export_loop(self, stop_after: int | None = None) -> None:
+    async def _export_loop(self, first_updates: dict[asyncio.Future[None], str], stop_after: int | None = None) -> None:
         """Single loop driving every registered exporter, forever.
 
         One `to_thread` handoff per exporter per tick — never per plugin.
@@ -398,10 +442,20 @@ class AsyncScheduler:
         once at `register()` rather than on every iteration.
         """
         sleep_time = self._export_refresh_time()
+        exporters = self._exporters
+        if first_updates:
+            # Let other exporters take their usual first batch before waiting.
+            exporters = sorted(exporters, key=lambda exporter: exporter.WAIT_FOR_FIRST_UPDATE)
         cycles = 0
         while True:
             plugins = [entry.plugin for entry in self._entries]
-            for exporter in self._exporters:
+            for exporter in exporters:
+                if first_updates and exporter.WAIT_FOR_FIRST_UPDATE:
+                    _, pending = await asyncio.wait(first_updates, timeout=_FIRST_COLLECTION_TIMEOUT)
+                    if pending:
+                        late = sorted(first_updates[future] for future in pending)
+                        logger.warning("Exporting snapshot without waiting any longer for %s", ", ".join(late))
+                    first_updates.clear()
                 try:
                     await asyncio.to_thread(exporter.update, plugins)
                 except Exception as e:

@@ -1387,10 +1387,7 @@ def assemble(
         # REST client sees -- v4 logs "only available in standalone mode" for
         # the same reason (`main.py:150-152`). The `ENTER` hotkey writes this
         # same property.
-        if getattr(args, "process_filter", None):
-            glances_processes.process_filter = args.process_filter
-            if glances_processes.process_filter is None:
-                logger.error("Invalid --process-filter pattern (not a regular expression): %s", args.process_filter)
+        apply_process_filter(args)
         # `--process-focus`, else `[processlist] focus` (v4 `main.py:521-527`,
         # `processlist/__init__.py:253-256`). TUI mode only for the reason the
         # filter is: the engine is process-global, a server-wide focus would
@@ -1614,6 +1611,18 @@ def start_discovery(poller: Any, args: argparse.Namespace) -> Any:
     return discovery if discovery.start() else None
 
 
+def apply_process_filter(args: argparse.Namespace) -> None:
+    """`-f/--process-filter`: the filter a TUI starts with, or none.
+
+    Always set: the browser opens one client after the other in the same
+    process, and the filter typed in the last one must not stay behind.
+    """
+    pattern = getattr(args, "process_filter", None) or None
+    glances_processes.process_filter = pattern
+    if pattern and glances_processes.process_filter is None:
+        logger.error("Invalid --process-filter pattern (not a regular expression): %s", pattern)
+
+
 def open_client(
     args: argparse.Namespace,
     config: GlancesConfig,
@@ -1678,6 +1687,7 @@ def open_client(
         # Local import: curses is only needed when the TUI is on (as in `assemble`).
         from glances.outputs.glances_curses import Tui
 
+        apply_process_filter(args)
         options = tui_view_options(args)
         tui = Tui(
             store=store,

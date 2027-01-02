@@ -72,12 +72,19 @@ class ProcessListModelBase(GlancesPluginBase[list]):
         # as v4 has one filter for the per-process and per-program views.
         self._export_patterns: list[re.Pattern[str]] = self._compile_filter("export", section="processlist")
         # Read once: both views use the `[processlist]` section.
+        self._engine_scanned = False
         self._disable_virtual_memory: bool = bool(self.config.get("processlist", "disable_virtual_memory", False))
 
     def _add_metadata(self) -> None:
         super()._add_metadata()
         self._metadata["cpucore"] = _LOGICAL_CORES
         self._metadata["disable_virtual_memory"] = self._disable_virtual_memory
+        # `processcount` runs the process engine and publishes once its scan is
+        # over: a list read before that is empty, not an answer.
+        self._engine_scanned = bool(self.store.get("processcount"))
+
+    def is_collected(self) -> bool:
+        return self._engine_scanned and super().is_collected()
 
     def get_export(self) -> list[dict[str, Any]]:
         """Filtered export view (v4 parity, issue #794)."""

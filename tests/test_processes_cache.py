@@ -14,7 +14,10 @@ from glances.processes import GlancesProcesses
 
 @pytest.fixture
 def processes():
-    return GlancesProcesses()
+    processes = GlancesProcesses()
+    # The process table of Windows has the real processes: one of them may have the PID of a fake one
+    processes.process_table = None
+    return processes
 
 
 def test_remove_non_running_procs_keeps_running_pids(processes):
@@ -104,6 +107,7 @@ def _cpu_time(fn):
     return time.perf_counter() - start
 
 
+@pytest.mark.performance
 def test_process_iter_uses_no_more_cpu_than_psutil_process_iter(processes):
     attrs = list(dict.fromkeys(processes.get_sorted_attrs() + ['pid'] + processes.get_cached_attrs()))
 

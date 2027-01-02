@@ -41,6 +41,7 @@ from glances.config import GlancesConfig
 from glances.globals import split_esc
 from glances.history import HistoryStore
 from glances.plugins.plugin.thresholds import (
+    LEVELS,
     compute_level,
     compute_level_categorical,
     read_thresholds,
@@ -323,6 +324,9 @@ class GlancesPluginBase(Generic[T], ABC):
         self._raw_previous: dict[str, Any] | None = None
         self._metadata: dict[str, Any] = {}
         self._levels: dict[str, Any] = {}
+        # Position in the stats of the item a level comes from, only for the
+        # items which share their primary key: {(str(pk_value), field): position}.
+        self.level_positions: dict[tuple[str, str], int] = {}
         self._last_update_ts: float | None = None
         self._cycle_ts: float | None = None
 
@@ -521,6 +525,20 @@ class GlancesPluginBase(Generic[T], ABC):
         (e.g. ``containers`` engine streaming threads). Called once by the
         scheduler on shutdown, after the plugin's update loop is cancelled.
         Must be safe to call even if the plugin never produced stats.
+        """
+
+    def on_idle(self) -> None:
+        """React to the scheduler entering idle mode (no active REST clients).
+
+        Default no-op. May perform blocking teardown (called via
+        ``asyncio.to_thread`` by the scheduler).
+        """
+
+    def on_resume(self) -> None:
+        """React to client activity waking the scheduler from idle mode.
+
+        Default no-op. Must be fast and non-blocking (called on the event loop
+        before waking plugin update loops).
         """
 
     def _filter_collection(self, items: list[dict[str, Any]]) -> list[dict[str, Any]]:
@@ -828,6 +846,7 @@ class GlancesPluginBase(Generic[T], ABC):
         — indexed by the primary-key value of each item.
         """
         self._levels = {}
+        self.level_positions = {}
 
         if not self.IS_COLLECTION:
             if not isinstance(self._stats, dict):
@@ -849,22 +868,36 @@ class GlancesPluginBase(Generic[T], ABC):
         plugin_thresholds = self._precompute_plugin_thresholds()
         fields_with_pk_overrides = self._scan_pk_override_fields()
 
-        for item in self._stats:
+        seen: set[str] = set()
+        shared: set[str] = set()
+        positions: dict[tuple[str, str], int] = {}
+        for position, item in enumerate(self._stats):
             if not isinstance(item, dict):
                 continue
             pk_value = item.get(self._primary_key)
             if pk_value is None:
                 continue
+            key = str(pk_value)
+            (shared if key in seen else seen).add(key)
             entry: dict[str, Any] = {}
             self._compute_levels_for_item(
                 item,
                 entry,
-                pk_value=str(pk_value),
+                pk_value=key,
                 plugin_thresholds=plugin_thresholds,
                 fields_with_pk_overrides=fields_with_pk_overrides,
             )
-            if entry:
-                self._levels[pk_value] = entry
+            if not entry:
+                continue
+            # Items can share the key, e.g. containers of the same name on two
+            # hosts: keep the most severe level of each field.
+            levels = self._levels.setdefault(pk_value, {})
+            for field_name, new in entry.items():
+                old = levels.get(field_name)
+                if old is None or LEVELS.index(new["level"]) > LEVELS.index(old["level"]):
+                    levels[field_name] = new
+                    positions[key, field_name] = position
+        self.level_positions = {source: position for source, position in positions.items() if source[0] in shared}
 
     # --------------------------------------------------- threshold precompute
 
@@ -936,12 +969,12 @@ class GlancesPluginBase(Generic[T], ABC):
             key = key.lower()
             for field_name, schema in self._watched_fields:
                 tkey = self._threshold_key(field_name, schema)
-                # Pattern: `<pk>_<tkey>_<level>` — `<pk>` must be non-empty
-                # and must NOT be ``<tkey>_`` (that's the plain
-                # `<tkey>_<level>` key, already handled by precompute).
+                # Pattern: `<pk>_<tkey>_<level>` -- `<pk>` must be non-empty.
+                # The plain `<tkey>_<level>` key can't end with the suffix,
+                # and `<pk>` may itself start with `<tkey>_` (e.g. `cpu_worker`).
                 for level in levels:
                     suffix = f"_{tkey}_{level}"
-                    if key.endswith(suffix) and not key.startswith(f"{tkey}_"):
+                    if key.endswith(suffix):
                         # `<pk>` is whatever precedes `_<tkey>_<level>` —
                         # must be non-empty.
                         prefix_len = len(key) - len(suffix)
@@ -1242,6 +1275,10 @@ class GlancesPluginBase(Generic[T], ABC):
         Returns an empty dict if the plugin has never produced stats yet.
         """
         return self.store.get(self.plugin_name, {})
+
+    def is_collected(self) -> bool:
+        """True once the plugin has published its first collection."""
+        return bool(self.get_stats())
 
     def get_export(self) -> dict[str, Any] | list[dict[str, Any]]:
         """Filtered view for export modules (architecture §7.2).

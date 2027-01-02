@@ -4,6 +4,9 @@ name: test
 
 on:
   workflow_call:
+    secrets:
+      CODACY_PROJECT_TOKEN:
+        required: false
 
 jobs:
 
@@ -42,7 +45,8 @@ jobs:
       matrix:
         # Python EOL version are note tested
         # Multiple Python version only tested for Linux
-        python-version: ["3.11", "3.12", "3.13", "3.14", "3.15"]
+        # A pull request only runs the oldest and the newest ones
+        python-version: ${{ fromJSON(github.event_name == 'pull_request' && '["3.11", "3.15"]' || '["3.11", "3.12", "3.13", "3.14", "3.15"]') }}
 
     permissions:
       contents: read
@@ -59,12 +63,28 @@ jobs:
 
       - name: Install dependencies
         run: |
-          python -m pip install ".[all]" pytest pytest-asyncio docutils playwright
+          python -m pip install ".[all]" pytest pytest-asyncio pytest-cov pytest-xdist docutils playwright
           python -m playwright install --with-deps chromium
+
+      # Alone on the runner, in its own step: PowerShell only reports the exit
+      # code of the last command of a step
+      - name: Memory leak and performance tests
+        run: |
+          python -m pytest tests/ -m "memoryleak or performance"
 
       - name: Unitary tests
         run: |
-          python -m pytest tests/
+          python -m pytest tests/ -m "not memoryleak and not performance" -n auto --dist worksteal ${{ matrix.python-version == '3.15' && '--cov --cov-report=xml' || '' }}
+
+      # Pull requests from forks have no access to the token. A Codacy outage
+      # must not block the build jobs.
+      - name: Upload coverage to Codacy
+        if: github.event_name == 'push' && github.ref == 'refs/heads/develop' && matrix.python-version == '3.15'
+        continue-on-error: true
+        uses: codacy/codacy-coverage-reporter-action@89d6c85cfafaec52c72b6c5e8b2878d33104c699 # v1.3.0
+        with:
+          project-token: ${{ secrets.CODACY_PROJECT_TOKEN }}
+          coverage-reports: coverage.xml
 
   test-windows:
 
@@ -74,6 +94,8 @@ jobs:
     timeout-minutes: 15
     strategy:
       matrix:
+        # For the moment should be pinned to Python 3.14
+        # Could not find a version that satisfies the requirement windows-curses
         python-version: ["3.14"]
 
     permissions:
@@ -91,11 +113,17 @@ jobs:
 
     - name: Install dependencies
       run: |
-        python -m pip install ".[all]" pytest pytest-asyncio docutils
+        python -m pip install ".[all]" pytest pytest-asyncio pytest-xdist docutils
+
+    # Alone on the runner, in its own step: PowerShell only reports the exit
+    # code of the last command of a step
+    - name: Memory leak and performance tests
+      run: |
+        python -m pytest tests/ -m "memoryleak or performance"
 
     - name: Unitary tests
       run: |
-        python -m pytest tests/
+        python -m pytest tests/ -m "not memoryleak and not performance" -n auto --dist worksteal
 
   test-macos:
 
@@ -106,7 +134,7 @@ jobs:
     strategy:
       matrix:
         # Only test the latest stable version
-        python-version: ["3.14"]
+        python-version: ["3.15"]
 
     permissions:
       contents: read
@@ -123,11 +151,17 @@ jobs:
 
       - name: Install dependencies
         run: |
-          python -m pip install ".[all]" pytest pytest-asyncio docutils
+          python -m pip install ".[all]" pytest pytest-asyncio pytest-xdist docutils
+
+      # Alone on the runner, in its own step: PowerShell only reports the exit
+      # code of the last command of a step
+      - name: Memory leak and performance tests
+        run: |
+          python -m pytest tests/ -m "memoryleak or performance"
 
       - name: Unitary tests
         run: |
-          python -m pytest tests/
+          python -m pytest tests/ -m "not memoryleak and not performance" -n auto --dist worksteal
 
   test-freebsd:
 

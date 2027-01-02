@@ -24,6 +24,7 @@ import sys
 import time
 from collections import namedtuple
 from datetime import UTC, datetime, timedelta
+from types import SimpleNamespace
 
 import pytest
 
@@ -143,9 +144,12 @@ class _PgTransaction:
 class _PgConnection:
     instances: list[_PgConnection] = []
     fail = False
+    closed = False
 
     def __init__(self, **kwargs):
         self.kwargs = kwargs
+        self.pgconn = SimpleNamespace(ssl_in_use=False)
+        self.info = SimpleNamespace(get_parameters=dict)
         self.statements: list[tuple[str, object]] = []
         self.events: list[str] = []
         self.tables: set[str] = set()
@@ -273,6 +277,61 @@ def test_timescaledb_failing_write_is_one_warning_per_plugin(monkeypatch, caplog
     assert caplog.text.count("Cannot export fakecollection stats to TimescaleDB") == 1
     assert _PgConnection.instances[0].events == ["rollback", "rollback"]
     assert "p w'd" not in caplog.text
+
+
+def test_timescaledb_reconnects_after_a_lost_connection(monkeypatch, caplog):
+    _fake_psycopg(monkeypatch)
+    from glances.exports.glances_timescaledb.export import Export
+
+    server = SimpleNamespace(up=True, connections=0)
+
+    def connect(**kwargs):
+        server.connections += 1
+        if not server.up:
+            raise OSError("connection refused\nforged line")
+        return _PgConnection(**kwargs)
+
+    monkeypatch.setattr(sys.modules["psycopg"], "connect", connect)
+    config = make_config({"timescaledb": TIMESCALE})
+    exporter = Export(config)
+
+    def cycle():
+        server.connections = 0
+        before = sum(len(conn.statements) for conn in _PgConnection.instances)
+        exporter.update(plugins(config))
+        return sum(len(conn.statements) for conn in _PgConnection.instances) > before, server.connections
+
+    assert cycle() == (True, 0)
+    exporter.client.closed = True
+    server.up = False
+    # One try per cycle while the server is down
+    assert cycle() == (False, 1)
+    assert cycle() == (False, 1)
+    assert "\nforged line" not in caplog.text
+    server.up = True
+    assert cycle() == (True, 1)
+    assert cycle() == (True, 0)
+    first, second = _PgConnection.instances
+    assert second.kwargs == {**first.kwargs, "connect_timeout": 5}
+
+
+@pytest.mark.parametrize(("parameters", "sslmode"), [({}, "require"), ({"sslmode": "verify-full"}, None)])
+def test_timescaledb_does_not_reconnect_without_the_tls_it_had(monkeypatch, parameters, sslmode):
+    _fake_psycopg(monkeypatch)
+    from glances.exports.glances_timescaledb.export import Export
+
+    class Connection(_PgConnection):
+        def __init__(self, **kwargs):
+            super().__init__(**kwargs)
+            self.pgconn.ssl_in_use = True
+            self.info.get_parameters = lambda: parameters
+
+    monkeypatch.setattr(sys.modules["psycopg"], "connect", Connection)
+    config = make_config({"timescaledb": TIMESCALE})
+    exporter = Export(config)
+    exporter.client.closed = True
+    exporter.update(plugins(config))
+    assert _PgConnection.instances[1].kwargs.get("sslmode") == sslmode, "PGSSLMODE wins"
 
 
 def test_timescaledb_exit_closes(monkeypatch):
@@ -823,3 +882,13 @@ def test_the_exporters_are_discovered_by_export(monkeypatch):
         "duckdb",
         "timescaledb",
     ]
+
+
+def test_duckdb_types_a_rate_column_that_is_still_none(monkeypatch):
+    _fake_duckdb(monkeypatch)
+    from glances.exports.glances_duckdb.export import Export
+
+    exporter = Export(make_config({"duckdb": {"database": ":memory:"}}))
+    columns, _ = exporter._rows({"bytes_recv": None, "name": None}, frozenset({"bytes_recv"}))
+    assert '"bytes_recv" DOUBLE' in columns
+    assert '"name" VARCHAR' in columns

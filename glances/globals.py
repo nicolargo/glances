@@ -519,6 +519,26 @@ def file_exists(filename):
     return os.path.isfile(filename) and os.access(filename, os.R_OK)
 
 
+def _is_junction(entry):
+    """Return True if a DirEntry is a Windows junction: a link that is_dir() takes for a folder.
+
+    A volume mounted in a folder has the same tag, and DirEntry.is_junction() of Python 3.12
+    is True for it too. Only the target of a junction is a path on a drive.
+    """
+    if not WINDOWS:
+        return False
+    import stat
+
+    if entry.stat(follow_symlinks=False).st_reparse_tag != stat.IO_REPARSE_TAG_MOUNT_POINT:
+        return False
+    try:
+        target = os.readlink(os.path.join(entry.path, ''))
+    except (OSError, ValueError):
+        # Not readable, or replaced since it was listed (ValueError): go on as with any folder.
+        return False
+    return os.path.splitdrive(target)[0].endswith(':')
+
+
 def folder_size(path, errno=0):
     """Return a tuple with the size of the directory given by path and the errno.
 
@@ -537,7 +557,8 @@ def folder_size(path, errno=0):
     ret_size = 0
     ret_err = errno
     visited = set()
-    stack = [path]
+    # The separator at the end makes Windows keep the spaces and dots a name ends with.
+    stack = [os.path.join(path, '')]
     root = True
     while stack:
         folder = stack.pop()
@@ -552,12 +573,13 @@ def folder_size(path, errno=0):
         root = False
         for f in entries:
             try:
-                if f.is_dir(follow_symlinks=False):
+                if f.is_dir(follow_symlinks=False) and not _is_junction(f):
+                    subfolder = os.path.join(f.path, '')
                     # Not f.stat(): its st_dev and st_ino are always 0 on Windows.
-                    st = os.stat(f.path, follow_symlinks=False)
+                    st = os.stat(subfolder, follow_symlinks=False)
                     if (st.st_dev, st.st_ino) not in visited:
                         visited.add((st.st_dev, st.st_ino))
-                        stack.append(f.path)
+                        stack.append(subfolder)
                 else:
                     ret_size += f.stat(follow_symlinks=False).st_size
             except OSError as e:
@@ -813,6 +835,14 @@ def get_ip_address(ipv6=False):
             if interface in addrs:
                 for addr in addrs[interface]:
                     if addr.family == family:
+                        # Loopback is named lo0 on macOS/BSD and
+                        # "Loopback Pseudo-Interface 1" on Windows, not lo.
+                        try:
+                            parsed = ipaddress.ip_address(addr.address.split('%')[0])
+                        except ValueError:
+                            continue
+                        if parsed.is_loopback or parsed.is_unspecified:
+                            continue
                         ip_address = addr.address
                         ip_netmask = addr.netmask
                         break

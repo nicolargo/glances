@@ -18,6 +18,8 @@ from __future__ import annotations
 import asyncio
 import tracemalloc
 
+import pytest
+
 from glances.config import GlancesConfig
 from glances.main import _MEMORY_LEAK_REFRESH, apply_memory_leak_flags, assemble, build_parser, measure_memory_leak
 
@@ -46,6 +48,7 @@ def _measure(tmp_path, monkeypatch) -> tuple[int, str]:
     return sum(stat.size_diff for stat in diff) // cycles, "\n".join(str(stat) for stat in diff[:5])
 
 
+@pytest.mark.memoryleak
 def test_memoryleak_no_history(tmp_path, monkeypatch):
     # The processes started and ended on the host during a window move the
     # psutil allocations by several KB (macOS runners: up to ~25 KB per

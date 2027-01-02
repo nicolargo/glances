@@ -132,7 +132,9 @@ def load_static_servers(config: Any) -> list[ServerEntry]:
         raw_port = str(config.get(SECTION, f"server_{n}_port", "") or "").strip()
         try:
             port = int(raw_port) if raw_port else DEFAULT_PORT
-            parse_target(name if "://" in name else f"{name}:{port}")
+            url = parse_target(name if "://" in name else f"{name}:{port}", port)[0]
+            if "://" in name and raw_port:
+                name = url
         except ValueError as e:
             logger.warning("[%s] server_%d skipped: %s", SECTION, n, e)
             continue

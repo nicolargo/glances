@@ -72,6 +72,11 @@ or to show it for every card, AMD and Intel included:
 The temperature stays available in the API and in the exports, and its
 thresholds still apply.
 
+.. note::
+    Reading the temperature of a discrete Intel GPU wakes it up. When the card
+    can suspend (runtime power management), its temperature is read every 30
+    seconds at most, and is not available while the card is suspended.
+
 You can change the threshold limits in the configuration file:
 
 .. code-block:: ini

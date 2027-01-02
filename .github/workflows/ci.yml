@@ -25,6 +25,8 @@ jobs:
       permissions:
         contents: read
       uses: ./.github/workflows/test.yml
+      secrets:
+        CODACY_PROJECT_TOKEN: ${{ secrets.CODACY_PROJECT_TOKEN }}
       needs: [quality]
     webui:
       if: github.ref == 'refs/heads/develop'

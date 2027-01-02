@@ -51,6 +51,11 @@ PCI_DEVICE_VENDOR: str = 'device/vendor'
 PCI_DEVICE_ID: str = 'device/device'
 HWMON_PATTERN: str = 'device/hwmon/hwmon*'
 HWMON_TEMP_PATTERN: str = 'temp*_input'
+PCI_RUNTIME_STATUS: str = 'device/power/runtime_status'
+PCI_RUNTIME_CONTROL: str = 'device/power/control'
+# Reading temp*_input wakes a card which uses runtime power management, or keeps
+# it awake: wait longer than its autosuspend delay (10 s by default) between reads.
+TEMPERATURE_REFRESH: int = 30
 PCI_ACT_FRQ_MHZ: str = 'gt_act_freq_mhz'
 PCI_MIN_FRQ_MHZ: str = 'gt_min_freq_mhz'
 PCI_MAX_FRQ_MHZ: str = 'gt_max_freq_mhz'
@@ -85,6 +90,8 @@ class IntelGPU:
             self.device_folders = get_device_list(drm_root_folder)
         # State for delta-based proc% computation
         self._last_sample: dict[str, tuple[int, int]] = {}
+        # Last temperature read (time, value) of the cards which can suspend
+        self._last_temperature: dict[str, tuple[float, int | None]] = {}
 
     def exit(self):
         """Close Intel GPU class."""
@@ -115,12 +122,27 @@ class IntelGPU:
             if device_stats['proc'] is None:
                 device_stats['proc'] = get_proc(device)
             # Processor temperature in °C
-            device_stats['temperature'] = get_temperature(device)
+            device_stats['temperature'] = self._get_temperature(device)
             # Fan speed in %
             device_stats['fan_speed'] = get_fan_speed(device)
             stats.append(device_stats)
 
         return stats
+
+    def _get_temperature(self, device: str) -> int | None:
+        """Return the temperature in °C without preventing the card from suspending."""
+        status = read_file(device, PCI_RUNTIME_STATUS)
+        if status in ('suspended', 'suspending'):
+            self._last_temperature.pop(device, None)
+            return None
+        if status != 'active' or read_file(device, PCI_RUNTIME_CONTROL) != 'auto':
+            # The card never suspends (or is already resuming)
+            return get_temperature(device)
+        now = time.monotonic()
+        last = self._last_temperature.get(device)
+        if last is None or now - last[0] >= TEMPERATURE_REFRESH:
+            last = self._last_temperature[device] = (now, get_temperature(device))
+        return last[1]
 
     def _compute_proc_percent(self, device: str, snapshot: dict | None) -> int | None:
         """Compute the GPU busy % based on delta of cumulative engine ns counters."""

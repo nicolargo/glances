@@ -44,7 +44,7 @@ def cfg(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
 @pytest.fixture
 def procs(monkeypatch):
     def _set(processlist):
-        monkeypatch.setattr(amps_module.glances_processes, "get_list", lambda: list(processlist), raising=False)
+        monkeypatch.setattr(amps_module.glances_processes, "get_full_list", lambda: list(processlist), raising=False)
 
     return _set
 
