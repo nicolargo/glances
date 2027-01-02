@@ -239,7 +239,13 @@ class Stdout(threading.Thread):
 
     @staticmethod
     def _print(text: str) -> None:
-        sys.stdout.write(text + "\n")
+        try:
+            sys.stdout.write(text + "\n")
+        except UnicodeEncodeError:
+            # Redirected on Windows, the output uses the ANSI code page. It stays the same
+            # for the whole stream, so a character it does not have is printed as '?'.
+            encoding = sys.stdout.encoding
+            sys.stdout.write(text.encode(encoding, "replace").decode(encoding) + "\n")
         sys.stdout.flush()
 
     def _wanted(self) -> set[str]:
