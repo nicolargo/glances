@@ -99,6 +99,33 @@ async def test_grab_flattens_and_injects_name(store, config, monkeypatch):
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("used", "available", "level"),
+    [("9", "10", "warning"), ("10", "10", "ok"), ("3", "4", "warning")],
+)
+async def test_grab_converts_the_disk_counts(store, config, monkeypatch, used, available, level):
+    # pymdstat returns the counts of `[10/9]` as strings. Compared as text,
+    # "9" is not lower than "10" and the degraded array was seen as healthy.
+    array = {**_MD1, "used": used, "available": available}
+    monkeypatch.setattr(raid_mod, "MdStat", type("F", (_FakeMdStat,), {"_arrays": {"md0": array}}))
+    p = PluginModel(store, config)
+    rows = await p._grab_stats()
+    assert rows[0]["used"] == int(used)
+    assert rows[0]["available"] == int(available)
+    assert _levels(p, rows)["md0"]["status"]["level"] == level
+
+
+@pytest.mark.asyncio
+async def test_grab_keeps_unknown_disk_counts(store, config, monkeypatch):
+    # raid0 and inactive arrays have no `[n/m]` in /proc/mdstat.
+    array = {**_MD0, "status": "inactive", "used": None, "available": None}
+    monkeypatch.setattr(raid_mod, "MdStat", type("F", (_FakeMdStat,), {"_arrays": {"md0": array}}))
+    rows = await PluginModel(store, config)._grab_stats()
+    assert rows[0]["used"] is None
+    assert rows[0]["available"] is None
+
+
+@pytest.mark.asyncio
 async def test_grab_import_error_returns_empty(store, config, monkeypatch):
     monkeypatch.setattr(raid_mod, "MdStat", None)
     p = PluginModel(store, config)
