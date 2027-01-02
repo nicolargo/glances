@@ -69,6 +69,9 @@ _CMDLINE_PLUGINS = frozenset({"processlist", "programlist"})
 # with a `?token=` query, B-16); its `user:password@` part is left to secure_option.
 _URL_QUERY_RE = re.compile(r"(://[^\s?#]*)[?#]\S*")
 
+# The account name in the path of a home folder (/home/alice, C:\Users\alice).
+_ACCOUNT_RE = re.compile(r"([/\\](?:home|Users)[/\\]+)[^/\\\s'\":,]+", re.IGNORECASE)
+
 # pyproject extras that only matter when configured, or that aggregate others.
 _SKIPPED_EXTRAS = frozenset({"all", "export", "dev"})
 
@@ -118,9 +121,21 @@ def redact(plugin_name: str, payload: Any) -> Any:
     return one(payload)
 
 
+def redact_home(text: str) -> str:
+    """`text` with the home folder written `~`, and the account name of any other one replaced."""
+    home = os.path.expanduser("~").rstrip("/\\")
+    # Not for a home which is unknown or the root folder
+    if "/" in home or "\\" in home:
+        # The path quoted in a Windows error has its backslashes doubled
+        pattern = re.escape(home).replace("\\\\", r"[/\\]{1,2}")
+        # Whole names only: /home/ann is not the start of /home/anna, nor the end of /mnt/home/ann
+        text = re.sub(rf"(?<![\w.~-]){pattern}(?=[/\\\s'\":,]|$)", "~", text, flags=re.IGNORECASE)
+    return _ACCOUNT_RE.sub(rf"\1{REDACTED}", text)
+
+
 def redact_warning(text: str) -> str:
-    """A warning line with the credentials of any URL it quotes replaced."""
-    return _URL_QUERY_RE.sub(rf"\1?{REDACTED}", secure_option("url", text))
+    """A warning line with the credentials of any URL it quotes and the account names replaced."""
+    return redact_home(_URL_QUERY_RE.sub(rf"\1?{REDACTED}", secure_option("url", text)))
 
 
 def excerpt(payload: Any) -> Any:
@@ -181,7 +196,7 @@ def collect_environment(version: str, config_sources: list[str]) -> Environment:
             ("Python", f"{platform.python_version()} ({platform.python_implementation()})"),
             ("psutil", psutil.__version__),
             ("OS", os_name),
-            ("Config", ", ".join(config_sources) or "none (defaults)"),
+            ("Config", redact_home(", ".join(config_sources)) or "none (defaults)"),
             ("Terminal", terminal),
             ("Optional", optional_dependencies()),
         ]
@@ -305,7 +320,7 @@ def render(env: Environment, results: list[PluginResult], warnings: list[str]) -
     # Errors first -- they are why the report exists -- then by update time.
     measured.sort(key=lambda r: (r.status != "error", -(r.seconds or 0.0)))
     for r in measured:
-        status = f"ERROR: {r.error}" if r.status == "error" else r.status.upper()
+        status = f"ERROR: {redact_home(str(r.error))}" if r.status == "error" else r.status.upper()
         update = f"{r.seconds * 1000:.2f} ms" if r.seconds is not None else ""
         items = "" if r.items is None else str(r.items)
         lines.append(f"| {r.name} | {_cell(status)} | {update} | {items} |")

@@ -69,7 +69,8 @@ class Export(GlancesExportBase):
         # Metric name -> Gauge. Gauges are created once and reused: creating
         # the same metric name twice raises in prometheus_client.
         self._metric_dict: dict[str, Any] = {}
-        # Labelled series written during the current cycle: (metric name, label values).
+        # Series written during the current cycle: (metric name, label values).
+        # An unlabelled gauge is tracked with an empty label tuple.
         self._series: set[tuple[str, tuple[str, ...]]] = set()
         # Plugin name -> primary key field name (None for scalar plugins).
         # Refreshed every cycle by update(), like v4.
@@ -92,13 +93,22 @@ class Export(GlancesExportBase):
         """Refresh the primary-key map, then run the standard export cycle.
 
         A series not written during this cycle (container stopped, disk
-        unplugged...) is removed: its gauge would keep the last value forever.
+        unplugged, field no longer numeric...) is removed: its gauge would
+        keep the last value forever. An unlabelled gauge is unregistered from
+        the collector registry, and recreated if the field comes back.
         """
         self.keys_name = {plugin.plugin_name: getattr(plugin, "_primary_key", None) for plugin in plugins}
         previous, self._series = self._series, set()
         super().update(plugins)
         for metric_name, label_values in previous - self._series:
-            self._metric_dict[metric_name].remove(*label_values)
+            gauge = self._metric_dict[metric_name]
+            if label_values:
+                gauge.remove(*label_values)
+            else:
+                from prometheus_client import REGISTRY
+
+                REGISTRY.unregister(gauge)
+                del self._metric_dict[metric_name]
 
     def export(self, name: str, columns: list[str], points: list[Any]) -> None:
         """Write one plugin's numeric fields to their gauges."""
@@ -150,3 +160,4 @@ class Export(GlancesExportBase):
                 # No configured label and no key: the gauge carries no label
                 # names, and calling labels() on it would raise.
                 gauge.set(value)
+                self._series.add((metric_name, ()))

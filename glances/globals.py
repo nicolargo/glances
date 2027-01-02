@@ -835,6 +835,14 @@ def get_ip_address(ipv6=False):
             if interface in addrs:
                 for addr in addrs[interface]:
                     if addr.family == family:
+                        # Loopback is named lo0 on macOS/BSD and
+                        # "Loopback Pseudo-Interface 1" on Windows, not lo.
+                        try:
+                            parsed = ipaddress.ip_address(addr.address.split('%')[0])
+                        except ValueError:
+                            continue
+                        if parsed.is_loopback or parsed.is_unspecified:
+                            continue
                         ip_address = addr.address
                         ip_netmask = addr.netmask
                         break

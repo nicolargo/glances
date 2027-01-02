@@ -564,3 +564,30 @@ def test_a_real_config_file_with_passwords_and_protocols(tmp_path, monkeypatch, 
     assert "protocol is ignored" in caplog.text
     assert poller.password_for(poller.servers[0]) == "pw"
     assert poller.password_for(ServerEntry(name="beta", port=61208)) == "dflt"
+
+
+def test_url_server_uses_its_port_option():
+    config = _Config(
+        serverlist={
+            "server_1_name": "https://gamma.example/glances",
+            "server_1_port": "8443",
+            "server_2_name": "https://delta.example:9000",
+            "server_2_port": "8443",
+        }
+    )
+    assert [s.target for s in sl.load_static_servers(config)] == [
+        "https://gamma.example:8443/glances",
+        "https://delta.example:9000",
+    ]
+
+
+@pytest.mark.parametrize("port", ["99999", "-5"])
+def test_url_server_with_a_port_out_of_range_is_skipped(port):
+    config = _Config(
+        serverlist={
+            "server_1_name": "https://127.0.0.1/g",
+            "server_1_port": port,
+            "server_2_name": "alpha",
+        }
+    )
+    assert [s.name for s in sl.load_static_servers(config)] == ["alpha"]
