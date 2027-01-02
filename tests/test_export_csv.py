@@ -12,6 +12,7 @@
 from __future__ import annotations
 
 import argparse
+import builtins
 import csv as csv_module
 
 import pytest
@@ -915,3 +916,108 @@ async def test_csv_rotation_survives_old_file_close_error(tmp_path, monkeypatch)
     log_error.assert_called_once()
     with (tmp_path / "glances-001.csv").open(newline="") as rotated:
         assert [row["fakevar.eth1.rx"] for row in csv_module.DictReader(rotated)] == ["20", "21"]
+
+
+class FakeUnicodePlugin(GlancesPluginBase[list]):
+    """Names a legacy Windows code page cannot (all) represent."""
+
+    plugin_name = "fakeunicode"
+    IS_COLLECTION = True
+    fields_description = {
+        "name": {"description": "n", "unit": "string", "primary_key": True},
+        "rx": {"description": "r", "unit": "bytespers"},
+    }
+
+    names = ["Café", "이더넷"]
+
+    async def _grab_stats(self) -> list:
+        return [{"name": name, "rx": 10} for name in self.names]
+
+
+@pytest.fixture
+def cp1252_locale(monkeypatch):
+    """Make a text-mode `open()` without an encoding use cp1252, as on Western Windows."""
+    from glances.exports.glances_csv import export
+
+    def locale_open(file, mode="r", *args, **kwargs):
+        if "b" not in mode and len(args) < 2:
+            kwargs.setdefault("encoding", "cp1252")
+        return builtins.open(file, mode, *args, **kwargs)
+
+    monkeypatch.setattr(export, "open", locale_open, raising=False)
+
+
+def read_csv(path) -> list[list[str]]:
+    with path.open(encoding="utf-8", newline="") as f:
+        return list(csv_module.reader(f))
+
+
+@pytest.mark.asyncio
+async def test_csv_is_utf8_whatever_the_locale(tmp_path, cp1252_locale):
+    from glances.exports.glances_csv.export import Export
+
+    config = make_config({})
+    plugin = FakeUnicodePlugin(StatsStore(), config)
+    await plugin.update()
+
+    path = tmp_path / "glances.csv"
+    exporter = Export(config, make_args(path))
+    for _ in range(3):
+        exporter.update([plugin])
+    # A new item changes the column set: the rotated file is UTF-8 too.
+    plugin.names = [*plugin.names, "Ελλάδα"]
+    await plugin.update()
+    exporter.update([plugin])
+    exporter.exit()
+
+    header, *rows = read_csv(path)
+    assert "fakeunicode.Café.rx" in header
+    assert "fakeunicode.이더넷.rx" in header
+    assert len(rows) == 2
+    rotated_header, *rotated_rows = read_csv(tmp_path / "glances-001.csv")
+    assert "fakeunicode.Ελλάδα.rx" in rotated_header
+    assert len(rotated_rows) == 1
+
+
+@pytest.mark.asyncio
+async def test_csv_appends_to_an_existing_utf8_file(tmp_path, cp1252_locale):
+    from glances.exports.glances_csv.export import Export
+
+    config = make_config({})
+    plugin = FakeUnicodePlugin(StatsStore(), config)
+    await plugin.update()
+
+    path = tmp_path / "glances.csv"
+    for _ in range(2):  # the second run appends to the file of the first one
+        exporter = Export(config, make_args(path))
+        for _ in range(3):
+            exporter.update([plugin])
+        exporter.exit()
+
+    header, *rows = read_csv(path)
+    assert "fakeunicode.이더넷.rx" in header
+    assert len(rows) == 5  # 2 (after the warm-up deferral) + 3
+    assert not (tmp_path / "glances-001.csv").exists()
+
+
+@pytest.mark.asyncio
+async def test_csv_rotates_away_from_an_existing_file_in_a_legacy_encoding(tmp_path):
+    from glances.exports.glances_csv.export import Export
+
+    config = make_config({})
+    plugin = FakeUnicodePlugin(StatsStore(), config)
+    plugin.names = ["Café"]
+    await plugin.update()
+
+    path = tmp_path / "glances.csv"
+    legacy = "timestamp,fakeunicode.Café.name,fakeunicode.Café.rx\r\n".encode("cp1252")
+    path.write_bytes(legacy)
+    exporter = Export(config, make_args(path))
+    exporter.update([plugin])  # warm-up deferral: the header on disk differs
+    exporter.update([plugin])
+    exporter.exit()
+
+    assert path.read_bytes() == legacy
+    header, *rows = read_csv(tmp_path / "glances-001.csv")
+    assert "fakeunicode.Café.rx" in header
+    assert len(rows) == 1
