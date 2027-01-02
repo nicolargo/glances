@@ -1174,9 +1174,21 @@ def discover_exporters(config: GlancesConfig, args: argparse.Namespace) -> list[
     an ``Export`` class. A module whose optional client library is missing
     raises ImportError: that is FATAL when the user asked for it (they
     passed ``--export influxdb2`` and deserve to know the library is not
-    installed), and invisible when they did not.
+    installed), and invisible when they did not. An unknown name is fatal too,
+    as in ``apply_plugin_flags()``: a typo would export nothing, silently.
     """
     exporters: list[GlancesExportBase] = []
+
+    known_names = {
+        info.name.removeprefix("glances_")
+        for info in pkgutil.iter_modules(_exports_pkg.__path__)
+        if info.ispkg and info.name.startswith("glances_")
+    }
+    for name in (getattr(args, "export", None) or "").split(","):
+        name = name.strip()
+        if name and name not in known_names:
+            logger.critical("Unknown export module %r passed to --export (see --modules-list)", name)
+            sys.exit(2)
 
     for module_info in pkgutil.iter_modules(_exports_pkg.__path__):
         if not module_info.ispkg or not module_info.name.startswith("glances_"):

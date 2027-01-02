@@ -225,6 +225,22 @@ def test_discover_exporters_returns_nothing_without_the_flag():
     assert discover_exporters(make_config({}), args) == []
 
 
+def test_discover_exporters_refuses_an_unknown_name_before_starting_any(tmp_path, caplog):
+    """`--export csv,influxdbv2` used to run without the second exporter, and without a word about it."""
+    from glances.main import apply_export_flags, build_parser, discover_exporters
+
+    csv_file = tmp_path / "out.csv"
+    args = build_parser().parse_args(["--export", "csv, influxdbv2", "--export-csv-file", str(csv_file)])
+    apply_export_flags(args)
+
+    with pytest.raises(SystemExit) as excinfo:
+        discover_exporters(make_config({}), args)
+
+    assert excinfo.value.code == 2
+    assert "Unknown export module 'influxdbv2'" in caplog.text
+    assert not csv_file.exists()
+
+
 def test_csv_and_json_file_flags_have_v4_defaults():
     from glances.main import build_parser
 
