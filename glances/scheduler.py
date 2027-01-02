@@ -33,6 +33,8 @@ import time
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
+    from collections.abc import Callable
+
     from glances.alerts import GlancesAlerts
     from glances.config import GlancesConfig
     from glances.exports.export_base import GlancesExportBase
@@ -122,20 +124,31 @@ class AsyncScheduler:
         self._last_activity = time.monotonic()
         self._idle = False
         if was_idle:
-            self._notify_resume()
+            # Invalidate queued idle hooks before any plugin resumes.
             woken, self._wake = self._wake, asyncio.Event()
+            self._notify_resume()
             woken.set()
 
     def _is_idle(self) -> bool:
         return self._idle_factor > 1.0 and time.monotonic() - self._last_activity > _IDLE_AFTER
 
     async def _notify_idle(self) -> None:
+        # touch() replaces _wake and resumes all plugins. Discard stale
+        # notifications both between hooks and while queued for a worker.
+        wake = self._wake
+
+        def notify(hook: Callable[[], None]) -> None:
+            if self._wake is wake:
+                hook()
+
         for entry in self._entries:
+            if self._wake is not wake:
+                return
             hook = getattr(entry.plugin, "on_idle", None)
             if hook is None:
                 continue
             try:
-                await asyncio.to_thread(hook)
+                await asyncio.to_thread(notify, hook)
             except Exception as e:
                 logger.warning("Scheduler: on_idle() of %s failed: %s", entry.plugin.plugin_name, e)
 

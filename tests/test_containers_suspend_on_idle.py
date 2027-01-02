@@ -272,3 +272,29 @@ def test_engine_monitors_clear_fetchers_on_stop():
     lmon.stop()
     lf.stop.assert_called_once()
     assert lmon.stats_fetchers == {}
+
+
+async def test_resume_during_idle_dispatch_keeps_later_container_streams_open():
+    streams = []
+    container = _make_docker_container("aaa111111111", "web", streams)
+    plugin, monitor = _make_plugin_with_docker(True, [container], streams)
+    try:
+        await plugin.update()
+        assert set(monitor.stats_fetchers) == {container.id}
+
+        scheduler = AsyncScheduler(store=StatsStore(), config=GlancesConfig())
+        loop = asyncio.get_running_loop()
+        # Simulate a client resuming the scheduler before the next plugin's turn.
+        first = SimpleNamespace(plugin_name="first", on_idle=lambda: loop.call_soon_threadsafe(scheduler.touch))
+        scheduler.register(first, refresh_time=1.0)
+        scheduler.register(plugin, refresh_time=1.0)
+        scheduler.enable_idle_mode()
+        scheduler._last_activity = time.monotonic() - 1000
+        await scheduler._sleep(0.1)
+
+        assert not scheduler._is_idle()
+        await plugin.update()
+        assert set(monitor.stats_fetchers) == {container.id}
+        assert len(streams) == 1
+    finally:
+        plugin.stop()
