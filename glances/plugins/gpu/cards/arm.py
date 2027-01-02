@@ -207,11 +207,11 @@ def get_temperature(device_folder: str, thermal_root: str = THERMAL_ROOT_FOLDER)
     for temp_file in glob.glob(HWMON_TEMPERATURE_PATTERN, root_dir=search_root):
         value = read_file(search_root, temp_file)
         if value is None:
-            return None
+            continue
         try:
             temp_input.append(int(value))
         except ValueError:
-            return None
+            continue
     if temp_input:
         return round(sum(temp_input) / len(temp_input) / 1000)
     return get_soc_temperature(thermal_root)

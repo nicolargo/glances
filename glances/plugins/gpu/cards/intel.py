@@ -304,13 +304,25 @@ def get_proc(device_folder: str) -> int | None:
     act_freq = read_file(device_folder, PCI_ACT_FRQ_MHZ)
     max_freq = read_file(device_folder, PCI_MAX_FRQ_MHZ)
     if act_freq and max_freq:
+        try:
+            act_val = int(act_freq)
+            max_val = int(max_freq)
+        except ValueError:
+            return None
+        if max_val <= 0:
+            return None
         min_freq = read_file(device_folder, PCI_MIN_FRQ_MHZ)
-        if min_freq and int(min_freq) < int(max_freq):
-            # Old i915 GPUs idle at the hardware minimum rather than 0 MHz,
-            # so the idle floor must not be counted as load: report the
-            # ratio over the usable range above it.
-            return max(0, min(100, round((int(act_freq) - int(min_freq)) / (int(max_freq) - int(min_freq)) * 100)))
-        return round(int(act_freq) / int(max_freq) * 100)
+        if min_freq:
+            try:
+                min_val = int(min_freq)
+            except ValueError:
+                min_val = None
+            if min_val is not None and min_val < max_val:
+                # Old i915 GPUs idle at the hardware minimum rather than 0 MHz,
+                # so the idle floor must not be counted as load: report the
+                # ratio over the usable range above it.
+                return max(0, min(100, round((act_val - min_val) / (max_val - min_val) * 100)))
+        return round(act_val / max_val * 100)
     return None
 
 
