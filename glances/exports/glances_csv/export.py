@@ -287,7 +287,12 @@ class Export(GlancesExportBase):
             )
             return False
 
-        self.csv_file.close()
+        # close() can report a delayed write error even after closing the
+        # old file. The new header is already flushed, so keep exporting.
+        try:
+            self.csv_file.close()
+        except OSError as e:
+            logger.error("CSV export: error closing %s (%s) — continuing in %s", old_path, e, new_path)
         self.csv_file = new_file
         self.writer = new_writer
         self.csv_filename = new_path
