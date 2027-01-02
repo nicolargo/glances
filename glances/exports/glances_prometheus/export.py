@@ -33,7 +33,7 @@ import sys
 from numbers import Number
 from typing import TYPE_CHECKING, Any
 
-from glances.exports.export_base import GlancesExportBase
+from glances.exports.export_base import GlancesExportBase, item_keys, split_item
 from glances.logger import logger
 
 if TYPE_CHECKING:
@@ -119,16 +119,15 @@ class Export(GlancesExportBase):
         # Only numbers reach Prometheus; booleans convert to 1.0/0.0.
         data = {str(k): float(v) for k, v in zip(columns, points) if isinstance(v, Number)}
 
+        items = set(item_keys(columns))
+
         for metric, value in data.items():
             parsed_labels = self.parse_tags(self.labels)
             metric_name = self.prefix + self.METRIC_SEPARATOR + name + self.METRIC_SEPARATOR
             primary_key = self.keys_name.get(name)
             try:
                 if primary_key is not None:
-                    # A collection item is exported as `<item key>.<field>`:
-                    # the item key itself may hold dots (VLAN `eth0.100`,
-                    # mount point `/mnt/v1.2`), field names never do.
-                    obj, stat = metric.rsplit(".", 1)
+                    obj, stat = split_item(metric, items)
                 else:
                     # ValueError when the metric has no dot OR more than one:
                     # v4 relies on that to route both plain fields and
