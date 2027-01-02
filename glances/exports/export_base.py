@@ -290,9 +290,7 @@ class GlancesExportBase(ABC):
         data_dict = dict(zip(columns, points))
 
         # issue1871 — a '<x>.key' column marks '<x>' as a measurement identity.
-        keys_list = [k.rsplit(".", 1)[0] for k in columns if k.endswith(".key")]
-        if not keys_list:
-            keys_list = [None]
+        keys_list = item_keys(columns) or [None]
 
         for measurement in keys_list:
             if measurement is not None:
@@ -527,6 +525,28 @@ class GlancesExportBase(ABC):
 # `?query#fragment` after a URL authority, up to the next whitespace: applied
 # to a whole config value, so a token holding a comma goes with it.
 _URL_QUERY_RE = re.compile(r"(?<=://)([^\s?#]*)[?#]\S*")
+
+
+def item_keys(columns: list[str]) -> list[str]:
+    """The items of a flattened collection: a `<item>.key` column marks each of them (issue #1871)."""
+    return [c.rsplit(".", 1)[0] for c in columns if c.endswith(".key")]
+
+
+def split_item(column: str, items: set[str]) -> list[str]:
+    """Split `eth0.rx`, a column of a collection with these `items`, into `["eth0", "rx"]`.
+
+    Both sides may hold dots: the item (VLAN `eth0.100`, mount point
+    `/mnt/v1.2`), and the field when it is the threshold of such an item
+    (`network_eth0.100_rx_careful`), as the limits are merged into every item.
+    So the longest known item ends the key. The last dot does for a column
+    without one, because `[export] exclude_fields` can leave `.key` out.
+    """
+    end = column.rfind(".")
+    while end != -1:
+        if column[:end] in items:
+            return [column[:end], column[end + 1 :]]
+        end = column.rfind(".", 0, end)
+    return column.rsplit(".", 1)
 
 
 def _without_url_secrets(value: str) -> str:

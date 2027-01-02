@@ -302,6 +302,23 @@ def test_mqtt_per_plugin_keeps_a_dotted_item_out_of_its_parent(monkeypatch):
     assert "100" not in collection["eth0"], "the VLAN is not nested in its parent interface"
 
 
+@pytest.mark.parametrize("structure", ["per-metric", "per-plugin"])
+def test_mqtt_the_threshold_of_a_dotted_item_makes_no_item(monkeypatch, structure):
+    _fake_mqtt(monkeypatch)
+    exporter, config = _exporter("mqtt", {"devicename": "box", "topic": "t", "topic_structure": structure})
+    config._merged["fakecollection"] = {"eth0.100_rx_careful": "60"}
+    exporter.update(_dotted_plugins(config))
+    published = {args[0]: args[1] for args, _ in _Recorder.instances[0].sent("publish")}
+    if structure == "per-metric":
+        items = {topic.split("/")[3] for topic in published if topic.startswith("t/box/fakecollection/")}
+        assert items == {"eth0", "eth0_100"}
+        assert published["t/box/fakecollection/eth0/fakecollection_eth0_100_rx_careful"] == 60
+    else:
+        collection = json.loads(published["t/box/fakecollection"])
+        assert set(collection) == {"eth0", "eth0.100"}
+        assert collection["eth0"]["fakecollection_eth0.100_rx_careful"] == 60
+
+
 def test_mqtt_rejects_an_unknown_topic_structure(monkeypatch):
     _fake_mqtt(monkeypatch)
     with pytest.raises(SystemExit):

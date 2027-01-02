@@ -25,7 +25,7 @@ import string
 import sys
 from typing import TYPE_CHECKING, Any
 
-from glances.exports.export_base import GlancesExportBase
+from glances.exports.export_base import GlancesExportBase, item_keys, split_item
 from glances.globals import json_dumps
 from glances.logger import logger
 
@@ -139,18 +139,19 @@ class Export(GlancesExportBase):
         super().update(plugins)
 
     def export(self, name: str, columns: list[str], points: list[Any]) -> None:
-        keyed = self.keys_name.get(name) is not None
+        # None for a plugin that is no collection.
+        items = set(item_keys(columns)) if self.keys_name.get(name) is not None else None
         try:
             if self.topic_structure == "per-metric":
                 for column, value in zip(columns, points):
                     if isinstance(value, tuple):
                         # The image of a Docker container: paho cannot publish a tuple
                         value = " ".join(str(v) for v in value)
-                    parts = split_column(column, keyed)
+                    parts = split_column(column, items)
                     levels = [self.topic, self.devicename, name] + [whitelisted(part) for part in parts]
                     self.client.publish("/".join(levels), value)
             else:
-                payload = json_dumps(nest(columns, points, keyed))
+                payload = json_dumps(nest(columns, points, items))
                 self.client.publish("/".join([self.topic, self.devicename, name]), payload)
         except Exception as e:
             logger.warning("Cannot export %s stats to MQTT (%s)", name, e)
@@ -167,19 +168,16 @@ class Export(GlancesExportBase):
         self.client.loop_stop()
 
 
-def split_column(column: str, keyed: bool) -> list[str]:
+def split_column(column: str, items: set[str] | None) -> list[str]:
     """Split `eth0.rx` into `["eth0", "rx"]`."""
-    # A collection item is exported as `<item key>.<field>`: the item key itself
-    # may hold dots (VLAN `eth0.100`, mount point `/mnt/v1.2`), field names never
-    # do, so only the last dot separates them.
-    return column.rsplit(".", 1) if keyed else column.split(".")
+    return column.split(".") if items is None else split_item(column, items)
 
 
-def nest(columns: list[str], points: list[Any], keyed: bool) -> dict[str, Any]:
+def nest(columns: list[str], points: list[Any], items: set[str] | None) -> dict[str, Any]:
     """Turn `{"eth0.rx": 10}` into `{"eth0": {"rx": 10}}` (v4 per-plugin payload)."""
     output: dict[str, Any] = {}
     for column, value in zip(columns, points):
-        *parents, leaf = split_column(column, keyed)
+        *parents, leaf = split_column(column, items)
         level = output
         for parent in parents:
             level = level.setdefault(parent, {})

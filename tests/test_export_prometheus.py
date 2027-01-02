@@ -312,6 +312,27 @@ def test_prometheus_a_key_holding_dots_is_one_label_value(prometheus_client):
     assert gauge.last_labels == {"src": "glances", "mnt_point": "/mnt/v1.2"}
 
 
+async def test_prometheus_the_threshold_of_a_dotted_item_makes_no_item(prometheus_client):
+    """The thresholds are merged into every item. The one of `eth0.100` has a
+    dot in its name, which made an interface `eth0.network_eth0`."""
+    from glances.exports.glances_prometheus.export import Export
+
+    class VlanPlugin(FakeCollectionPlugin):
+        async def _grab_stats(self) -> list:
+            return [{"name": "eth0", "rx": 1}, {"name": "eth0.100", "rx": 2}]
+
+    config = make_config(PROM_SECTION | {"fakecollection": {"eth0.100_rx_careful": "60"}})
+    plugin = VlanPlugin(StatsStore(), config)
+    await plugin.update()
+
+    exporter = Export(config, args=None)
+    exporter.update([plugin])
+
+    assert {labels[1] for _, labels in exporter._series} == {"eth0", "eth0.100"}
+    gauge = prometheus_client.created["glances_fakecollection_fakecollection_eth0_100_rx_careful"]
+    assert gauge.values == [60.0, 60.0]
+
+
 def test_prometheus_a_key_holding_a_comma_is_one_label_value(prometheus_client):
     """Audit B-20: `a,b` appended to the `k:v,k:v` label string made it
     malformed, the gauge was created without label names, and the next item
